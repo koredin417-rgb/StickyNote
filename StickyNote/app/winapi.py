@@ -135,6 +135,29 @@ def clip_box(win, width, height, radius=0, redraw=False, holes=()) -> bool:
     return True                             # (the window owns the region now)
 
 
+def clip_rect(win, x0, y0, x1, y1, radius=0) -> bool:
+    """Show only the box (x0, y0, x1, y1) of ``win`` (window coordinates; a window region), its
+    corners rounded by ``radius``, nothing repainted: what the window drew is shown or hidden, its
+    size never changes (no black frames)."""
+    hwnd = hwnd_of(win) if IS_WINDOWS else 0
+    if not hwnd:
+        return False
+    gdi32 = _gdi()
+    _region_border(hwnd, True)
+    x1, y1 = max(int(x0) + 1, int(x1)), max(int(y0) + 1, int(y1))
+    if radius:
+        d = 2 * int(radius)
+        rgn = gdi32.CreateRoundRectRgn(int(x0), int(y0), x1 + 1, y1 + 1, d, d)
+    else:
+        rgn = gdi32.CreateRectRgn(int(x0), int(y0), x1, y1)
+    if not rgn:
+        return False
+    if not user32.SetWindowRgn(ctypes.c_void_p(hwnd), ctypes.c_void_p(rgn), False):
+        gdi32.DeleteObject(ctypes.c_void_p(rgn))
+        return False
+    return True
+
+
 def paint_now(win):
     """Paint ``win`` now (it just grew): Windows' paint request reaches Tk as window events,
     which are handled here, and Tk draws at once (idle tasks) instead of a frame later, so the
@@ -330,7 +353,7 @@ def disable_transitions(win) -> None:
         pass
 
 
-DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND = 33, 2
+DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWMWCP_ROUNDSMALL = 33, 2, 3
 _can_round: bool | None = None
 
 
@@ -346,9 +369,10 @@ def can_round() -> bool:
     return _can_round
 
 
-def round_corners(win) -> bool:
-    """Ask DWM for rounded corners (and with them its shadow) on ``win``'s frame window. False
-    when it cannot (not Windows 11, no frame window yet, or DWM said no)."""
+def round_corners(win, small=False) -> bool:
+    """Ask DWM for rounded corners (and with them its shadow) on ``win``'s frame window; ``small``:
+    the smaller rounding Windows gives its own menus. False when it cannot (not Windows 11, no frame
+    window yet, or DWM said no)."""
     hwnd = hwnd_of(win)
     try:
         framed = hwnd and hwnd != win.winfo_id()    # (before its first map Tk has no frame window)
@@ -357,7 +381,7 @@ def round_corners(win) -> bool:
     if not can_round() or not framed:
         return False
     try:
-        value = ctypes.c_int(DWMWCP_ROUND)
+        value = ctypes.c_int(DWMWCP_ROUNDSMALL if small else DWMWCP_ROUND)
         return ctypes.windll.dwmapi.DwmSetWindowAttribute(
             wintypes.HWND(hwnd), DWMWA_WINDOW_CORNER_PREFERENCE, ctypes.byref(value), ctypes.sizeof(value)) == 0
     except Exception:

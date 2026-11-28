@@ -637,7 +637,7 @@ class NoResizeInSettingsTest(Case):
         self.assertTrue(nw.grip.winfo_ismapped())
         nw.show_list()
         self.settle()
-        self.assertTrue(nw.grip.winfo_ismapped())
+        self.assertEqual(bool(nw.grip.winfo_ismapped()), nw._grip_near())    # (pages: only at the corner, v1.2.5)
 
 
 if __name__ == "__main__":

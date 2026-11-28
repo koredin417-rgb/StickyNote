@@ -51,13 +51,16 @@ class ChannelTest(unittest.TestCase):
         key = next(iter(sv.list_rows))
         sv.open(key)
         pump(self.app, timeout=0.08)
-        x_mid = float(sv.detail_area.canvas.place_info()["relx"])
+        first = getattr(self.nw, "_page_cover", None)  # (v1.2.5: the old page's picture slides, not the page)
         sv.close()
         pump(self.app, timeout=0.02)
-        x_now = float(sv.detail_area.canvas.place_info()["relx"])
-        self.assertLess(abs(x_now - x_mid), 0.2)       # turned back from where it was, no snap to 0
+        if first is not None:                           # the first picture went at once: none left behind
+            self.assertFalse(first.winfo_exists())
+        self.assertFalse(sv.detail_area.canvas.winfo_ismapped())
         pump(self.app, timeout=0.4)
         self.assertEqual(sv.opened, None)
+        self.assertIsNone(getattr(self.nw, "_page_cover", None))
+        self.assertTrue(sv.list_area.canvas.winfo_ismapped())
 
     def test_calendar_open_close_fast_ends_closed(self):
         self.nw.toggle_calendar()

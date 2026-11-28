@@ -45,6 +45,21 @@ from ui_note import *  # noqa: F401,F403  (all parts of the UI: ui_common … ui
 from appbase import *  # noqa: F401,F403
 
 
+def _mini_in_block(block, view, least, note=None):
+    """The calendar's box in its grid block. The big view fills the block; the mini is locked at its
+    own size (SMALL_CELL_MIN == MAX), so it takes that size inside the block, against its note's edge
+    and top-aligned, as beside a free note (the user: a small date grid in a note-sized window)."""
+    x0, y0, x1, y1 = (int(v) for v in block)
+    if view != "mini":
+        return x0, y0, x1, y1
+    w, h = min(int(least[0]), x1 - x0), min(int(least[1]), y1 - y0)
+    if note is not None and note[0] >= x1:          # left of its note: against the note's left edge
+        x0 = x1 - w
+    elif note is not None and note[1] >= y1 and note[0] < x1 and note[2] > x0:     # above it: on its top
+        y0 = y1 - h
+    return x0, y0, x0 + w, y0 + h
+
+
 class TilesMixin:
     def tidy(self, nw: NoteWindow, size="keep"):
         """Menu "Tidy up notes" (T1): the notes on nw's screen into columns from the screen's right
@@ -363,7 +378,8 @@ class TilesMixin:
         if plan.block is not None and cal is not None:
             cal.grid_view = plan.view
             cal.settle_view()
-            targets[CAL] = plan.block
+            note = targets.get(owner) if owner is not None and cal.docked else None
+            targets[CAL] = _mini_in_block(plan.block, plan.view, cal._least_for("mini"), note)
             if not cal.docked:
                 cal.nw.pad.calendar_pos = list(plan.block[:2])
         for pid in list(targets):

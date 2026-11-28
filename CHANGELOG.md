@@ -1,5 +1,42 @@
 # Changelog
 
+## 1.2.5 — 2026-11-28
+
+Polish from the app review: the parts that looked unfinished.
+
+### Changed
+- The undo and tip bar is a rounded dark card (it was a hard-edged black bar).
+- Menus have rounded corners and a soft shadow on Windows 11, like Windows' own menus.
+- A folded note always shows its title; the first fold's hint follows it, quieter.
+- On a small note, the ⋯ menu shows the hidden text formats as one row of icons, and
+  shortcuts as key badges like the rest of the menu (it ran to about 28 rows).
+- Empty fields say what goes there: "제목 / Title" and "메모 검색 / Search memos". The hint
+  goes as soon as the caret is in the field.
+- English top bar: "28 Nov · Saturday" (was "28 Sat, Nov").
+- The bar under a picture memo's text is "글에 사진 넣기 / Insert picture in text", with a
+  picture icon, apart from the + that adds a picture tab.
+- To-do boxes are drawn smooth, ticked in the theme colour; folded titles show no boxes.
+- × shows on the list, Settings and bin pages too, and there it closes the page (back to the
+  memo), not the note.
+- Settings opens faster, and moving between a setting and the list is smooth: the old page's
+  picture slides away instead of every row moving each frame (frames of 70–270 ms before).
+
+### Fixed
+- On the list and bin pages, − no longer moves into the close button's place.
+- On the list and bin pages, the resize grip shows only when the pointer is at the corner
+  (it drew over buttons and cards).
+- The undo bar left a small white spot at its corners over some pages.
+- With auto layout on, the docked mini calendar took a whole note-sized tile and drew its small
+  month in one corner. It now has its own size, against its note's edge.
+- Expanding or shrinking the calendar is a zoom: the calendar scales with its card out from the
+  note's edge, the small month crossfading into the big one, its corners rounded as the
+  calendar's own on every frame. It was a stretched picture of the old view, then the new one
+  (read as a redraw), with black boxes as its window was resized every frame; the card's window
+  now never changes size, and the zoom starts where the calendar was.
+- On a see-through note, the resting rail slides and fades like on a solid one (it only
+  snapped). Its picture stands in for the note at the note's own see-through, and the two cross
+  over at the end without a flash.
+
 ## 1.2.4 — 2026-11-28
 
 Every Settings page redesigned, from the mockups: one shape, clearer controls, live previews.

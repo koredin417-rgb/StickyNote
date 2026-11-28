@@ -149,8 +149,10 @@ class CalmRail:
         row and the text glide over by its width; the dot, - and x and the grip stay where they are.
         All of it is pictures moved on a canvas in a click-through window over the note (no layout
         a frame); then that window fades off the live note (RAIL_FADE_MS), which has re-wrapped under
-        it. Reduced: the fade only. Off, or a see-through note (a picture at its alpha over it would
-        read more solid): at once."""
+        it. Reduced: the fade only. Off: at once. A see-through note: the cover stands in for it at its
+        own alpha (the note hidden under it) and the two cross over at the end so that together they
+        are always as see-through as the note (a cover over it would read more solid; the user: on a
+        see-through note the rail only snapped)."""
         nw = self.nw
         mode = self.app.clock.mode
         old = self._cover
@@ -158,7 +160,7 @@ class CalmRail:
             self._reverse(old, hidden)      # turned back mid-slide: the same slide runs back, no jump
             return
         self._end_cover()
-        use = cover and mode != "off" and nw.pad.alpha >= 0.995
+        use = cover and mode != "off"
         before = self._shot() if use else None
         geo = self._geometry() if before is not None else None
         rail_pic = None
@@ -223,6 +225,8 @@ class CalmRail:
         stop_animation(top, "alpha")
         try:
             top.attributes("-alpha", min(self.nw.pad.alpha, 0.999))
+            if getattr(top, "see", False):
+                self.nw.win.attributes("-alpha", 0.0)
         except tk.TclError:
             return
         if getattr(top, "relayout", None) is not None:
@@ -278,11 +282,19 @@ class CalmRail:
             cv.create_image(0, 0, anchor="nw", image=top.photos[0])
             top.geometry(f"{w}x{h}+{nw.win.winfo_rootx()}+{nw.win.winfo_rooty()}")
             top.attributes("-topmost", bool(nw.pad.pinned))
+            a = nw.pad.alpha
+            top.see = a < 0.995             # (a see-through note: the cover is layered at its alpha)
+            if top.see:
+                top.attributes("-alpha", 0.0)
             top.deiconify()                 # a plain window while it slides: a layered one (see-through,
             if nw.edge == 0:                # click-through) is not shown again as its canvas changes, only
                 winapi.clip_box(top, w, h, self.app.px(8))     # its corners rounded as the note's
             top.lift(nw.win)                # as its alpha does (seen in a recording: no slide, only the fade)
             top.update_idletasks()
+            if top.see:                     # painted unseen, then it takes the note's place: one window
+                winapi.paint_now(top)       # at the note's alpha, never two stacked
+                top.attributes("-alpha", a)
+                nw.win.attributes("-alpha", 0.0)
             return top
         except (tk.TclError, ValueError, OSError):
             return None
@@ -351,19 +363,37 @@ class CalmRail:
         """The cover fades off the live note: see-through (layered) and click-through from now on."""
         if self._cover is not top:
             return
+        nw = self.nw
         try:
-            a0 = min(self.nw.pad.alpha, 0.999)
+            a0 = min(nw.pad.alpha, 0.999)
             top.attributes("-alpha", a0)
             winapi.set_click_through(top, True)
         except tk.TclError:
             self._end_cover()
             return
-        fade(top, "alpha", a0, 0.0, RAIL_FADE_MS, done=self._end_cover)
+        if not getattr(top, "see", False):
+            fade(top, "alpha", a0, 0.0, RAIL_FADE_MS, done=self._end_cover)
+            return
+        winapi.paint_now(nw.win)            # (the note, laid out anew under it, painted before it shows)
+
+        def step(t):                        # the cover from a0 to 0, the note up so that the two together
+            c = a0 * (1 - t)                # stay as see-through as the note: 1 - (1 - n)(1 - c) = a0
+            try:                            # the note up first, then the cover down: Windows may draw in
+                nw.win.attributes("-alpha", max(0.0, min(a0, 1 - (1 - a0) / (1 - c))))    # between, and
+                top.attributes("-alpha", c)                     # the other order was a see-through flicker
+            except tk.TclError:
+                pass
+        animate(top, "alpha", RAIL_FADE_MS, step, self._end_cover, ease=anim.smoothstep, kind="fade")
 
     def _end_cover(self):
         cover, self._cover = self._cover, None
         if cover is not None:
             stop_animation(cover, "alpha")
+            if getattr(cover, "see", False) and not self.nw._closing:
+                try:                        # (a see-through note: it shows again at its own alpha)
+                    self.nw.win.attributes("-alpha", self.nw.pad.alpha)
+                except tk.TclError:
+                    pass
             cv = getattr(cover, "cv", None)
             if cv is not None:              # its slide (or a turn back) stops too: it would call a step
                 stop_animation(cv, "slide")     # let go of below (error.log, 12:52)

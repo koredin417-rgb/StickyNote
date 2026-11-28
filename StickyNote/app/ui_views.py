@@ -246,8 +246,9 @@ class ListView:
         self.search = tk.StringVar(nw.win)
         self.search_entry = tk.Entry(self.search_box, textvariable=self.search, bd=0,
                                      relief="flat", highlightthickness=0, font=(UI_FONT, 10))
-        self.search_entry.pack(side="left", fill="x", expand=True, ipady=px(4), padx=(0, px(6)))
+        self.search_entry.pack(side="left", fill="x", expand=True, ipady=px(4), padx=(px(4), px(6)))
         self.search_preedit = EntryPreedit(self.search_entry)      # (Korean: the syllable being typed shows)
+        self.search_hint = EntryHint(self.search_entry, tr("hint_search"), self.search)   # (empty: "Search memos")
         self.select_btn = tk.Label(self.search_box, bd=0, cursor="hand2")     # select mode (backlog 4)
         self.select_btn.pack(side="right", padx=(0, px(6)))
         self.select_btn.bind("<ButtonRelease-1>", lambda e: self.toggle_select())
@@ -1018,6 +1019,7 @@ class ListView:
         paint_glyph(self.app, self.search_icon, GLYPH["search"], c.muted)
         self.search_entry.configure(bg=c.well, fg=c.fg, insertbackground=self.app.cursor_color(c.well),
                                     selectbackground=c.select, selectforeground=c.fg)
+        self.search_hint.update()
         self.filter_row.configure(bg=c.bg)
         self.filter_text.configure(bg=c.bg, fg=c.fg)
         self.filter_clear.recolor(c)
@@ -1632,6 +1634,7 @@ class SettingsView(SettingsPages):
             return
         if self.opened is not None or not self.has_page(key):
             return
+        before = self.nw._page_area_picture()   # (the list as it shows: the picture that slides away)
         self.pages[key]                         # (made now, the first time)
         self.opened = key
         self.nw._draw_row()                     # (the top bar shows its name)
@@ -1641,17 +1644,14 @@ class SettingsView(SettingsPages):
         self.pages[key].pack(fill="x")
         self.detail_area.to_top()
         lst, det = self.list_area.canvas, self.detail_area.canvas
-        u = self._page_u                        # (a close still sliding: it turns back from there)
-        det.place(relx=1 - u, rely=0, relwidth=1, relheight=1)
-        lst.place(relx=-SETTING_SLIDE_BACK * u, rely=0, relwidth=1, relheight=1)
-        tk.Misc.tkraise(det)
-        if not animated:
-            anim.clock_of(self.frame).stop(self.frame, "place:settings")
-            self._page_u = 1.0
-            det.place_configure(relx=0)
-            lst.place_forget()
-            return
-        self._slide_page(1.0, lambda: lst.place_forget())
+        anim.clock_of(self.frame).stop(self.frame, "place:settings")
+        self._page_u = 1.0                      # the page in place at once, under a picture of the list
+        det.place(relx=0, rely=0, relwidth=1, relheight=1)      # that slides away and fades (the note's
+        tk.Misc.tkraise(det)                                   # own page change): one picture moves, not
+        lst.place_forget()                                     # the ~150 widgets of the list (the user: it
+        if animated and before is not None:                    # was very jittery; frames of 70-270 ms)
+            self.nw._end_page_change()
+            self.nw._page_change(before, True)
 
     def _slide_page(self, to, done):
         """The page's place, ``u`` from 0 (the list) to 1 (a setting): one tween, so a click the
@@ -1669,19 +1669,19 @@ class SettingsView(SettingsPages):
         """Back to the list (the back arrow, Esc). True if a setting was open."""
         if self.opened is None:
             return False
+        before = self.nw._page_area_picture() if animated else None    # (the page as it shows)
         self.opened = None
         self.nw._draw_row()
         self._sync_rows()
         lst, det = self.list_area.canvas, self.detail_area.canvas
-        u = self._page_u if animated else 0.0
-        lst.place(relx=-SETTING_SLIDE_BACK * u, rely=0, relwidth=1, relheight=1)
-        tk.Misc.tkraise(det)
-        if animated:
-            self._slide_page(0.0, lambda: det.place_forget())
-        else:
-            anim.clock_of(self.frame).stop(self.frame, "place:settings")
-            self._page_u = 0.0
-            det.place_forget()
+        anim.clock_of(self.frame).stop(self.frame, "place:settings")
+        self._page_u = 0.0                      # the list back at once, the page's picture going away
+        lst.place(relx=0, rely=0, relwidth=1, relheight=1)
+        tk.Misc.tkraise(lst)
+        det.place_forget()
+        if before is not None:
+            self.nw._end_page_change()
+            self.nw._page_change(before, False)
         return True
 
     def reset(self):

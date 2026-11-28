@@ -170,40 +170,94 @@ MORPH_FADE_MS = anim.FAST       # phase 10: the old view's picture fades off the
 CAL_MORPH_MS = anim.LONG        # ... after growing or shrinking to the new view's box over this
 
 
+MORPH_IN = (0.1, 0.7)            # the new view fades in over this part of the zoom (the old one out)
+DWM_RADIUS = 8                   # Windows 11's corner radius for a window (px at 100 %): the card's corners
+
+
 class _Morph:
-    """Phase 10: the calendar's old view as a picture in a click-through window over it, scaled to
-    the calendar's box each frame (pasted into one PhotoImage, from a half-size copy once it is
-    half as big or less: about 1-2 ms a frame, spike of 2026-11-28)."""
+    """Phase 10: the calendar zooms as one card (the user's pick, option C of four): the card's box
+    glides from the old size to the new, out from the edge it shares with the note, and the calendar
+    scales with it, the old view crossfading into the new one, both drawn to the card's size. Its
+    corners are rounded as the calendar's own (DWM's), on every frame (the user: square corners would
+    pop out mid-way). The new view's picture is taken once it is drawn. Its window never changes size: it spans
+    the screen's work area, shows only the card (a window region, moved each frame: a colour-keyed
+    window did not show on the user's screen at all), is click-through, and the card is drawn inside
+    it. A window resized every frame showed black until Tk painted it again (the user: black boxes
+    while the calendar grew and shrank). It is painted, on the card's paper, before it shows."""
 
     def __init__(self, cal, img, alpha):
         self.cal, self.img, self.alpha, self.frames = cal, img, alpha, 0
+        self.new = None                     # the new view's picture, once it is drawn (click_view)
+        self.k = 0.0
         self.half = img.resize((max(1, img.width // 2), max(1, img.height // 2)), Image.BOX)
+        self.radius = cal.app.px(DWM_RADIUS) if getattr(cal, "edge", 1) == 0 else 0
+        w0, h0 = img.size
+        self.bg = img.getpixel((w0 // 2, h0 - 3))           # the card's paper (the bottom margin)
+        edge = img.getpixel((0, h0 // 2))
+        self.edge = edge if edge != self.bg else None       # its 1 px border, when it has one
         t = cal.top
+        w, h = img.size
+        x0, y0 = t.winfo_rootx(), t.winfo_rooty()
+        ax0, ay0, ax1, ay1 = cal.app.area_of((x0, y0, x0 + w, y0 + h))
+        ax0, ay0 = min(ax0, x0), min(ay0, y0)
+        ax1, ay1 = max(ax1, x0 + w), max(ay1, y0 + h)
+        self.area = (ax0, ay0, ax1, ay1)
+        paper = "#%02x%02x%02x" % tuple(self.bg[:3])
         top = self.top = tk.Toplevel(t)
         top.withdraw()
         top.overrideredirect(True)
-        w, h = img.size
-        self.cv = tk.Canvas(top, bd=0, highlightthickness=0, width=w, height=h)
+        top.configure(bg=paper)
+        self.cv = tk.Canvas(top, bd=0, highlightthickness=0, bg=paper, width=ax1 - ax0, height=ay1 - ay0)
         self.cv.pack(fill="both", expand=True)
         self.photo = ImageTk.PhotoImage(img, master=top)
-        self.cv.create_image(0, 0, anchor="nw", image=self.photo)
-        self.size = (w, h)
-        top.geometry(f"{w}x{h}+{t.winfo_rootx()}+{t.winfo_rooty()}")
-        top.attributes("-alpha", min(alpha, 0.999))        # (click-through: below 1.0)
+        self.item = self.cv.create_image(x0 - ax0, y0 - ay0, anchor="nw", image=self.photo)
+        self.size, self.at = (w, h), (x0, y0)
+        top.geometry(f"{ax1 - ax0}x{ay1 - ay0}+{ax0}+{ay0}")
+        top.attributes("-alpha", 0.0)                       # (painted unseen, then shown)
         top.attributes("-topmost", bool(t.attributes("-topmost")))
         top.deiconify()
-        winapi.set_click_through(top, True)
+        top.update_idletasks()
+        winapi.clip_rect(top, x0 - ax0, y0 - ay0, x0 - ax0 + w, y0 - ay0 + h, self.radius)
         top.lift(t)
+        winapi.paint_now(top)
+        top.attributes("-alpha", min(alpha, 0.999))        # (click-through: below 1.0, layered by Tk
+        winapi.set_click_through(top, True)                 # first: winapi.set_click_through)
 
-    def place(self, x, y, w, h):
-        x, y, w, h = round(x), round(y), max(1, round(w)), max(1, round(h))
-        if (w, h) != self.size:
-            self.size = (w, h)
-            src = self.half if w * 2 <= self.img.width and h * 2 <= self.img.height else self.img
-            self.photo._PhotoImage__photo.configure(width=w, height=h)
-            self.photo.paste(src.resize((w, h), Image.BILINEAR))
-            self.cv.configure(width=w, height=h)
-        self.top.geometry(f"{w}x{h}+{x}+{y}")
+    @staticmethod
+    def _scaled(src, half, w, h):
+        """``src`` drawn to w x h (from its half-size copy once that is big enough: quicker)."""
+        if (w, h) == src.size:
+            return src
+        if half is not None and w <= half.width and h <= half.height:
+            src = half
+        return src.resize((w, h), Image.BILINEAR)
+
+    def frame(self, w, h, k):
+        """The card at w x h, ``k`` (0..1) of the way: both views scaled to it, the old one
+        crossfading into the new one."""
+        lo, hi = MORPH_IN
+        a = 0.0 if self.new is None else min(1.0, max(0.0, (k - lo) / (hi - lo)))
+        old = None if a >= 1.0 else self._scaled(self.img, self.half, w, h)
+        new = None if a <= 0.0 else self._scaled(self.new, None, w, h)
+        im = old if new is None else new if old is None else Image.blend(old, new, a)
+        if self.edge is not None and w > 2 and h > 2:
+            ImageDraw.Draw(im).rectangle((0, 0, w - 1, h - 1), outline=self.edge)
+        return im
+
+    def place(self, x, y, w, h, k=None):
+        x1, y1 = round(x + w), round(y + h)     # edges rounded, not place and size apart: the edge that
+        x, y = round(x), round(y)               # stays (by the note) wobbled by a pixel (the user: jitter)
+        w, h = max(1, x1 - x), max(1, y1 - y)
+        k = self.k if k is None else k
+        if (w, h) != self.size or k != self.k:
+            if (w, h) != self.size:
+                self.photo._PhotoImage__photo.configure(width=w, height=h)
+            self.size, self.k = (w, h), k
+            self.photo.paste(self.frame(w, h, k))
+        cx, cy = x - self.area[0], y - self.area[1]
+        self.cv.coords(self.item, cx, cy)
+        winapi.clip_rect(self.top, cx, cy, cx + w, cy + h, self.radius)
+        self.at = (x, y)
 
 
 class CalendarPopup:
@@ -1102,17 +1156,38 @@ class CalendarPopup:
         stop_animation(top, "alpha")
         top.attributes("-alpha", 0.0)       # the live calendar, under the picture, out of sight
         self._click_view_now(view)
-        b0 = (top.winfo_rootx(), top.winfo_rooty(), w, h)
+        b0 = (*m.at, w, h)                  # (where the small one was: the live one has moved already)
         goal = self.target_box
         if goal is None:
             self._end_morph()
             return
         clock = anim.clock_of(top)
 
+        def new_view():                     # the live calendar in its new view, once it has that size
+            if m.new is None:
+                g = self.target_box or goal
+                try:
+                    if (top.winfo_width(), top.winfo_height()) == (g[2] - g[0], g[3] - g[1]):
+                        winapi.paint_now(top)   # (laid out first: else the old head's buttons were in it)
+                        snap = winapi.snapshot(top)
+                        if snap:
+                            sw, sh, raw = snap
+                            m.new = Image.frombuffer("RGB", (sw, sh), raw, "raw", "BGRX", 0, 1).copy()
+                except tk.TclError:
+                    pass
+        try:                                # its new size taken now, so the new view's picture is ready
+            top.update_idletasks()          # before the first frame (taken mid-way, its paint and capture
+        except tk.TclError:                 # were a hitch: the user saw jitter in the middle)
+            pass
+        new_view()
+        began = time.perf_counter()
+
         def step(k):
+            new_view()
             g = self.target_box or goal         # (re-planned meanwhile: where it goes now)
             b1 = (g[0], g[1], g[2] - g[0], g[3] - g[1])
-            m.place(*(a + (b - a) * k for a, b in zip(b0, b1)))
+            u = min(1.0, (time.perf_counter() - began) * 1000 / CAL_MORPH_MS)   # (the fade: by time, not
+            m.place(*(a + (b - a) * k for a, b in zip(b0, b1)), k=u)            # the eased box, quick at first)
 
         def settled():                      # the live calendar is where the picture went: show it
             if self._morph is not m:
@@ -1129,6 +1204,8 @@ class CalendarPopup:
     def _finish_morph(self, m):
         """The box is where it goes: the live new view shows again, and the picture fades off it."""
         self._dipping = False
+        if getattr(m, "at", None) is not None:      # (the new view whole on the card before it goes)
+            m.place(*m.at, *m.size, k=1.0)
         self.apply_alpha(animated=False)
 
         def step(k):

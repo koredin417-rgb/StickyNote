@@ -91,17 +91,19 @@ def today_label(d: date, lang: str | None = None) -> str:
 
 def date_row(d: date, lang: str | None = None) -> tuple[str, str]:
     """A note's top bar: the day, shown big, and the month and weekday beside it
-    ("25", "11월 수요일" / "25", "Wed, Nov"). The date format setting does not change it."""
+    ("25", "11월 수요일" / "25", "Nov · Wednesday": read as the Korean one, "Wed, Nov" read oddly).
+    The date format setting does not change it."""
     lang = lang or _current
     wd = d.weekday()
     if lang == "ko":
         return str(d.day), f"{d.month}월 {WEEKDAYS_LONG['ko'][wd]}"
-    return str(d.day), f"{WEEKDAYS['en'][wd]}, {MONTHS_EN_SHORT[d.month - 1]}"
+    return str(d.day), f"{MONTHS_EN_SHORT[d.month - 1]} · {WEEKDAYS_LONG['en'][wd]}"
 
 
 def month_head(year: int, month: int, lang: str | None = None) -> tuple[str, str]:
     """The calendar's head: the month's number, shown big (it names the month: no month name
-    beside it), and the year ("11", "2026년" / "11", "2026")."""
+    beside it), and the year ("11", "2026년" / "11", "2026"). (English "Nov 2026" was asked for, but the
+    mini calendar's head has no room for it: its width is the widest number and year.)"""
     lang = lang or _current
     return str(month), f"{year}년" if lang == "ko" else str(year)
 
@@ -242,6 +244,7 @@ TEXTS = {
     "tip_folded": ("접힌 노트 · 더블클릭하면 펼쳐져요\n{text}", "Folded note · double-click to unfold\n{text}"),
     "folded_pictures": ("[사진 {n}장]", "[{n} pictures]"),
     "tip_back": ("뒤로 (Esc)", "Back (Esc)"),
+    "tip_close_page": ("닫고 메모로 돌아가기", "Close, back to the memo"),
     "tip_grab": ("끌어서 노트 이동 · 붙어 있는 노트도 같이 움직여요\nAlt를 누른 채 끌면 이 노트만\n더블클릭하면 접기 · 펼치기",
                  "Drag to move the note · notes snapped to it come along\nhold Alt to move only this one\n"
                  "double-click to fold up / unfold"),
@@ -393,6 +396,8 @@ TEXTS = {
                    "Painted solid: text and calendar marks may be hard to read"),
     "keep_solid": ("그대로 칠하기", "Keep solid color"),
     "my_colors": ("내 색", "My colours"),
+    "hint_title": ("제목", "Title"),
+    "hint_search": ("메모 검색", "Search memos"),
     "preview": ("미리보기", "Preview"),
     "preview_memo": ("이번 주 할 일", "This week"),
     "today_label": ("오늘", "Today"),
@@ -588,7 +593,7 @@ TEXTS = {
     # pictures
     "tip_strip": ("사진을 누르면 그 사진과 그 사진의 메모로 바뀌어요 · +로 새 사진(탭) 추가",
                   "Click a picture to switch to it and its own text · + adds a picture as a new tab"),
-    "add_picture_bar": ("+  사진 추가", "+  Add picture"),
+    "add_picture_bar": ("글에 사진 넣기", "Insert picture in text"),   # (the + by the thumbnails adds a tab)
     "tip_add_picture_bar": ("이 탭의 글 아래에 사진을 넣어요 (새 탭은 위 썸네일 줄의 +)",
                             "Puts a picture under this tab's text (the + by the thumbnails adds a new tab)"),
     "hint_add_pictures": ("클릭하거나 Ctrl+V로 사진 추가", "Click or Ctrl+V to add pictures"),

@@ -218,7 +218,7 @@ class NoteWindow:
         bar.pack_propagate(False)
         self.btn_back = IconButton(bar, app, GLYPH["back"], self.go_back, tr("tip_back"), width=30,
                                    height=DATE_ROW_H - 2)
-        self.btn_close = IconButton(bar, app, GLYPH["close"], self.close, tr("tip_close"), width=30,
+        self.btn_close = IconButton(bar, app, GLYPH["close"], self._close_click, tr("tip_close"), width=30,
                                     height=DATE_ROW_H - 2)
         self.btn_close.pack(side="right", padx=(0, px(4)))
         # minimize, left of the close button (picked option B, 2026-11-27): "Top bar only" folds
@@ -258,6 +258,7 @@ class NoteWindow:
         self.header_entry = tk.Entry(self.home, textvariable=self.header_var,
                                      bd=0, relief="flat", highlightthickness=0)
         self.header_preedit = EntryPreedit(self.header_entry)      # (Korean: the syllable being typed shows)
+        self.header_hint = EntryHint(self.header_entry, tr("hint_title"), self.header_var)   # (empty: "Title")
         self.header_sep = tk.Frame(self.home, height=1, bd=0)
         self.viewer = ImageViewer(self)
         self.body = tk.Text(self.home, wrap="word", undo=True, bd=0, relief="flat", height=TEXT_MIN_LINES,
@@ -293,12 +294,16 @@ class NoteWindow:
         # ---- undo bar, shown for a while after a memo goes to the bin
         self._undo_note: Note | None = None
         self._notice = False
-        self.toast = tk.Frame(self.main, bd=0)
-        self.toast_text = tk.Label(self.toast, text=tr("toast_moved"), font=(UI_FONT, 9),
-                                   padx=px(10), pady=px(5))
+        # (a rounded dark card, not a hard-edged bar: a canvas with a smooth card picture behind the
+        # text and the button, which sit in toast_box)
+        self.toast = tk.Canvas(self.main, bd=0, highlightthickness=0)
+        self.toast_box = tk.Frame(self.toast, bd=0)
+        self.toast.create_window(px(TOAST_INSET), px(TOAST_INSET), window=self.toast_box, anchor="nw")
+        self.toast_text = tk.Label(self.toast_box, text=tr("toast_moved"), font=(UI_FONT, 9),
+                                   padx=px(8), pady=px(4))
         self.toast_text.pack(side="left")
         self._undo_action = None
-        self.undo_button = FlatButton(self.toast, "", self._toast_undo)       # an undo icon
+        self.undo_button = FlatButton(self.toast_box, "", self._toast_undo)       # an undo icon
         self.undo_button.configure(padx=px(7))
         self.undo_button.pack(side="left", padx=(0, px(4)))
         self.undo_button.tooltip = Tooltip(self.undo_button, tr("undo"))
@@ -310,6 +315,8 @@ class NoteWindow:
         self.grip.bind("<ButtonPress-1>", self._resize_start)
         self.grip.bind("<B1-Motion>", self._resize_move)
         self.grip.bind("<ButtonRelease-1>", self._drag_end)
+        for seq in ("<Motion>", "<Leave>"):     # (pages: the grip comes and goes with the pointer)
+            win.bind(seq, self._grip_follow, add="+")
 
         # ---- events
         self._trace_ids = [(self.header_var,       # removed in destroy(): a trace keeps this window alive
@@ -339,7 +346,9 @@ class NoteWindow:
         self.body_scroll = OverlayScroll(self.body, app, units=3)     # a theme-colored thumb while it scrolls
         self.caret = GlideCaret(self)       # phase 10 A/B: a caret that glides and breathes
         self.rail_calm = CalmRail(self)     # phase 11: the rail fades away while the note rests
-        self.body_scroll.on_scroll = lambda: self.caret.follow_soon(jump=True)
+        self.body_scroll.on_scroll = lambda: (self.caret.follow_soon(jump=True), self._boxes_soon())
+        self._box_pool: list = []           # to-do boxes drawn smooth over the box characters (_draw_boxes)
+        self.body.bind("<Configure>", lambda e: self._boxes_soon(), add="+")
         self.body_scroll.wheel_to = self._body_wheel
         self.body.bind("<MouseWheel>", self._body_wheel, add="+")    # (phase 10: it glides)
         self._todo_row = None
@@ -623,9 +632,12 @@ class NoteWindow:
         self.settings_view.sync()
         folded = self.pad.collapsed
         grow = not self._wide and (folded or self._settings_box() is not None)
+        early = grow and not folded and not self.rolling and not self.app.motion.drives(self.pad.id)
+        if early:                           # the bigger window first: the page is laid out once, at its own
+            self._widen_for_settings()      # size, not at the note's and then again (measured: most of the open)
         self._show_view("settings", animate=not grow)      # (growing: no slide over the old size)
         self.settings_view.reset()
-        if grow:
+        if grow and not early:
             self._widen_when_still()
 
     def show_keys(self):
@@ -684,12 +696,10 @@ class NoteWindow:
             return
         self._wide, self._wide_box = True, box
         x, y, w, h = box
-        self.win.geometry(f"{w}x{h}+{x}+{y}")
-        try:                                # now, not at idle: a <Configure> in between (its docked calendar
-            self.win.update_idletasks()     # placed) read the old size, ended wide, and the pad took the
-        except tk.TclError:                 # bigger size as its own (the user: it froze after a drag)
-            return
-        self.win.lift()
+        self._wide_pending = True           # a <Configure> before this size takes (its docked calendar
+        self.win.geometry(f"{w}x{h}+{x}+{y}")   # placed) must not end wide (the user: it froze after a
+        self.win.lift()                     # drag). Not update_idletasks: that laid out and drew the
+                                            # whole window at once, 170 ms of the Settings open (measured)
         self.bump_look()
         self._redock_calendar()             # its docked calendar beside the window seen, not under it
 
@@ -997,8 +1007,18 @@ class NoteWindow:
             w = self.pad.width - px(18)
         cv.create_rectangle(1, 1, w - 2, h - 2, dash=(3, 2), outline=c.muted if hover else c.border,
                             fill=c.hover if hover else c.bg)
-        cv.create_text(w / 2, h / 2, text=tr("add_picture_bar"), fill=c.fg if hover else c.muted,
-                       font=(UI_FONT, 9))
+        ink = c.fg if hover else c.muted    # the picture icon, then its words (a typed "+" read as the
+        text = tr("add_picture_bar")        # thumbnails' +, which adds a tab: a different thing)
+        f = tkfont.Font(font=(UI_FONT, 9))
+        box = px(SMALL_ICON_BOX)
+        icon = self.app.icons.photo(GLYPH["picture"], ink, box) if self.app.icons.available else None
+        span = f.measure(text) + (box + px(6) if icon else 0)
+        x = (w - span) / 2
+        if icon:
+            cv._icon = icon
+            cv.create_image(x, h / 2, anchor="w", image=icon)
+            x += box + px(6)
+        cv.create_text(x, h / 2, anchor="w", text=text, fill=ink, font=(UI_FONT, 9))
 
     def open_note(self, note: Note) -> NoteWindow:
         """Show ``note`` here at home. If another window already shows it, bring that one up instead."""
@@ -1203,6 +1223,8 @@ class NoteWindow:
         else:
             lift = 0
         y, toast = -(px(12) + lift), self.toast
+        self._shape_toast()
+        self._later("toast_ground", TOAST_RISE_MS + 40, self._ground_toast)   # (once it rests: its corners)
         if toast.place_info():              # already showing (e.g. another page): just move it
             stop_animation(toast, "rise")
             toast.place(relx=0.5, rely=1.0, y=y, anchor="s")
@@ -1211,6 +1233,60 @@ class NoteWindow:
             animate(toast, "rise", TOAST_RISE_MS,
                     lambda k: toast.place(relx=0.5, rely=1.0, y=y + round(rise * (1 - k)), anchor="s"))
         tk.Misc.tkraise(toast)
+
+    def _shape_toast(self):
+        """The card fits what it says now: the canvas that size, its smooth rounded picture behind."""
+        px, c = self.app.px, self.colors
+        try:
+            self.toast_box.update_idletasks()
+            inset = px(TOAST_INSET)
+            w = self.toast_box.winfo_reqwidth() + 2 * inset
+            h = self.toast_box.winfo_reqheight() + 2 * inset
+        except tk.TclError:
+            return
+        self.toast.configure(width=w, height=h, bg=self._toast_ground())
+        self.toast._photo = soft_card_photo(self.app, w, h, min(px(TOAST_RADIUS), h // 2), c.fg)
+        self.toast.delete("card")
+        self.toast.tag_lower(self.toast.create_image(0, 0, anchor="nw", image=self.toast._photo, tags=("card",)))
+
+    def _toast_ground(self):
+        """What the card sits on (its corners blend into it): the page, until _ground_toast finds out."""
+        return self.colors.bg
+
+    def _ground_toast(self):
+        """The card's corners take the colour of what is under them where it came to rest (a card, a
+        list row: the page's colour left a light spot there, the user saw it)."""
+        t = self.toast
+        try:
+            if not t.winfo_ismapped():
+                return
+            x0, y0, w, h = t.winfo_rootx(), t.winfo_rooty(), t.winfo_width(), t.winfo_height()
+        except tk.TclError:
+            return
+        seen = []
+        for x, y in ((x0 + 1, y0 + 1), (x0 + w - 2, y0 + 1), (x0 + 1, y0 + h - 2), (x0 + w - 2, y0 + h - 2)):
+            under = self._under(self.main, x, y)
+            try:
+                seen.append(str(under.cget("bg")))
+            except (tk.TclError, AttributeError):
+                pass
+        if seen:
+            ground = max(set(seen), key=seen.count)
+            if ground != str(t.cget("bg")):
+                t.configure(bg=ground)
+
+    def _under(self, widget, x, y):
+        """The deepest shown widget under (x, y) in ``widget``, the bottom bar itself left out."""
+        for child in reversed(widget.winfo_children()):
+            if child is self.toast:
+                continue
+            try:
+                if (child.winfo_ismapped() and child.winfo_rootx() <= x < child.winfo_rootx() + child.winfo_width()
+                        and child.winfo_rooty() <= y < child.winfo_rooty() + child.winfo_height()):
+                    return self._under(child, x, y)
+            except tk.TclError:
+                continue
+        return widget
 
     def hide_undo(self, resume=True):
         """The bottom bar goes. While saving fails (Q8) its notice comes back in its place."""
@@ -1262,14 +1338,28 @@ class NoteWindow:
         if focus:
             self.body.focus_force()
 
+    def _on_page(self) -> bool:
+        """The list, settings or bin page shows (not the memo, not folded to its strip)."""
+        return self.view != "home" and not self.pad.collapsed
+
+    def _close_click(self):
+        """×: on a page it closes the page, back to the memo (the user: Settings had no close
+        button; Q7 had hidden it, as × closed the whole note there). On the memo it closes the note."""
+        if self._on_page():
+            self.show_home()
+        else:
+            self.close()
+
+    def close_tip(self) -> str:
+        if self._on_page():
+            return tr("tip_close_page")
+        return tr("tip_close_last" if len(self.app.windows) <= 1 else "tip_close")
+
     def _show_close(self):
-        """× closes the note: on the memo (or folded), not on the list, settings or bin page,
-        where ← and Esc go back (Q7)."""
-        on = self.view == "home" or self.pad.collapsed
-        if on and not self.btn_close.winfo_manager():
+        """× always shows: on a page it goes back to the memo, on the memo it closes the note."""
+        if not self.btn_close.winfo_manager():
             self.btn_close.pack(side="right", padx=(0, self.app.px(4)), before=self.btn_min)
-        elif not on and self.btn_close.winfo_manager():
-            self.btn_close.pack_forget()
+        self.btn_close.tooltip.text = self.close_tip()
         dot = self.view == "home" and not self.pad.collapsed    # (the colour dot: the memo's, unfolded)
         if dot and not self.btn_color.winfo_manager():
             self.btn_color.pack(side="right", after=self.btn_min)
@@ -1429,11 +1519,35 @@ class NoteWindow:
     def _place_grip(self):
         """Bottom right; a little in from the corner when DWM rounds it (else the round cuts it). Not on
         Settings: it has its own size there and is not resized (the user's call, 2026-11-28)."""
-        if getattr(self, "view", "home") == "settings":
+        view = getattr(self, "view", "home")
+        if view == "settings":
             self.grip.place_forget()
+            return
+        if view in ("list", "bin") and not self._grip_near():   # pages: only when the pointer comes to
+            self.grip.place_forget()                            # the corner (it sat on their buttons)
             return
         inset = 0 if self.edge else self.app.px(3)
         self.grip.place(relx=1, rely=1, anchor="se", x=-inset, y=-inset)
+        tk.Misc.tkraise(self.grip)
+
+    def _grip_near(self) -> bool:
+        """The pointer is in the note's bottom-right corner (or a resize is going on)."""
+        if self._resize:
+            return True
+        try:
+            x, y = self.win.winfo_pointerxy()
+            wx, wy = self.win.winfo_rootx(), self.win.winfo_rooty()
+            w, h = self.win.winfo_width(), self.win.winfo_height()
+        except tk.TclError:
+            return False
+        reach = self.app.px(GRIP_REACH)
+        return wx + w - reach <= x < wx + w and wy + h - reach <= y < wy + h
+
+    def _grip_follow(self, _event=None):
+        """On a page, the grip shows only near the corner: placed or taken away as the pointer moves."""
+        if getattr(self, "view", "home") in ("list", "bin") and not self.pad.collapsed:
+            if self._grip_near() != bool(self.grip.winfo_manager()):
+                self._place_grip()
 
     def _row_h(self):
         """The date row's height: with the window's edge, a folded note is DATE_ROW_H tall."""
@@ -1903,14 +2017,24 @@ class NoteWindow:
         x = px(10)                          # in line with the memo's text under it
         cv.create_text(x, base - nf.metrics("ascent"), anchor="nw", text=num, font=nf, fill=c.fg, tags=("text",))
         x += nf.measure(num) + px(6)
+        hint = None
         if folded:                          # what the memo says, cut to fit (cached: runs at every resize)
-            lines = [tr("once_fold")] if getattr(self, "_fold_tip", False) else self._fold_lines()
-            full = " · ".join(lines)
-            key = (full, room - x, str(sf))
+            lines = self._fold_lines()      # (the first fold's hint goes after it, quieter, where it
+            full = " · ".join(lines)        # fits: the memo's own words always show; the user saw them go)
+            tip = "  " + tr("once_fold") if getattr(self, "_fold_tip", False) else ""
+            key = (full, tip, room - x, str(sf))
             fit = getattr(self, "_fold_fit", None)
             if fit is None or fit[0] != key:
-                fit = self._fold_fit = (key, fit_text(full, room - x, sf.measure, self._narrowest(sf)))
-            text, fill = fit[1], c.fg
+                words = fit_text(full, room - x, sf.measure, self._narrowest(sf))
+                if tip and words == full and sf.measure(full + tip) <= room - x:
+                    fit = self._fold_fit = (key, words, tip)
+                elif tip:                   # (short of room: the words cut so the hint still shows)
+                    short = fit_text(full, room - x - sf.measure(tip), sf.measure, self._narrowest(sf))
+                    keep = bool(short) and short != "…"
+                    fit = self._fold_fit = (key, short if keep else words, tip if keep else "")
+                else:
+                    fit = self._fold_fit = (key, words, "")
+            text, fill, hint = fit[1], c.fg, fit[2]
             shown = "\n".join(lines[:6]) + ("\n…" if len(lines) > 6 else "")
             self.date_tip.text = tr("tip_folded", text=shown)
         else:
@@ -1919,6 +2043,9 @@ class NoteWindow:
         if text and text != "…":
             cv.create_text(x, base - sf.metrics("ascent"), anchor="nw", text=text, font=sf, fill=fill,
                            tags=("text",))
+            if hint:
+                cv.create_text(x + sf.measure(text), base - sf.metrics("ascent"), anchor="nw", text=hint,
+                               font=sf, fill=c.muted_text, tags=("text", "hint"))
         if not folded:                      # phase 10 K: the saved dot's place, after the date
             end = x + (sf.measure(text) if text and text != "…" else 0) + px(7)
             self._dot_at = (end, base - sf.metrics("ascent") + sf.metrics("linespace") // 2)
@@ -1983,8 +2110,9 @@ class NoteWindow:
         """The memo's text lines (title, then the rest; pictures counted) for a folded note."""
         n = self.note
         lines = [n.header.strip()] if n.style == "header" and n.header.strip() else []
-        for _image, body, _marks, _inline in n.tabs():
-            lines += [s for s in (line.replace(INLINE, "").strip() for line in body.split("\n")) if s]
+        for _image, body, _marks, _inline in n.tabs():     # (a to-do's box is not words: it goes)
+            lines += [s for s in (line.replace(INLINE, "").replace(TODO, "").replace(DONE, "").strip()
+                                  for line in body.split("\n")) if s]
         if n.images and n.style == "image":
             lines.append(tr("folded_pictures", n=len(n.images)))
         return lines or [tr("untitled")]
@@ -2015,6 +2143,7 @@ class NoteWindow:
         self.header_entry.configure(bg=c.bg, fg=c.fg, insertbackground=cursor,
                                     selectbackground=c.select, selectforeground=c.fg,
                                     font=(n.font_family, n.font_size + 3, "bold"))
+        self.header_hint.update()           # ("Title" in the new colours and font)
         self.header_sep.configure(bg=c.bg)  # space only under the title, no rule (picked 2026-11-28)
         self.viewer.recolor(c)
         self.body.configure(bg=c.bg, fg=c.fg, insertbackground=cursor,
@@ -2033,7 +2162,8 @@ class NoteWindow:
         box_font = (BOX_FONT, size + 1)
         self.body.tag_configure("todo", lmargin2=tkfont.Font(self.win, font=box_font).measure(TODO[0])
                                 + tkfont.Font(self.win, font=(fam, size)).measure(" "))
-        self.body.tag_configure("todo_box", font=box_font, foreground=c.muted)
+        self.body.tag_configure("todo_box", font=box_font, foreground=c.bg)    # (unseen: a smooth box over it)
+        self._boxes_soon()                  # (the boxes in the new colours and size)
         self.body.tag_configure("todo_done", overstrike=True, foreground=c.muted)    # done: crossed out, faint
         for icon in (self.todo_undo, self.todo_remove):
             icon.configure(bg=c.bg)
@@ -2045,12 +2175,15 @@ class NoteWindow:
             if page is not None:            # (the others take the colors when they are made)
                 page.recolor(c)
         toast_hover = _mix(self.win, c.fg, c.bg, 0.2)
-        self.toast.configure(bg=c.fg)
+        self.toast.configure(bg=c.bg)
+        self.toast_box.configure(bg=c.fg)
         self.toast_text.configure(bg=c.fg, fg=c.bg)
         self.undo_button._bg, self.undo_button._hover = c.fg, toast_hover
         self.undo_button.configure(bg=c.fg, fg=c.bg)
         glyph = self._sticky_glyph if getattr(self, "_sticky", False) else GLYPH["undo_action"]
         paint_glyph(self.app, self.undo_button, glyph, c.bg, box=ICON_BOX)
+        if self.toast.place_info():         # (showing: its card in the new colours)
+            self._shape_toast()
         if self.period_band.winfo_manager():
             self._draw_period_band()
         self.win.attributes("-alpha", p.alpha)
@@ -2164,9 +2297,17 @@ class NoteWindow:
         hidden = [b for b in self.rail_hidden() if b not in in_menu]
         if not hidden:
             return
-        menu.separator()
-        for b in hidden:
-            menu.add(b.tooltip.text.split("\n")[0], b._command, checked=b.active, icon=b.glyph)
+        fmt = [b for b in hidden if b in self.format_buttons]     # the text's formats: one row of icons
+        if fmt:
+            menu.icon_row([(b.glyph, b._command, b.active, b.tooltip.text.split("\n")[0]) for b in fmt])
+        rest = [b for b in hidden if b not in fmt]
+        if rest:
+            menu.separator()
+        for b in rest:                      # "Pin (Ctrl+...)": the name, the keys in their chip like the rest
+            name = b.tooltip.text.split("\n")[0]
+            label, _, key = name.partition(" (")
+            key = key.rstrip(")") if key and any(m in key for m in ("Ctrl", "Alt", "Shift")) else None
+            menu.add(label if key else name, b._command, checked=b.active, icon=b.glyph, key=key)
 
     def _text_menu(self, x, y) -> PopupMenu:
         """Right-click in the memo text: cut, copy, paste, select all, bullets and to-do (U2)."""
@@ -2437,6 +2578,66 @@ class NoteWindow:
                 b.tag_add("todo_box", f"{row}.0", f"{row}.1")
                 if line.startswith(DONE):
                     b.tag_add("todo_done", f"{row}.2", f"{row}.end")
+        self._boxes_soon()                  # (the smooth boxes over them follow)
+
+    def _boxes_soon(self):
+        if "boxes" not in self._jobs:
+            self._jobs["boxes"] = self.win.after_idle(self._draw_boxes)
+
+    def _draw_boxes(self):
+        """Each to-do on show gets a smooth box over its box character, which stays in the text (the
+        editing reads it) but in the page's colour. A press on a box goes on to the text at that spot,
+        so ticking, its cursor and its hover work as they did."""
+        self._jobs.pop("boxes", None)
+        b, px, c = self.body, self.app.px, self.colors
+        used = 0
+        try:
+            shown = b.winfo_ismapped()
+            first = int(b.index("@0,0").split(".")[0]) if shown else 1
+            last = int(b.index(f"@0,{b.winfo_height()}").split(".")[0]) if shown else 0
+        except tk.TclError:
+            return
+        if shown:
+            linespace = tkfont.Font(font=(BOX_FONT, self.note.font_size + 1)).metrics("linespace")
+            ascent = tkfont.Font(font=(self.note.font_family, self.note.font_size)).metrics("ascent")
+            pad_x, pad_y = int(b.cget("padx")), int(b.cget("pady"))
+            size = max(px(9), round(linespace * 0.62))
+            accent = readable(b, accent_color(b, self.app.theme_colors().color, c.bg), c.bg, MARK_CONTRAST)
+            tick = "#FFFFFF" if contrast(b, accent, "#FFFFFF") >= MARK_CONTRAST else "#202020"
+            for row in range(first, last + 1):
+                mark = b.get(f"{row}.0", f"{row}.2")
+                if mark not in (TODO, DONE):
+                    continue
+                box, line = b.bbox(f"{row}.0"), b.dlineinfo(f"{row}.0")
+                if not box or not line:
+                    continue
+                x, _y, w, _h = box
+                side = min(size, max(px(7), round(w * 0.85)))   # (inside the box character's width: the text
+                middle = line[1] + line[4] - round(ascent * 0.38)   # starts right after it), centred on
+                top = middle - side // 2                            # the letters' middle, not the baseline
+                if used == len(self._box_pool):
+                    lbl = tk.Label(b, bd=0, padx=0, pady=0, cursor="hand2")
+                    for seq in ("<ButtonPress-1>", "<ButtonRelease-1>", "<Motion>"):
+                        lbl.bind(seq, lambda e, s=seq, l=lbl: self._box_forward(e, s, l))
+                    self._box_pool.append(lbl)
+                lbl = self._box_pool[used]
+                used += 1
+                done = mark == DONE
+                lbl._photo = todo_box_photo(self.app, side, done, c.muted, accent, tick, c.bg)
+                lbl.configure(image=lbl._photo, bg=c.bg)
+                lbl.place(x=x + max(0, (w - side) // 2) - pad_x, y=top - pad_y)    # (place counts inside
+                                                                                    # the text's padding, bbox not)
+        for lbl in self._box_pool[used:]:
+            lbl.place_forget()
+
+    def _box_forward(self, e, seq, lbl):
+        """A press, release or move on a drawn box: the text's own, at the same spot."""
+        try:
+            x, y = e.x + lbl.winfo_x(), e.y + lbl.winfo_y()
+            self.body.event_generate(seq, x=x, y=y, rootx=e.x_root, rooty=e.y_root, state=e.state)
+        except tk.TclError:
+            pass
+        return "break"
 
     def _line_mark(self, row):
         """The mark a line starts with (BULLET, TODO or DONE), or None."""
@@ -3593,9 +3794,12 @@ class NoteWindow:
         if self._wide:                          # Settings' bigger window: laid out, the pad kept
             size = (self.win.winfo_width(), self.win.winfo_height())
             if size == tuple(self._wide_box[2:]):
+                self._wide_pending = False
                 if size != getattr(self, "_wide_laid", None) and self.win.state() == "normal":
                     self._wide_laid = size
                     self._sized(*size)
+                return
+            if getattr(self, "_wide_pending", False):     # (its size not taken yet: an older <Configure>)
                 return
             self._wide, self._wide_laid = False, None    # sized by something else: the pad rules again
         if self.win.state() != "normal":
