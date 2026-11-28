@@ -596,6 +596,8 @@ class Prefs(_Tracked):
     motion: str | None = None       # animations: "full", "reduced", "off"; None = follow Windows (anim)
     rail_hide: bool | None = None   # phase 11: the calm rail (Settings > 배치); None: not chosen yet (App)
     tour_done: bool = False         # the first start's tour was seen or skipped (backlog 5)
+    errors_seen: str | None = None  # error reports (v1.2.7): the newest error.log entry the user was told
+                                    # of (ISO time); None: none yet (the errors from before are not news)
     minimize_style: str = "bar"     # minimize: "bar" (folds to its top bar; folded, goes away), "fold"
                                     # (rolls away, back from the taskbar) or "sticker"
 
@@ -621,6 +623,9 @@ class Prefs(_Tracked):
         if self.minimize_style not in ("fold", "bar", "sticker"):
             self.minimize_style = "bar"
         self.tour_done = bool(self.tour_done)
+        if not (isinstance(self.errors_seen, str) and len(self.errors_seen) == 19
+                and self.errors_seen[4] == "-" and self.errors_seen[10] == "T"):
+            self.errors_seen = None
         if self.rail_hide is not None:
             self.rail_hide = bool(self.rail_hide)
         if self.motion not in (None, "full", "reduced", "off"):

@@ -151,7 +151,10 @@ class TilesMixin:
         for w in self.windows.values():
             if w._closing or w.pad.free or self._screen_index(_pad_box(w.pad)) != i:
                 continue
-            if shown_only and w.win.state() != "normal":
+            try:                            # (a window being rebuilt, a language change: its old one is gone;
+                if shown_only and w.win.state() != "normal":    # an arrange due then met it, error.log)
+                    continue
+            except tk.TclError:
                 continue
             out.append(w)
         out.sort(key=lambda w: (w.pad.order is None, w.pad.order or 0))     # (stable: window order breaks ties)
@@ -164,13 +167,6 @@ class TilesMixin:
             if tuple(s.work) == tuple(area):
                 return self._grid_windows(i, shown_only=True)
         return []
-
-    def tile_order(self, area_key: str) -> list[str]:
-        """The ids of the non-free tiles on that screen, in their saved order."""
-        keys = self.area_keys()
-        if area_key not in keys:
-            return []
-        return [w.pad.id for w in self._grid_windows(keys.index(area_key))]
 
     def _set_order(self, ids) -> None:
         for n, pid in enumerate(ids):

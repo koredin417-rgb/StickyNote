@@ -76,10 +76,6 @@ class Motion:
     def busy(self) -> bool:
         return bool(self._items)
 
-    def loops(self) -> int:
-        """1 while glides run (on the app's frame clock), else 0."""
-        return 1 if self._items else 0
-
     def drives(self, pid) -> bool:
         """``pid`` (a pad id or CAL) is in the running plan."""
         return pid in self._items
@@ -167,7 +163,8 @@ class Motion:
                 if nw is not None and nw._wide:
                     if tuple(int(round(v)) for v in b) == tuple(pad_box(nw.pad)):
                         continue                # it stays (its calendar grew, say): Settings stays as big
-                    nw._end_wide()              # (the user: expanding the calendar shrank Settings)
+                    nw._end_wide(back=False)    # (the user: expanding the calendar shrank Settings; the notes
+                                                # it moved go home later: not a plan inside this one)
                     nw._later("widen", 40, nw._widen_when_still)    # moved: big again once it is still
                 if nw is not None and tuple(int(round(v)) for v in b) != tuple(pad_box(nw.pad)):
                     nw.end_covers()             # it moves: a slide's picture would stay where it was

@@ -8,7 +8,23 @@ from geom import Box, center, fits_one, is_free
 
 SIDES = ("right", "left", "below", "above")
 STRETCH_UP = 1.75       # a mini stretched past this ratio (6-week month) becomes the big view
-STRETCH_DOWN = 1.5      # a big view squeezed below this ratio goes back to mini
+
+
+def dock_side(note: Box, cal: Box) -> str:
+    """Which side of the note's box the docked calendar's box is on: by their facing edges,
+    else (overlapping, kept on a crowded screen) by their centres."""
+    if cal[0] >= note[2]:
+        return "right"
+    if cal[2] <= note[0]:
+        return "left"
+    if cal[1] >= note[3]:
+        return "below"
+    if cal[3] <= note[1]:
+        return "above"
+    (nx, ny), (cx, cy) = center(note), center(cal)
+    if abs(cx - nx) >= abs(cy - ny):
+        return "right" if cx >= nx else "left"
+    return "below" if cy >= ny else "above"
 
 
 def spot_box(note: Box, side: str, w: int, h: int, gap: int) -> Box:
@@ -90,21 +106,6 @@ def cap_ratio(cell_w, cell_h, free: str, limit: float = STRETCH_UP) -> tuple[int
     raise ValueError(free)
 
 
-def rule_view(ratio: float, view: str, big_fits: bool, big_can_fill: bool) -> str:
-    if ratio > STRETCH_UP and big_fits:
-        return "big"
-    if view == "big" and (ratio < STRETCH_DOWN or not big_can_fill):
-        return "mini"
-    return view
-
-
-def stretch_view(ratio, view, auto_big, hold, big_fits, big_can_fill) -> tuple[str, bool, str | None]:
-    """``(view, auto_big, hold)``. A hold keeps its view until the rule agrees with it, then clears."""
-    if hold is not None:
-        if rule_view(ratio, hold, big_fits, big_can_fill) != hold:
-            return hold, False, hold
-    result = rule_view(ratio, view, big_fits, big_can_fill)
-    return result, (result == "big" and (view != "big" or auto_big)), None
 
 
 def peek_spot(pointer, w: int, h: int, area: Box, offset) -> tuple[int, int]:

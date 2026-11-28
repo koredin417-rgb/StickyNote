@@ -20,8 +20,6 @@ SW_MINIMIZE = 6
 SW_RESTORE = 9
 ERROR_ALREADY_EXISTS = 183
 SYNCHRONIZE = 0x00100000
-SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN = 76, 77
-SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 78, 79
 SM_CXSCREEN, SM_CYSCREEN = 0, 1
 MONITORINFOF_PRIMARY = 0x00000001
 
@@ -49,13 +47,21 @@ _BORDER_OFF: set = set()                    # hwnds whose DWM border is off whil
 DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE = 34, 0xFFFFFFFF, 0xFFFFFFFE
 
 
-def _dwm_border(hwnd, on: bool) -> None:
+_BORDER_RGB: dict = {}                      # hwnd -> its border's own colour (COLORREF): set_border_color
+
+
+def _set_border(hwnd, color: int) -> None:
     try:
-        value = ctypes.c_uint(DWMWA_COLOR_DEFAULT if on else DWMWA_COLOR_NONE)
+        value = ctypes.c_uint(color)
         ctypes.windll.dwmapi.DwmSetWindowAttribute(
             wintypes.HWND(hwnd), DWMWA_BORDER_COLOR, ctypes.byref(value), ctypes.sizeof(value))
     except Exception:
         pass
+
+
+def _dwm_border(hwnd, on: bool) -> None:
+    """The border shown (in the window's own colour, set_border_color, else Windows') or not."""
+    _set_border(hwnd, _BORDER_RGB.get(hwnd, DWMWA_COLOR_DEFAULT) if on else DWMWA_COLOR_NONE)
 
 
 def _region_border(hwnd, region: bool) -> None:
@@ -68,6 +74,26 @@ def _region_border(hwnd, region: bool) -> None:
     else:
         _BORDER_OFF.discard(hwnd)
     _dwm_border(hwnd, not region)
+
+
+def set_border_color(win, color) -> None:
+    """``win``'s DWM border in one colour ("#RRGGBB"), the same whether the window is active or not
+    (Windows' own goes darker on the active window: across a note's colour tab at its top edge it
+    looked 1-2 px taller, then shorter, as the focus came and went: the user, v1.2.7). Kept off while
+    a region is set (_region_border), in this colour when it comes back."""
+    hwnd = hwnd_of(win)
+    if not hwnd:
+        return
+    try:
+        r, g, b = (int(str(color).lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+    except ValueError:
+        return
+    rgb = r | (g << 8) | (b << 16)
+    if _BORDER_RGB.get(hwnd) == rgb:
+        return
+    _BORDER_RGB[hwnd] = rgb
+    if hwnd not in _BORDER_OFF:             # (its colour only: not the region's on / off, _dwm_border)
+        _set_border(hwnd, rgb)
 
 
 def _gdi():
@@ -464,39 +490,6 @@ def invalidate_iconic(win) -> None:
             pass
 
 
-def virtual_screen() -> tuple[int, int, int, int] | None:
-    """(x, y, width, height) covering all monitors."""
-    if not IS_WINDOWS:
-        return None
-    m = user32.GetSystemMetrics
-    box = (m(SM_XVIRTUALSCREEN), m(SM_YVIRTUALSCREEN),
-           m(SM_CXVIRTUALSCREEN), m(SM_CYVIRTUALSCREEN))
-    return box if box[2] > 0 and box[3] > 0 else None
-
-
-def work_area(win) -> tuple[int, int, int, int] | None:
-    """(left, top, right, bottom) of the usable part (without the taskbar) of the monitor
-    that ``win`` is on."""
-    hwnd = hwnd_of(win)
-    if not IS_WINDOWS or not hwnd:
-        return None
-
-    class MONITORINFO(ctypes.Structure):
-        _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
-                    ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
-    try:
-        user32.MonitorFromWindow.argtypes = (wintypes.HWND, wintypes.DWORD)
-        user32.MonitorFromWindow.restype = wintypes.HANDLE
-        user32.GetMonitorInfoW.argtypes = (wintypes.HANDLE, ctypes.c_void_p)
-        monitor = user32.MonitorFromWindow(hwnd, 2)         # MONITOR_DEFAULTTONEAREST
-        info = MONITORINFO()
-        info.cbSize = ctypes.sizeof(MONITORINFO)
-        if not monitor or not user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
-            return None
-        r = info.rcWork
-        return r.left, r.top, r.right, r.bottom
-    except Exception:
-        return None
 
 
 def _enum_monitors() -> list[tuple[bool, tuple[int, int, int, int], tuple[int, int, int, int]]]:
@@ -528,10 +521,6 @@ def _enum_monitors() -> list[tuple[bool, tuple[int, int, int, int], tuple[int, i
         return []
     return found
 
-
-def work_areas() -> list[tuple[int, int, int, int]]:
-    """(left, top, right, bottom) of the usable part of every monitor."""
-    return [work for _primary, _monitor, work in _enum_monitors()]
 
 
 def monitors() -> list[tuple[tuple[int, int, int, int], tuple[int, int, int, int]]]:

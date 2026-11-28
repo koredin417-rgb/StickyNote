@@ -1,5 +1,89 @@
 # Changelog
 
+## 1.2.7 — 2026-11-29
+
+The final UI/UX check and optimisation pass.
+
+### New
+- **Report a problem:** when something goes wrong, the note says so with a Report button
+  ("Something went wrong. Tell the developer?"); after a crash it says so at the next start. Report
+  opens a new GitHub issue in your browser, filled in with what went wrong (only the error's
+  traceback, your user folder's name taken out, never your memos) and the version, Windows and
+  display scale; you add a few words and submit it there. The same is in Settings › Help and app ›
+  Report a problem, at any time, with "Show the log file" beside it: error.log picked in its
+  folder, to send by mail or chat instead. A crash at the start is now written to error.log too.
+
+### Faster
+- **Opening a page the first time** in a session (the memo list, the bin) no longer builds Settings
+  in the background: the bin opens in about 46 ms instead of 300, the list (60 memos) in about 150
+  instead of 450. Settings is made only when it is opened, which also keeps each note lighter.
+- **The memo list opens without a hitch:** it was made twice the first time (once more 150 ms
+  later, mid-slide, when it learnt its width), and made again on every return from the bin even
+  when nothing had changed (a 100 ms step). It is made once, and kept while its memos are the same.
+- **The rail and Settings start sooner:** the picture they slide or grow over had its rounded corners
+  filled by a mask the size of the whole note, 5 to 25 ms before the first frame; one small corner
+  mask now does it in under 1 ms, with the same pixels.
+- **The calendar draws less:** which memos fall on which day is kept until a memo changes (it was
+  worked out again at every frame of a resize and every hovered day), and fonts are measured
+  with kept ones instead of new ones each time.
+- **Resizing a note with the memo list (or Settings) open is smooth:** a picture of the page stands in
+  while you drag, and the page is laid out once when you let go (every card was laid out again at
+  each step: half the frames were over 40 ms).
+
+### Changed
+- **The colour button is a bookmark tab** hanging from the note's top edge, in the note's colour,
+  a little deeper. It slides down a touch under the mouse. When the rail hides, the tab draws up
+  into the top edge as it fades, and comes down again with the rail, in step with it.
+- **Switches and the scroll bar** take the note's own colour, a deeper tone of it (they were one
+  fixed contrast colour on every note).
+- **Settings no longer covers the notes beside it:** when a small note grows to Settings' size,
+  the notes in the way glide aside, as they do for the calendar, and go back when Settings closes.
+  The note's own size and place are kept.
+- **A Settings row is highlighted to both edges** under the mouse (a strip on the left stayed plain).
+- **"Default color for new memos" is "New memo color"** (it was cut in its row in English).
+- **Icons are one size family:** each is drawn at the icon font's own proportions instead of being
+  stretched to fill its box, so thin ones (‹ ›) are no longer tall and wide ones no longer big. The
+  calendar head's buttons are spaced evenly; × keeps its wide hit area to the window's edge.
+
+### Fixed
+- **The colour tab no longer changes height** as the note gains or loses the focus: Windows drew
+  the note's edge darker on the active window, across the tab's top. The edge of a note and its
+  calendar is now in the note's own frame colour either way.
+- **The calendar growing to its big view** no longer shows black at its corners: its pictures'
+  corners (black on the screen outside the rounding) are the card's paper before they are scaled.
+- **Typing while the rail hides:** the rail waits for a pause in your typing (1.5 s) before it hides,
+  and a key during its slide ends the slide at once (the note lagged until it finished).
+- **Animations that met** (the final review):
+  - a click while the rail slides reaches the note (it was lost on the sliding picture);
+  - shortcut keys (Ctrl+V, Ctrl+B, Shift+F10 and the rest) end the slide too, like typing;
+  - the pointer coming back while the rail's picture fades starts a fresh slide (the picture froze);
+  - Settings' shift to make room stops when Settings closes or the note is dragged (the note could
+    end up in the shifted spot);
+  - a page change while the note glides, and folding during a page change or a slide, no longer
+    leave a picture behind;
+  - Settings' growing card goes when the note closes, folds or moves, and fades with it;
+  - fades stopped by name stop (some never did).
+- **Changing the language** no longer blinks each note and calendar: a still picture of each stays
+  over it while it is rebuilt, then fades.
+- **Opening Settings the first time:** the note grows under a card of its own colour, which fades
+  once Settings is drawn (the grown part showed black for a moment).
+  The card is now up before the window grows (made after, its picture made Windows draw the grown
+  window first: a fifth of a second of black).
+- **Changing the language with auto layout on** no longer leaves an error in the log (a tidy due
+  then met a window being rebuilt).
+- **The room under Settings' last card** is the page's colour (it was white).
+- **A one-time tip** (the calendar's) goes when you move to another page; it covered their rows.
+- **Round buttons on a dark note** (e.g. Use on the colour page) no longer have white corners.
+
+### Checked
+- Every screen in Korean and English, on a light and a dark note, in zoomed captures.
+- Every animation (pages, Settings, the calendar, folding, the rail, menus, a new note, a language
+  change) holds its frames: no gap over 40 ms while one runs.
+- Memory stays level over repeated use (rail, Settings, list, calendar, fold, new note): about
+  52 MB, no pictures or windows left behind.
+- The code was reviewed for anything unused or done twice: about 40 unused functions and settings
+  left from earlier designs are gone, and the copies of shared steps are one each.
+
 ## 1.2.6 — 2026-11-28
 
 Fewer menus, one place for each thing, and the rest of the app review (phase B).

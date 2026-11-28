@@ -538,7 +538,7 @@ class ClearCardsTest(Case):
         self.assertEqual(sv.action_rows, [])
         self.assertNotIn("set_cursor", sv.list_rows)
         groups = dict(SETTING_GROUPS)
-        self.assertEqual(groups["grp_help"], ("set_keys", "set_tour", "set_folder", "set_update"))
+        self.assertEqual(groups["grp_help"], ("set_keys", "set_tour", "set_folder", "set_report", "set_update"))
         self.assertIn("set_group_drag", groups["grp_place"])
         sv.open("set_theme_color", animated=False)
         self.settle(0.2)

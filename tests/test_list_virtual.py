@@ -88,11 +88,16 @@ class VirtualListTest(unittest.TestCase):
         lv = self.lv
         before = set(lv.cards)
         lv.area.canvas.yview_moveto(0.6)
-        lv._sync_window()                               # one pass, as at a thumb drag's frame
-        made = set(lv.cards) - before
         cv = lv.area.canvas
         top, view = cv.canvasy(0), cv.winfo_height()
+        # in view where the rows were before this pass (their guessed places): what the pass goes by.
+        # Measured, they move, and one seen at its guess can end just above the view (v1.2.7: the list
+        # made once, not twice, at its first open, moved where this jump lands)
         in_view = {r.key for r in lv.rows if r.kind == "card" and r.y < top + view and r.y + r.height > top}
+        lv._sync_window()                               # one pass, as at a thumb drag's frame
+        made = set(lv.cards) - before
+        top, view = cv.canvasy(0), cv.winfo_height()
+        in_view |= {r.key for r in lv.rows if r.kind == "card" and r.y < top + view and r.y + r.height > top}
         self.assertLessEqual(len(made - in_view), 2)    # the rest come in later passes
         pump(self.app, timeout=0.6)
         self.assertGreater(len(lv.cards), len(in_view))

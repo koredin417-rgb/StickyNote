@@ -33,7 +33,7 @@ from geom import Box, Screen
 from icon import draw_icon
 from links import Links, links_from_touching
 from motion import Motion, Outlines
-from shots import ShotCache
+from shots import ShotCache, capture
 from waker import Waker
 from store import (BIN_DAY_CHOICES, CURSOR_COLORS, CUSTOM_COLORS, EMPTY_TITLE, INLINE, LIST_SORTS, MARK_KINDS,
                    PIN_LIMIT_MAX, SNAP_GAPS, SOLID_COLORS, STYLES, TIDY_ORDERS, Note, NoteStore, Pad, Prefs)
@@ -155,9 +155,6 @@ class SettingsMixin:
                 w.settings_view.sync()
         self.refresh_lists()
 
-    def toggle_group_drag(self):
-        self.set_group_drag(not self.prefs.group_drag)
-
     def set_group_drag(self, on):
         """Settings > 배치 (v1.2.6; it was in the note menu): snapped notes move and resize together."""
         self.prefs.group_drag = bool(on)
@@ -220,6 +217,12 @@ class SettingsMixin:
         self.prefs.language = use_language(code)
         self.proxy.title(tr("app_title"))
         PopupMenu.close_current()
+        stills = []                                 # each window (and its calendar) as it is, over it, while
+        for old in self.windows.values():           # it is rebuilt under (it went and came back, the calendar
+            stills.append(self._still(old.win, old.edge, old.pad.pinned))      # closed and opened: the user,
+            if old.calendar is not None:                                       # a jitter on a language change)
+                stills.append(self._still(old.calendar.top, old.calendar.edge, old.pad.pinned))
+        stills = [s for s in stills if s is not None]
         reopen = []
         for pad_id, old in list(self.windows.items()):
             view, day = old.view, old.list_view.day
@@ -241,7 +244,57 @@ class SettingsMixin:
             nw.make_calendar("language")
         if self.prefs.auto_layout:                  # sets the calendar's grid_view again
             self.arrange()
+        for s in stills:                            # (over the new windows) and off them once they are drawn
+            try:
+                s.lift()
+            except tk.TclError:
+                pass
+        self.root.after_idle(lambda: self.root.after(40, lambda: self._fade_stills(stills)))
         self.save_now()
+
+    def _still(self, win, edge, pinned):
+        """A still picture of ``win`` in a click-through window of its own over it: a language change
+        rebuilds the window under it, then it fades off (_fade_stills). None: nothing to show."""
+        try:
+            if not win.winfo_ismapped() or win.state() != "normal":
+                return None
+            x, y, w, h = win.winfo_rootx(), win.winfo_rooty(), win.winfo_width(), win.winfo_height()
+            img = capture(win)
+            if img is None or w < 2 or h < 2:
+                return None
+            top = tk.Toplevel(self.root)
+            top.withdraw()
+            top.overrideredirect(True)
+            cv = tk.Canvas(top, bd=0, highlightthickness=0, width=w, height=h)
+            cv.pack(fill="both", expand=True)
+            top._photo = ImageTk.PhotoImage(img, master=top)
+            cv.create_image(0, 0, anchor="nw", image=top._photo)
+            top.geometry(f"{w}x{h}+{x}+{y}")
+            top.attributes("-topmost", bool(pinned))
+            top.deiconify()
+            if edge == 0:                           # (rounded as the note: the capture's corners are black)
+                winapi.clip_box(top, w, h, self.px(8))
+            top.lift()
+            top.update_idletasks()
+            winapi.paint_now(top)
+            return top
+        except (tk.TclError, ValueError, OSError):
+            return None
+
+    def _fade_stills(self, stills):
+        for s in stills:
+            def gone(s=s):
+                try:
+                    s.destroy()
+                except tk.TclError:
+                    pass
+            try:
+                s.attributes("-alpha", 0.999)
+                winapi.set_click_through(s, True)
+            except tk.TclError:
+                gone()
+                continue
+            fade(s, "alpha", 0.999, 0.0, anim.FAST, done=gone)
 
     def set_pin_limit(self, limit):
         """At most ``limit`` pinned memos; the ones pinned last stay pinned."""

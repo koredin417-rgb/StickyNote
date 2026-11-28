@@ -213,6 +213,331 @@ class RailWhileMovingTest(Case):
             app.moving = False
 
 
+class FinalPassTest(Case):
+    """v1.2.7, the final check: no page makes Settings but Settings; a one-time tip stays on its page;
+    the room under Settings' last card is the page's colour (it showed white)."""
+
+    def test_other_pages_do_not_make_settings(self):
+        nw = self.nw
+        nw.show_list()
+        self.settle()
+        nw.show_bin()
+        self.settle()
+        self.assertIsNone(nw._settings_view)            # (a dict of all three pages made it: ~300 ms)
+
+    def test_a_tip_goes_with_its_page(self):
+        nw, app = self.nw, self.app
+        app.prefs.tips_seen = []
+        self.assertTrue(nw.show_tip("calendar"))
+        self.settle(0.2)
+        self.assertTrue(nw.toast.winfo_ismapped())
+        nw.show_list()
+        self.settle()
+        self.assertFalse(nw.toast.winfo_ismapped())
+
+    def test_room_under_the_last_card_is_the_page(self):
+        nw = self.nw
+        nw.show_settings()
+        self.settle()
+        self.assertEqual(str(nw.settings_view._end_space.cget("bg")).upper(), str(nw.colors.bg).upper())
+
+
+class ListJitterTest(Case):
+    """v1.2.7 jitter sweep: the list is made once when it first opens (its first width, the page area
+    before the rail came back, made it all again 150 ms later, mid-slide), and kept as it is when
+    nothing on it changed (made again, its new windows cost a 100 ms step coming back from the bin)."""
+
+    def setUp(self):
+        super().setUp()
+        app = self.app
+        today = date.today()
+        for i in range(12):
+            n = app.blank_note(date=(today - timedelta(days=i)).isoformat())
+            n.body = f"memo {i}\nsecond line"
+        self.settle()
+
+    def _count_refreshes(self):
+        view, made = self.nw.list_view, []
+        orig = view.refresh
+        def refresh(*a, **k):
+            made.append(bool(view.rows))
+            return orig(*a, **k)
+        view.refresh = refresh
+        return made
+
+    def test_first_open_makes_the_list_once(self):
+        nw = self.nw
+        nw.rail_calm.hide()                             # (resting rail: the page area is wider on the memo)
+        self.settle()
+        self.assertTrue(nw.rail_calm.hidden)
+        made = self._count_refreshes()
+        nw.show_list()
+        self.settle(0.5)
+        self.assertEqual(len(made), 1, made)
+        self.assertEqual(nw.list_view._width, nw.list_view.area.canvas.winfo_width())
+
+    def test_back_from_the_bin_keeps_the_cards(self):
+        nw, app = self.nw, self.app
+        nw.show_list()
+        self.settle()
+        cards = dict(nw.list_view.cards)
+        self.assertTrue(cards)
+        nw.show_bin()
+        self.settle()
+        nw.go_back()
+        self.settle()
+        self.assertEqual(nw.view, "list")
+        self.assertEqual(nw.list_view.cards, cards)    # the same widgets
+        note = next(n for n in app.notes.values() if n.id in cards)
+        note.body = "changed\nhere"                     # a memo changed: made again
+        nw.show_bin()
+        self.settle()
+        nw.go_back()
+        self.settle()
+        self.assertNotEqual(nw.list_view.cards.get(note.id), cards[note.id])
+
+    def test_resizing_with_the_list_open_is_a_picture(self):
+        from types import SimpleNamespace
+        nw = self.nw
+        nw.show_list()
+        self.settle()
+        g = nw.grip
+        x0, y0 = g.winfo_rootx() + 4, g.winfo_rooty() + 4
+        nw._resize_start(SimpleNamespace(x_root=x0, y_root=y0, state=0))
+        self.assertIsNotNone(nw._cover)             # (its widgets are not laid out at every step)
+        nw._resize_move(SimpleNamespace(x_root=x0 + 60, y_root=y0 + 40, state=0))
+        pump(self.app, timeout=0.1)
+        nw._drag_end(SimpleNamespace(x_root=x0 + 60, y_root=y0 + 40, state=0))
+        self.settle(0.5)
+        self.assertIsNone(nw._cover)                # laid out once, at the new size
+        self.assertEqual(nw.list_view._width, nw.list_view.area.canvas.winfo_width())
+
+    def test_a_kept_card_is_at_rest(self):
+        nw = self.nw
+        nw.show_list()
+        self.settle()
+        view = nw.list_view
+        first = view.shown_ids()[0]
+        view.step_pick(1)                               # picked with the arrow keys: lifted
+        self.settle()
+        self.assertEqual(view._picked, first)
+        nw.show_bin()
+        self.settle()
+        nw.go_back()
+        self.settle()
+        self.assertIsNone(view._picked)
+        self.assertEqual(view.cards[first][1].lifts.level, 0)
+
+
+class BorderTest(Case):
+    """v1.2.7: DWM's edge of a note (and its calendar) in the note's frame colour, active or not
+    (Windows' own went darker on the active window, across the colour tab: 1-2 px, the user)."""
+
+    def test_note_and_calendar_edges_in_their_colour(self):
+        import winapi
+        nw = self.nw
+        if nw.edge != 0:
+            self.skipTest("DWM rounding is not available here")
+        def rgb(color):
+            r, g, b = (int(color.lstrip("#")[i:i + 2], 16) for i in (0, 2, 4))
+            return r | (g << 8) | (b << 16)
+        self.assertEqual(winapi._BORDER_RGB.get(winapi.hwnd_of(nw.win)), rgb(nw.colors.frame))
+        nw.set_color("#B8E6C9")
+        self.settle()
+        self.assertEqual(winapi._BORDER_RGB.get(winapi.hwnd_of(nw.win)), rgb(nw.colors.frame))
+        nw.toggle_calendar()
+        self.settle(0.8)
+        cal = nw.calendar
+        if cal.edge == 0:
+            self.assertEqual(winapi._BORDER_RGB.get(winapi.hwnd_of(cal.top)), rgb(cal.colors.frame))
+
+
+class MorphCornersTest(Case):
+    """v1.2.7: the calendar's zoom paints its pictures' corners in the card's paper (on the screen they
+    come out black outside DWM's rounding; scaled up as it grew they showed: the user)."""
+
+    def test_black_corners_become_paper(self):
+        import winapi
+        from PIL import Image, ImageDraw
+        import ui_calendar
+        nw = self.nw
+        nw.toggle_calendar()
+        self.settle(0.8)
+        cal = nw.calendar
+        if cal.edge != 0:
+            self.skipTest("DWM rounding is not available here")
+        w, h, raw = winapi.snapshot(cal.top)
+        img = Image.frombuffer("RGB", (w, h), raw, "raw", "BGRX", 0, 1).copy()
+        paper = img.getpixel((w // 2, h - 3))
+        m = Image.new("L", (w, h), 255)
+        ImageDraw.Draw(m).rounded_rectangle((0, 0, w - 1, h - 1), radius=self.app.px(8) + 1, fill=0)
+        img.paste((0, 0, 0), (0, 0), m)             # as the screen's capture gives them
+        morph = ui_calendar._Morph(cal, img, 1.0)
+        try:
+            for x, y in ((0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1), (1, 2), (w - 3, h - 2)):
+                self.assertEqual(morph.img.getpixel((x, y)), paper, (x, y))
+            self.assertEqual(morph.paper_corners(img).getpixel((0, 0)), paper)
+        finally:
+            morph.top.destroy()
+
+
+class SettingsRoomTest(Case):
+    """v1.2.7: Settings at its own size (the window bigger than the note) moves the notes it would
+    cover aside, and they go back when it closes (the user: the note must not overlap them)."""
+
+    def test_neighbours_make_way_and_come_back(self):
+        from geom import pad_box
+        app, nw = self.app, self.nw
+        px = app.px
+        app.prefs.auto_layout = False
+        app.apply({nw.pad.id: (100, 100, 100 + px(260), 100 + px(220))})
+        self.settle()
+        other = app.new_window(from_window=nw)
+        self.settle()
+        gap = app._gap()
+        x1 = pad_box(nw.pad)[2]
+        home = (x1 + gap, 100, x1 + gap + px(260), 100 + px(220))
+        app.apply({other.pad.id: home})
+        self.settle()
+        self.assertEqual(tuple(pad_box(other.pad)), home)
+        nw.win.focus_force()
+        nw.show_settings()
+        self.settle(0.6)
+        self.assertTrue(nw._wide)
+        x, y, w, h = nw._wide_box
+        b = pad_box(other.pad)
+        covered = max(0, min(x + w, b[2]) - max(x, b[0])) * max(0, min(y + h, b[3]) - max(y, b[1]))
+        self.assertEqual(covered, 0, ((x, y, w, h), b))
+        self.assertEqual(tuple(pad_box(nw.pad)), (100, 100, 100 + px(260), 100 + px(220)))   # its own box kept
+        nw.show_home()
+        self.settle(0.6)
+        self.assertFalse(nw._wide)
+        self.assertEqual(tuple(pad_box(other.pad)), home)
+        self.assertIsNone(other.pad.cal_mark)
+
+
+class RailWhileTypingTest(Case):
+    """A key while the rail slides: the slide's picture goes at once (it hid what was typed till the
+    slide ended, the user), and while keys come the rail swaps without a slide."""
+
+    def test_a_key_ends_the_slide(self):
+        nw, app = self.nw, self.app
+        app.prefs.rail_hide = True
+        rc = nw.rail_calm
+        nw.body.focus_force()
+        self.settle(0.1)
+        rc.hide()
+        if rc._cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        nw.body.event_generate("<KeyPress>", keysym="a", when="tail")
+        pump(self.app, timeout=0.05)
+        self.assertIsNone(rc._cover)
+        self.assertTrue(rc.hidden)
+        rc.show()                               # (keys just now: no slide)
+        self.assertIsNone(rc._cover)
+
+    def test_no_resting_while_keys_come(self):
+        import time as _t
+        nw, app = self.nw, self.app
+        app.prefs.rail_hide = True
+        rc = nw.rail_calm
+        rc._typed_at = _t.monotonic()          # (a key just now)
+        rc._rested()                            # (its rest is due)
+        self.assertFalse(rc.hidden)             # it waits for a pause in the typing
+        self.assertIsNotNone(rc._job)
+
+
+class AnimationCollisionTest(Case):
+    """v1.2.7 final revision: animations that met. A key the text binds itself, or a click, ends the
+    rail's slide; folding ends a page change's picture; Settings' grow card is ended with the other
+    covers; stopping a fade by its own key stops it."""
+
+    def _sliding(self):
+        nw, app = self.nw, self.app
+        app.prefs.rail_hide = True
+        rc = nw.rail_calm
+        nw.body.focus_force()
+        self.settle(0.1)
+        rc.hide()
+        if rc._cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        return rc
+
+    def test_a_key_the_text_binds_ends_the_slide(self):
+        rc = self._sliding()
+        self.nw.body.event_generate("<Control-b>", when="tail")     # (bold: the text's own key, "break")
+        pump(self.app, timeout=0.05)
+        self.assertIsNone(rc._cover)
+
+    def test_a_click_on_the_slide_reaches_the_note(self):
+        rc = self._sliding()
+        nw, got = self.nw, []
+        nw.body.bind("<ButtonPress-1>", lambda e: got.append(e), add="+")
+        cv = rc._cover.cv
+        x = nw.body.winfo_rootx() + 20 - rc._cover.winfo_rootx()
+        y = nw.body.winfo_rooty() + 10 - rc._cover.winfo_rooty()
+        cv.event_generate("<ButtonPress-1>", x=x, y=y, rootx=x + rc._cover.winfo_rootx(),
+                          rooty=y + rc._cover.winfo_rooty(), when="tail")
+        pump(self.app, timeout=0.1)
+        self.assertIsNone(rc._cover)
+        self.assertTrue(got)                    # the press went on to the text under it
+
+    def test_folding_ends_a_page_change(self):
+        nw = self.nw
+        nw.show_list()
+        if getattr(nw, "_page_cover", None) is None:
+            self.skipTest("no page picture here")
+        nw.toggle_collapse()
+        self.assertIsNone(nw._page_cover)
+        self.settle(0.6)
+
+    def test_the_grow_card_goes_with_the_covers(self):
+        nw = self.nw
+        nw.set_size(self.app.px(260), self.app.px(220))
+        self.settle()
+        nw.show_settings()
+        if getattr(nw, "_grow_top", None) is None:
+            self.skipTest("no grow card here")
+        card = nw._grow_top
+        nw.end_covers()
+        self.assertIsNone(nw._grow_top)
+        self.assertFalse(card.winfo_exists())
+        self.settle(0.6)
+
+    def test_stopping_show_stops_the_fade(self):
+        import tkinter as tk
+        from ui_common import animating, fade, stop_animation
+        top = tk.Toplevel(self.app.root)
+        top.attributes("-alpha", 1.0)
+        fade(top, "show", 1.0, 0.0, 500)
+        self.assertTrue(animating(top, "alpha"))
+        stop_animation(top, "show")
+        self.assertFalse(animating(top, "alpha"))
+        top.destroy()
+
+
+class TabRestsTest(Case):
+    """The colour tab rests with the rail (the user's pick 1): it fades out as the rail goes and back
+    as it comes; its place is kept, so the date row does not move."""
+
+    def test_tab_goes_and_comes_with_the_rail(self):
+        nw, app = self.nw, self.app
+        app.prefs.rail_hide = True
+        rc = nw.rail_calm
+        width = nw.btn_color.winfo_width()
+        rc.hide()
+        pump(self.app, lambda: rc._cover is None, timeout=4)
+        self.settle(0.2)
+        self.assertTrue(nw.btn_color.resting)
+        self.assertFalse(nw.btn_color.find_all())               # (nothing drawn)
+        self.assertEqual(nw.btn_color.winfo_width(), width)      # (its place kept)
+        rc.show()
+        pump(self.app, lambda: rc._cover is None, timeout=4)
+        self.settle(0.2)
+        self.assertFalse(nw.btn_color.resting)
+        self.assertTrue(nw.btn_color.find_all())
+
+
 class TrimTest(Case):
     """The user's trim (v1.2.6): Settings on the rail at every size, the menus without repeats."""
 

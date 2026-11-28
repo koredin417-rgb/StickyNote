@@ -50,6 +50,9 @@ import texts
 import anim
 import threading
 import updater as _updater
+import report
+import webbrowser
+from version import VERSION
 import gc
 import perf
 import winapi
@@ -80,6 +83,10 @@ from tiles import TilesMixin
 UPDATE_POLL_MS = 100            # the Update page reads the updater's news this often while it works
 UPDATE_NOTICE_MS = 600          # "Updated to v..." shows this long after start-up
 UPDATE_CLEAN_DELAY = 3.0        # seconds before the old downloads are deleted (see _after_update)
+ERROR_NOTICE_GAP_S = 60         # error reports: an error shows its notice at most this often (report.py)
+ERROR_NOTICE_MS = 15_000        # ... for this long
+ERROR_START_MS = 2_000          # errors since the last told (a crash): told this long after the start
+REPORT_DAYS = 7                 # a report carries the errors of the last days only
 
 
 class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin, MagnetMixin, LayoutMixin, TilesMixin):
@@ -223,6 +230,7 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
             self.root.after(BACKUP_NOTICE_MS, lambda: first.win.winfo_exists()
                             and first.show_notice(tr("loaded_backup")))
 
+        self.root.after(ERROR_START_MS, lambda: not self.closed and self._errors_since_last())
         self._day_job = None
         self._arm_day()
         if self.waker is None:
@@ -407,3 +415,65 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         self._log(text)
         if sys.stderr:
             sys.stderr.write(text)
+        self._error_noticed()
+
+    # ---- error reports (report.py, v1.2.7: the user, an error or a crash sent to GitHub in one click)
+    def _error_log_text(self) -> str:
+        try:
+            return (self.store.folder / "error.log").read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+
+    def last_error(self):
+        """The newest error in error.log: (when, its exception's line), or None."""
+        errs = report.recent(self._error_log_text(), limit=1)
+        return (errs[-1][0], report.summary(errs[-1][1])) if errs else None
+
+    def _error_noticed(self):
+        """An error just now: the note in use says so, with Report (once a minute at most: an error
+        that repeats every frame asks once)."""
+        now = time.monotonic()
+        if now - getattr(self, "_error_notice_at", -1e9) < ERROR_NOTICE_GAP_S or getattr(self, "closed", False):
+            return
+        self._error_notice_at = now
+        self.prefs.errors_seen = datetime.now().isoformat(timespec="seconds")
+        try:
+            self.root.after_idle(self._show_error_notice)
+        except tk.TclError:
+            pass
+
+    def _errors_since_last(self):
+        """At the start: errors written since the last one the user was told of (a crash, an error
+        as the app closed) are told of now. The first time, the ones from before are not news."""
+        errs = report.recent(self._error_log_text(), limit=1)
+        if not errs:
+            return
+        newest = errs[-1][0].isoformat(timespec="seconds")
+        seen = self.prefs.errors_seen
+        self.prefs.errors_seen = newest if seen is None or newest > seen else seen
+        if seen is not None and newest > seen:
+            self._show_error_notice()
+
+    def _show_error_notice(self):
+        try:
+            focus = self.root.focus_get()
+        except (KeyError, tk.TclError):
+            focus = None
+        shown = [w for w in self.windows.values() if not w._closing and not w.pad.collapsed
+                 and not w.minimized and w.win.winfo_ismapped()]
+        nw = next((w for w in shown if focus is not None and focus.winfo_toplevel() is w.win),
+                  shown[0] if shown else None)
+        if nw is None:
+            return
+        nw.show_sticky(tr("err_notice"), self.report_problem, GLYPH["report"], tr("err_report_tip"))
+        nw._later("toast", ERROR_NOTICE_MS, nw.hide_undo)
+
+    def report_problem(self):
+        """The newest distinct errors (the last REPORT_DAYS days) as a new GitHub issue, ready-filled,
+        in the browser: the user reads it and submits it there."""
+        since = datetime.now() - timedelta(days=REPORT_DAYS)
+        errs = report.recent(self._error_log_text(), since=since)
+        info = report.system_info(VERSION, self.scale, texts.language())
+        url = report.issue_url(errs, VERSION, info, tr("rep_prompt"))
+        self.prefs.errors_seen = datetime.now().isoformat(timespec="seconds")
+        webbrowser.open(url)

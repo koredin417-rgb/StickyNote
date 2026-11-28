@@ -310,6 +310,7 @@ class ListView:
         self._trash: list = []                  # rows' widgets let go of, destroyed a few at a time
         self._trash_job = None
         self._width = 0
+        self._key = None                         # (what the rows show: _list_key)
         self.cards: dict = {}           # note id -> (outer frame, card frame)
         self.pin_icons: dict = {}       # note id -> its pin icon
         self.preview: MemoPreview | None = None
@@ -370,6 +371,16 @@ class ListView:
         edited in another note while this list is open: it must not jump to the top)."""
         c = self.nw.colors
         px = self.app.px
+        if not self._width:                 # not shown yet (its first open): the page area's width, which the
+            try:                            # list fills: made for a guess, its first real width made it all
+                w = self.nw.views.winfo_width()     # again 150 ms later, mid-slide (v1.2.7 jitter sweep)
+                calm = getattr(self.nw, "rail_calm", None)
+                if calm is not None and calm.hidden:    # (pages show the rail: it comes back with this one)
+                    w -= px(RAIL_W)
+            except tk.TclError:
+                w = 0
+            if w > 1:
+                self._width = w
         first = self.area.canvas.yview()[0] if keep_view else 0.0
         if self.day:
             self.filter_text.configure(text=tr("memos_on", day=_date_label(self.day)))
@@ -386,15 +397,24 @@ class ListView:
         job = self.nw._jobs.pop("search", None)         # made now: a pending search refresh is not needed
         if job is not None:
             self.nw.win.after_cancel(job)
+        self.ticked = {i for i in self.ticked if i in self.app.notes}
+        notes = self.memos()
+        key = self._list_key(notes)
+        if key == self._key and self.rows:  # nothing a card shows changed (e.g. back from the bin): its rows
+            self._calm_cards()              # stay. Made again, each new card's windows cost Windows ~6 ms on
+            self._bin_badge()               # their first showing: a 100 ms step (v1.2.7 jitter sweep)
+            if not keep_view:
+                self.area.to_top()
+            self._sync_window()
+            return
+        self._key = key
         for child in self.area.inner.winfo_children():
             child.destroy()
         self._trash = []                    # (destroyed with the rest)
         self.bin_icons, self.cards, self.pin_icons = {}, {}, {}
         self.checks = {}                    # (select mode: the ticks stay by id; their marks are made again)
-        self.ticked = {i for i in self.ticked if i in self.app.notes}
         self.sections, self.sort_switch = {}, None
         self._picked, self._painters = None, {}
-        notes = self.memos()
         self._order = [n.id for n in notes]
         px, rows = self.app.px, []
 
@@ -427,6 +447,28 @@ class ListView:
         if first > 0:
             self.area.canvas.yview_moveto(first)
             self._sync_window()
+
+    def _list_key(self, notes):
+        """Everything the list's rows show: the same key, the same rows (refresh keeps them)."""
+        nw, app = self.nw, self.app
+        c = nw.colors
+        return (
+            tuple((n.id, n.style, n.header, n.body, n.color, n.font_family, n.date, n.end_date, n.pinned,
+                   n.modified, tuple(n.images), tuple(n.inline), repr(n.marks),
+                   repr(n.extra_texts) if n.extra_texts else "") for n in notes),
+            repr(app.prefs), self.day, self.search.get().strip(), self._width, self.selecting,
+            frozenset(self.ticked), nw.note.id,
+            frozenset(w.note.id for w in app.windows.values() if w is not nw),
+            c.bg, c.fg, frozenset(Colors.solid), texts.language(), date.today())
+
+    def _calm_cards(self):
+        """The rows kept: none lifted (the mouse or a pick left them so when the list was left)."""
+        self._picked = None
+        for paint in list(self._painters.values()):
+            try:
+                paint(None)
+            except tk.TclError:
+                pass
 
     def live_cards(self) -> int:
         """How many memo cards exist now (the rest of the list is only heights)."""
@@ -773,6 +815,10 @@ class ListView:
         card.lifts = CardLift(self.app, card, k, top_gap, bottom_gap, strips, icons, edge=edge, title=title)
 
         def picked(on):                     # picked with the arrow keys: the same lift as the mouse
+            if on is None:                  # (None: the list was left and is shown again; at rest)
+                state["hover"] = False
+                card.lifts.to(0, False)
+                return
             lift()
         self._painters[note.id] = picked
 
@@ -1007,10 +1053,20 @@ class ListView:
 
     def _on_resize(self, event):
         self._sync_soon()                                   # shown (or taller): fill the screen
-        if abs(event.width - self._width) > 4:
-            self._width = event.width
-            if self.nw.view == "list":
-                self.nw._later("list", 150, self.refresh)
+        if event.width > 1 and abs(event.width - self._width) > 4:     # (1: not laid out yet)
+            if self.nw.view == "list":      # (decided then, by its width then: one layout can pass through
+                self.nw._later("list", 150, self._width_changed)    # another width on its way, e.g. the
+            else:                           # page area's before the rail takes its room back)
+                self._width = event.width
+
+    def _width_changed(self):
+        try:
+            w = self.area.canvas.winfo_width()
+        except tk.TclError:
+            return
+        if w > 1 and abs(w - self._width) > 4:
+            self._width = w
+            self.refresh()
 
     def recolor(self, c):
         self.frame.configure(bg=c.bg)
@@ -1260,7 +1316,9 @@ SETTING_GROUPS = (
     ("grp_look", ("set_default_color", "set_theme_color", "set_transparency")),     # (the cursor: on the theme page)
     ("grp_place", ("set_snap", "set_auto_layout", "set_group_drag", "set_rail_hide", "set_minimize", "set_motion")),
     ("grp_general", ("set_language", "set_date_format", "set_pin_limit", "set_bin_days")),
-    ("grp_help", ("set_keys", "set_tour", "set_folder", "set_update")),     # (v1.2.6: General split in two)
+    ("grp_help", ("set_keys", "set_tour", "set_folder", "set_report", "set_update")),   # (v1.2.6: General
+                                                                                        # split in two; the
+                                                                                        # version last)
 )
 # Keys and gestures (U1): (the key, what it does) and (the gesture, what it does)
 KEY_ROWS = (
@@ -1281,7 +1339,7 @@ SETTING_HELP = {
     "set_snap": "help_snap", "set_auto_layout": "help_auto_layout", "set_rail_hide": "help_rail_hide", "set_minimize": "tip_minimize_style", "set_motion": "help_motion",
     "set_language": "help_language", "set_date_format": "help_date_format", "set_pin_limit": "help_pin_limit",
     "set_bin_days": "help_bin_days", "set_keys": "help_keys", "set_tour": "help_tour", "set_folder": "help_folder",
-    "set_update": "help_update", "set_group_drag": "help_group_drag",
+    "set_update": "help_update", "set_group_drag": "help_group_drag", "set_report": "help_report",
 }
 # Settings C (2026-11-28): each row's icon (Segoe Fluent), and the rows whose choice is in the row
 SETTING_ICONS = {
@@ -1290,6 +1348,7 @@ SETTING_ICONS = {
     "set_minimize": "\ue921", "set_motion": "\ue9f3", "set_language": "\ue775", "set_date_format": "\ue787",
     "set_pin_limit": "\ue718", "set_bin_days": "\ue74d", "set_keys": "\ue765", "set_folder": "\ue8b7",
     "set_update": "\ue896", "set_rail_hide": "\ue8a0", "set_tour": "\ue897", "set_group_drag": "\ue7c2",
+    "set_report": "\ued15",
 }
 QUICK = ("set_language", "set_motion", "set_bin_days", "set_auto_layout", "set_group_drag", "set_rail_hide",
          "set_pin_limit")   # (the pinned count: − n + in its row, no page of its own)
@@ -1298,7 +1357,6 @@ SET_CARD_LIFT = (0.62, 0.08)     # a card: the page mixed this far toward white 
 SET_CARD_EDGE = 0.16             # ... ringed 1 px in the page mixed this far toward its ink
 SET_ROW_HOVER = 0.06             # a row under the mouse: the card this far toward its ink
 SET_CHOICE_LIFT = (0.75, 0.16)   # the choice in use: a raised chip, the card toward white (light, dark)
-EXPORT_GLYPH = ""           # (Segoe Fluent: Export) the Memos card's export row
 UPDATE_NOTE_LINES = 12           # the release notes on the Update page: longer ones are cut with …
 SETTING_COLORS = {"set_color": "memo", "set_default_color": "default", "set_theme_color": "theme"}
 SETTING_SLIDE_MS = anim.LONG     # a setting's page slides in over the list
@@ -1376,7 +1434,8 @@ class SettingsView(SettingsPages):
         # (v1.2.6, the user's trim: no Memos card. Export is on the memo folder's page; this memo to the
         # bin is in the note menu and Ctrl+D, not a fourth time here)
         self.action_rows = []
-        tk.Frame(body, height=px(14), bd=0).pack(fill="x")      # (room under the last card)
+        self._end_space = tk.Frame(body, height=px(14), bd=0)    # (room under the last card: in the page's
+        self._end_space.pack(fill="x")                          # colour, recolor; it showed white, the user)
         self.rule = None
 
     def release(self):
@@ -1395,10 +1454,10 @@ class SettingsView(SettingsPages):
         px = self.app.px
         quick = key in QUICK
         row = tk.Frame(card, bd=0, cursor="" if quick else "hand2")
-        row.pack(fill="x", padx=px(10))
-        row.columnconfigure(1, weight=1)
+        row.pack(fill="x")                  # (its side room inside it, so the hover lights the card's whole
+        row.columnconfigure(1, weight=1)    # width: a strip at its left stayed unlit, the user)
         icon = tk.Label(row, bd=0, cursor=row.cget("cursor"))
-        icon.grid(row=0, column=0, sticky="w", padx=(0, px(8)), pady=px(7))
+        icon.grid(row=0, column=0, sticky="w", padx=(px(10), px(8)), pady=px(7))
         name = tk.Label(row, text=tr(key).split(" (")[0] if key != "set_language" else tr(key),
                         font=(UI_FONT, 9), anchor="w", cursor=row.cget("cursor"))
         name.grid(row=0, column=1, sticky="w")
@@ -1409,7 +1468,7 @@ class SettingsView(SettingsPages):
         self.list_rows[key] = (row, name, value, dot, chevron)
         if quick:
             self.quick[key] = control = self._quick_control(row, key)
-            control.grid(row=0, column=2, columnspan=3, sticky="e")
+            control.grid(row=0, column=2, columnspan=3, sticky="e", padx=(0, px(10)))
             control._stacked = False
             name.tooltip = Tooltip(name, tr(SETTING_HELP[key]))      # (what its page said)
             Tooltip(icon, tr(SETTING_HELP[key]))
@@ -1420,7 +1479,7 @@ class SettingsView(SettingsPages):
             dot.grid(row=0, column=2, padx=(0, px(5)))
             self.list_rows[key] = (row, name, value, dot, chevron)
         value.grid(row=0, column=3, sticky="e")
-        chevron.grid(row=0, column=4, padx=(px(4), 0))
+        chevron.grid(row=0, column=4, padx=(px(4), px(10)))
         name._full = name.cget("text")
         name.tooltip = Tooltip(name, "")    # (the full name, only while it is cut)
         row.bind("<Configure>", lambda e, k=key: self._fit_name(k), add="+")
@@ -1435,29 +1494,6 @@ class SettingsView(SettingsPages):
             w.bind("<Leave>", lambda e: hover(row.winfo_containing(e.x_root, e.y_root) in parts))
             w.bind("<ButtonRelease-1>", lambda e, k=key: self.open(k))
 
-    def _action_row(self, card, text, glyph, command, danger=False, tip=None):
-        """A row that does something at once (no page): its icon and its words, red for the bin."""
-        px = self.app.px
-        row = tk.Frame(card, bd=0, cursor="hand2")
-        row.pack(fill="x", padx=px(10))
-        icon = tk.Label(row, bd=0, cursor="hand2")
-        icon.pack(side="left", padx=(0, px(8)), pady=px(7))
-        name = tk.Label(row, text=text, font=(UI_FONT, 9), anchor="w", cursor="hand2")
-        name.pack(side="left", fill="x", expand=True)
-        parts = (row, icon, name)
-        self.action_rows.append((parts, glyph, danger))
-        if tip:
-            Tooltip(name, tip)
-
-        def hover(on):
-            k = self._card_colors()
-            for w in parts:
-                w.configure(bg=k.lit if on else k.rest)
-        for w in parts:
-            w.bind("<Enter>", lambda e: hover(True))
-            w.bind("<Leave>", lambda e: hover(row.winfo_containing(e.x_root, e.y_root) in parts))
-            w.bind("<ButtonRelease-1>", lambda e: command())
-
     def _fit_name(self, key):
         """The name cut with … to the room its row leaves (English names run longer): never under
         the value; the whole name on hover then."""
@@ -1465,8 +1501,9 @@ class SettingsView(SettingsPages):
         icon, px = self.row_icons[key], self.app.px
         try:
             room = (row.winfo_width() - icon.winfo_reqwidth() - px(8) - value.winfo_reqwidth()
-                    - (dot.winfo_reqwidth() + px(5) if dot is not None else 0) - chevron.winfo_reqwidth() - px(12))
-            f = tkfont.Font(font=name.cget("font"))
+                    - (dot.winfo_reqwidth() + px(5) if dot is not None else 0) - chevron.winfo_reqwidth() - px(12)
+                    - px(20))                   # (the row's own side room)
+            f = font_of(name, name.cget("font"))
         except tk.TclError:
             return
         full = name._full
@@ -1527,14 +1564,15 @@ class SettingsView(SettingsPages):
         """The choice beside the name when the row has room, else on a second line under the name."""
         row, name, *_ = self.list_rows[key]
         control, icon, px = self.quick[key], self.row_icons[key], self.app.px
-        need = icon.winfo_reqwidth() + px(8) + name.winfo_reqwidth() + px(12) + control.winfo_reqwidth()
+        need = (icon.winfo_reqwidth() + px(8) + name.winfo_reqwidth() + px(12) + control.winfo_reqwidth()
+                + px(20))                       # (the row's own side room)
         stacked = row.winfo_width() < need
         if stacked != control._stacked:
             control._stacked = stacked
             if stacked:
-                control.grid(row=1, column=1, columnspan=4, sticky="w", pady=(0, px(8)))
+                control.grid(row=1, column=1, columnspan=4, sticky="w", pady=(0, px(8)), padx=(0, px(10)))
             else:
-                control.grid(row=0, column=2, columnspan=3, sticky="e", pady=0)
+                control.grid(row=0, column=2, columnspan=3, sticky="e", pady=0, padx=(0, px(10)))
 
     def _well(self, c, k):
         """The quick choices' well: the card a step toward its ink (on a dark card too)."""
@@ -1596,6 +1634,7 @@ class SettingsView(SettingsPages):
             "set_group_drag": lambda: "",
             "set_folder": lambda: Path(self.app.store.folder).name,
             "set_update": lambda: f"v{version.VERSION}",
+            "set_report": lambda: "",
         }[key]()
 
     def _shown_color(self, which):
@@ -1784,8 +1823,9 @@ class SettingsView(SettingsPages):
                                  (self.bin_buttons, prefs.bin_days), (self.motion_buttons, self.app.clock.mode)):
                 self._paint_choices(buttons, now, well)
             self.pin_step.set(prefs.pin_limit)
-            accent = readable(self.frame, accent_color(self.frame, self.app.theme_colors().color, k.rest),
-                              k.rest, MARK_CONTRAST)    # on: the theme's colour (the ink read as off)
+            accent = readable(self.frame, accent_color(self.frame, self.nw.note.color, k.rest),
+                              k.rest, MARK_CONTRAST)    # on: the note's own colour, deep (v1.2.7, the user's
+                                                        # pick A; the theme's opposite clashed on a mint note)
             white = contrast(self.frame, accent, "#FFFFFF") >= MARK_CONTRAST     # (Windows' own: a white knob
             knob = "#FFFFFF" if white else "#202020"                             # on the accent, where it reads)
             off = readable(self.frame, c.muted, k.rest, MARK_CONTRAST)     # off: a quieter ring and knob
@@ -1802,6 +1842,7 @@ class SettingsView(SettingsPages):
         self.frame.configure(bg=c.bg)
         self.list_area.recolor(c.bg)
         self.detail_area.recolor(c.bg)
+        self._end_space.configure(bg=c.bg)
         for w in self.rows:
             w.configure(bg=c.bg)
         for lbl in self.labels:
@@ -1834,10 +1875,10 @@ class SettingsView(SettingsPages):
             paint_glyph(self.app, self.row_icons[key], SETTING_ICONS[key], ink, box=ICON_BOX)
         for seg in self.segs:               # (the card under the chips: their corners read on it)
             seg.configure(bg=k.rest)
-        for b in self.flat:
-            b.recolor(c)
         self.pin_step.recolor(k.rest, c.fg, readable(self.frame, c.muted, k.rest, MARK_CONTRAST), k.edge, k.lit)
         self._recolor_pages(c, k)
+        for b in self.flat:                 # (after the cards: a round chip's corners take what is around
+            b.recolor(c)                    # it, and on a dark note they kept the old white, the user)
         self.sync()
 
     def _alpha_moved(self, value):

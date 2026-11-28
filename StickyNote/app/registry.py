@@ -264,10 +264,6 @@ class RegistryMixin:
         self.save_soon()                # once it has come out (no fsync in its first frames)
         return nw
 
-    def newest_id(self) -> str | None:
-        """The pad id of the newest window."""
-        return next(reversed(self.windows), None)
-
     def can_reopen(self) -> bool:
         return any(self._reopenable(p) for p in self._closed)
 

@@ -108,9 +108,6 @@ def month_head(year: int, month: int, lang: str | None = None) -> tuple[str, str
     return str(month), f"{year}년" if lang == "ko" else str(year)
 
 
-def month_title(year: int, month: int) -> str:
-    return f"{year}년 {month}월" if _current == "ko" else f"{MONTHS_EN[month - 1]} {year}"
-
 
 def week_letters() -> str:
     return WEEK_LETTERS[_current]
@@ -381,7 +378,7 @@ TEXTS = {
 
     # settings
     "set_color": ("현재 메모 색상", "Current memo color"),
-    "set_default_color": ("새 메모 기본 색상", "Default color for new memos"),
+    "set_default_color": ("새 메모 기본 색상", "New memo color"),   # (v1.2.7: the long one was cut in its row)
     "set_theme_color": ("메인 테마 색 (달력 · 커서)", "Main theme color (calendar, cursor)"),
     "set_custom_color": ("개인 색 고르기", "Personal color"),
     "tip_custom_color": ("개인 색 · 빈 칸(+)을 누르면 추가\n고른 색을 한 번 더 누르면 다른 색으로 바꾸기",
@@ -480,6 +477,24 @@ TEXTS = {
                        "How many memos can be pinned to the top of the list. 0: none."),
     "help_bin_days": ("휴지통의 메모는 이 기간이 지나면 완전히 지워져요.",
                       "Memos in the bin are deleted for good after this long."),
+    # Settings → Help and app → Report a problem (report.py, v1.2.7)
+    "set_report": ("문제 보고하기", "Report a problem"),
+    "help_report": ("오류 내용을 GitHub에 보내 개발자에게 알려요.",
+                    "Sends what went wrong to the developer on GitHub."),
+    "rep_none": ("기록된 오류가 없어요. 이상한 점이 있으면 설명과 함께 보내 주세요.",
+                 "No errors recorded. If something looks wrong, send it with a few words."),
+    "rep_last": ("최근 오류 · {when}", "Last error · {when}"),
+    "rep_send": ("GitHub에 보고하기", "Report on GitHub"),
+    "rep_log": ("로그 파일 보기", "Show the log file"),
+    "rep_log_tip": ("error.log를 폴더에서 보여 줘요. 메일이나 메신저로 보내 주세요.",
+                    "Shows error.log in its folder, to send by mail or chat."),
+    "rep_private": ("보내기 전에 GitHub에서 전부 보여 줘요. 메모 내용과 사용자 폴더 이름은 들어가지 않아요.",
+                    "GitHub shows you everything before it is sent. Your memos and your user folder's "
+                    "name are never in it."),
+    "rep_prompt": ("**무슨 일이 있었나요?**\n(무엇을 하던 중이었는지 적어 주세요)",
+                   "**What happened?**\n(what were you doing when it went wrong?)"),
+    "err_notice": ("문제가 생겼어요. 개발자에게 알려 줄까요?", "Something went wrong. Tell the developer?"),
+    "err_report_tip": ("GitHub에 보고하기", "Report on GitHub"),
     # Settings → General → Update (updater.py)
     "set_update": ("업데이트", "Update"),
     "help_update": ("GitHub에 새 버전이 있는지 확인합니다. 설치는 직접 고를 때만 합니다.",

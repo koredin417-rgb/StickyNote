@@ -16,7 +16,8 @@ from PIL import Image, ImageDraw, ImageTk
 
 import winapi
 import anim
-from ui_common import RAIL_FADE_MS, RAIL_REST_MS, RAIL_W, PopupMenu, animate, fade, stop_animation
+from ui_common import (RAIL_FADE_MS, RAIL_REST_MS, RAIL_W, PopupMenu, animate, animating, fade, fill_corners,
+                       stop_animation)
 
 
 RAIL_SHOW_MS = 280               # the rail draws in from the left this long (asked for: quick, not a snap)
@@ -26,6 +27,7 @@ RAIL_STAGGER_S = 0.05            # notes resting at once (start, the setting tur
 RAIL_SOLID_FROM = 0.85           # a note at least this solid (transparency up to 15 %) slides as a solid one
                                  # (v1.2.6: the user's 5 % note only snapped; every see-through cover tried
                                  # failed on screen: black cut corners, an empty card, or nothing drawn)
+RAIL_TYPING_S = 1.5              # keys this recent: the rail swaps without its slide (typing shows at once)
 RAIL_ARM_S = 0.25                # back on a hover: its buttons take clicks only after this (they came under
                                  # a pointer on its way to the text)
 
@@ -40,12 +42,30 @@ class CalmRail:
         w = nw.win
         for seq in ("<FocusIn>", "<FocusOut>", "<Enter>", "<Leave>"):
             w.bind(seq, lambda e: self.check_soon(), add="+")
+        self._typed_at = 0.0
+        # every key, on a binding tag of its own ahead of the widgets' (as caret.py does): a key the text
+        # or the window binds itself (Ctrl+V, Ctrl+D, Shift+F10...) never reached <KeyPress> here, and
+        # what it did stayed under a sliding picture (v1.2.7 review)
+        tag = self._key_tag = f"railkeys{id(self)}"
+        w.bind_class(tag, "<KeyPress>", lambda e: self._typing())
+        for wid in (w, getattr(nw, "body", None), getattr(nw, "header_entry", None)):
+            if wid is not None:
+                wid.bindtags((tag,) + tuple(t for t in wid.bindtags() if t != tag))
+
+    def _typing(self):
+        """A key in the note: what is typed must show at once. A slide's picture over the note hid it
+        till the slide ended (the user: typing lagged while the rail faded): it goes now, the note laid
+        out as the rail ends; and while keys come, the rail swaps without a slide."""
+        self._typed_at = time.monotonic()
+        if self._cover is not None:
+            self._end_cover()
 
     # -- what the note is doing
     def _mine(self, top) -> bool:
         """``top`` is this note's window or its own calendar (using the calendar is using the note)."""
         cal = self.nw.calendar
-        return top is self.nw.win or (cal is not None and top is cal.top)
+        return (top is self.nw.win or (self._cover is not None and top is self._cover)
+                or (cal is not None and top is cal.top))
 
     def _focused(self) -> bool:
         try:
@@ -89,10 +109,17 @@ class CalmRail:
 
     # -- deciding
     def check_soon(self):
+        if getattr(self, "_check_queued", False):
+            return                          # (one check for every crossing until it runs: v1.2.7 review)
         try:
-            self.nw.win.after_idle(self.check)
+            self.nw.win.after_idle(self._queued_check)
+            self._check_queued = True
         except tk.TclError:
             pass
+
+    def _queued_check(self):
+        self._check_queued = False
+        self.check()
 
     def check(self):
         """Back at once when wanted; resting RAIL_REST_MS after nothing wants it (checked again then).
@@ -115,6 +142,11 @@ class CalmRail:
             return
         if self._busy():                    # a notice, a menu, a drag still up: looked at again later
             self._job = self.nw.win.after(RAIL_REST_MS, self._rested)    # (it ends without an event)
+            return
+        typing = time.monotonic() - self._typed_at
+        if typing < RAIL_TYPING_S:          # keys still coming: it waits for a pause (the user: a lag as it
+            wait = round((RAIL_TYPING_S - typing) * 1000) + 50              # went mid-typing, the text
+            self._job = self.nw.win.after(wait, self._rested)                # re-wrapping under the keys)
             return
         last = getattr(self.app, "_rail_swapped", 0.0)    # 5: many notes at once (start, the setting):
         now = time.monotonic()                              # one swap per STAGGER, not all in a tick
@@ -157,12 +189,15 @@ class CalmRail:
         nw = self.nw
         mode = self.app.clock.mode
         old = self._cover
-        if old is not None and getattr(old, "step", None) is not None and mode == "full":
+        if (old is not None and getattr(old, "step", None) is not None and mode == "full"
+                and animating(old.cv, "slide")):   # (fading: a layered window is not drawn again, the turn
+                                                    # back froze its picture; a new swap instead, v1.2.7)
             self._reverse(old, hidden)      # turned back mid-slide: the same slide runs back, no jump
             return
         self._end_cover()
         use = (cover and mode != "off" and nw.pad.alpha >= RAIL_SOLID_FROM and not self.app.moving
-               and not self.app.motion.drives(nw.pad.id))   # (moving: its picture would stay behind, the user)
+               and not self.app.motion.drives(nw.pad.id)    # (moving: its picture would stay behind, the user)
+               and time.monotonic() - self._typed_at > RAIL_TYPING_S)  # (typing: its picture hid the words)
         before = self._shot() if use else None
         if before is not None and nw.edge == 0:     # the shot's corners outside the note's rounding are
             before = self._page_corners(before)     # black: its pieces slide, and carried them along
@@ -201,6 +236,7 @@ class CalmRail:
         nw = self.nw
         self.hidden = hidden
         try:
+            nw.btn_color.rest(hidden)           # (the colour tab rests with the rail: the user's pick)
             nw._sized(nw.win.winfo_width(), nw.win.winfo_height())
         except tk.TclError:
             return False
@@ -241,18 +277,46 @@ class CalmRail:
         animate(top.cv, "slide", max(1, round(ms * k0)), lambda t: top.step and top.step(k0 * (1 - t)),
                 lambda: self._fade_off(top), ease=lambda t: t, kind="move")
 
+    def _tab_fade(self, before, page):
+        """The colour tab's spot on the cover, fading from the tab to the page (indexed like the rail's
+        ramp: 0 shown, last gone), or (None, None) where the note has no tab."""
+        nw, cv, top = self.nw, None, self._cover
+        b = getattr(self, "_tab_box", None)
+        if b is None or top is None:
+            return None, None
+        from ui_common import TAB_H, TAB_W, tab_image
+        x0, y0, x1, y1 = b
+        w, h = x1 - x0, y1 - y0
+        if w <= 0 or h <= 0:
+            return None, None
+        px = self.app.px
+        bg = tuple(c // 257 for c in nw.win.winfo_rgb(page))
+        off = Image.new("RGBA", (w, h), bg + (255,))
+        tw, th = px(TAB_W), min(px(TAB_H), h)
+        tab = tab_image(tw, th, nw.btn_color._fill)
+        alpha = tab.getchannel("A")
+        # it draws up into the note's top edge as it fades (and down from it, fading in): in step with the
+        # rail, from the same progress (the user's call). A picture a pixel of travel, so it never jumps
+        steps = max(RAIL_STEPS, th + 1)
+        ramp = []
+        for i in range(steps):
+            k = i / (steps - 1)
+            frame = off.copy()
+            shift = round(th * k)
+            if shift < th:
+                piece = tab.crop((0, shift, tw, th))
+                piece.putalpha(alpha.crop((0, shift, tw, th)).point(lambda a, f=1 - k: round(a * f)))
+                frame.alpha_composite(piece, ((w - tw) // 2, 0))
+            ramp.append(ImageTk.PhotoImage(frame.convert("RGB"), master=top))
+        top.photos.extend(ramp)
+        return top.cv.create_image(x0, y0, anchor="nw", image=ramp[0]), ramp
+
     def _page_corners(self, shot):
         """``shot`` with its four corners outside the note's rounding (DWM's, black in a capture) in
         the page colour: the pieces cut from it slide, and their black corners showed inside the note
         (the user: black edges while the rail moved)."""
-        w, h = shot.size
-        r, s = self.app.px(8) + 1, 4
-        mask = Image.new("L", (w * s, h * s), 255)
-        ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * s - 1, h * s - 1), radius=r * s, fill=0)
-        page = Image.new("RGB", (w, h), tuple(c // 257 for c in self.nw.win.winfo_rgb(self.nw.colors.bg)))
-        out = shot.copy()
-        out.paste(page, (0, 0), mask.resize((w, h), Image.LANCZOS))
-        return out
+        page = tuple(c // 257 for c in self.nw.win.winfo_rgb(self.nw.colors.bg))
+        return fill_corners(shot.copy(), self.app.px(8) + 1, page)
 
     def _shot(self):
         nw = self.nw
@@ -279,6 +343,7 @@ class CalmRail:
             right = next((box(b)[0] for b in (nw.btn_color, nw.btn_min, nw.btn_close) if b.winfo_ismapped()),
                          nw.win.winfo_width() - nw.edge)
             grip = box(nw.grip) if nw.grip.winfo_ismapped() else None
+            self._tab_box = box(nw.btn_color) if nw.btn_color.winfo_ismapped() else None
             return nw.edge, px(RAIL_W), box(nw.bar)[3], right, grip
         except tk.TclError:
             return None
@@ -301,10 +366,26 @@ class CalmRail:
             if nw.edge == 0:                # click-through) is not shown again as its canvas changes, only
                 winapi.clip_box(top, w, h, self.app.px(8))     # its corners rounded as the note's
             top.lift(nw.win)                # as its alpha does (seen in a recording: no slide, only the fade)
+            cv.bind("<ButtonPress>", self._cover_press)     # (not click-through while it slides: v1.2.7)
             top.update_idletasks()
             return top
         except (tk.TclError, ValueError, OSError):
             return None
+
+    def _cover_press(self, event):
+        """A click on the sliding picture (it is not click-through while it slides): the slide ends, the
+        note laid out as the rail now is, and the press goes to what is under it (it was lost)."""
+        x, y, num = event.x_root, event.y_root, event.num
+        self._end_cover()
+        nw = self.nw
+        try:
+            nw.win.update_idletasks()
+            under = nw.win.winfo_containing(x, y)
+            if under is not None and self._mine(under.winfo_toplevel()):
+                under.event_generate(f"<ButtonPress-{num}>", x=x - under.winfo_rootx(),
+                                     y=y - under.winfo_rooty(), rootx=x, rooty=y, when="tail")
+        except tk.TclError:
+            pass
 
     @staticmethod
     def _moving_text(before, box, grip, page):
@@ -343,7 +424,8 @@ class CalmRail:
         body_img = self._moving_text(before, (left, row, w - e, h - e), grip, page)
         bar_item = put(bar_img, left, e)
         body_item = put(body_img, left, row)
-        put(before.crop((right, e, w - e, row)), right, e)        # the dot, -, x stay
+        put(before.crop((right, e, w - e, row)), right, e)        # the tab, -, x stay
+        tab_item, tab_ramp = self._tab_fade(before, page)         # (the tab fades with the rail)
         if grip is not None:
             put(before.crop(grip), grip[0], grip[1])               # the grip stays
         if e:                                                      # the window's own edge, kept on top
@@ -360,6 +442,9 @@ class CalmRail:
             cv.coords(rail_item, e - round(rw * out), e)           # in from the left, out to the left (the
             cv.itemconfigure(rail_item, image=ramp[min(RAIL_STEPS - 1, round(out * (RAIL_STEPS - 1)))])
                                                                    # user's call): beside the text, never over it
+            if tab_item is not None:
+                last = len(tab_ramp) - 1           # (up into the top edge with the rail's going, down with it)
+                cv.itemconfigure(tab_item, image=tab_ramp[min(last, round(out * last))])
         top.step = step
         top.frames = 0
         step(0.0)
@@ -368,7 +453,7 @@ class CalmRail:
 
     def _fade_off(self, top):
         """The cover fades off the live note: see-through (layered) and click-through from now on."""
-        if self._cover is not top:
+        if self._cover is not top or self.nw._closing:      # (closing: fade_out fades it with the note)
             return
         try:
             a0 = min(self.nw.pad.alpha, 0.999)
@@ -405,3 +490,7 @@ class CalmRail:
         self._cancel()
         self._end_cover()
         self._rail_cache = None
+        try:                                # (a class binding is the app's: it kept the closed note alive)
+            self.nw.win.unbind_class(self._key_tag, "<KeyPress>")
+        except (AttributeError, tk.TclError):
+            pass
