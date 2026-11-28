@@ -453,6 +453,8 @@ TEXTS = {
     "grp_place": ("배치", "Arrangement"),
     "grp_general": ("일반", "General"),
     "grp_help": ("도움말 · 앱", "Help and app"),
+    "hex_use": ("적용", "Use"),
+    "hex_bad": ("#FFF1DE처럼 여섯 자리 색상 코드로 입력해 주세요", "Type a 6-digit colour code, like #FFF1DE"),
     "set_group_drag": ("붙은 노트 함께 움직이기", "Move snapped notes together"),
     "help_group_drag": ("서로 붙어 있는 노트를 끌거나 크기를 바꾸면 붙은 노트도 함께 움직이고 크기가 맞춰져요. Alt를 누른 채 끌면 이번만 반대로 해요.", "Dragging or resizing a note moves and resizes the notes snapped to it as well. Hold Alt while dragging to do the opposite, just this once."),
     "help_color": ("지금 보고 있는 메모의 색이에요. 다른 노트는 바뀌지 않아요.",

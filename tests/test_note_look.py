@@ -71,7 +71,7 @@ class NoteLookTest(unittest.TestCase):
         labels = menu.labels()
         for key in ("menu_style", "menu_trash", "menu_tidy"):
             self.assertIn(tr(key), labels)
-        for key in ("menu_new_memo", "menu_minimize", "menu_keys", "menu_settings", "menu_group_drag",
+        for key in ("menu_minimize", "set_keys", "menu_settings", "set_group_drag",
                     "menu_default_size", "menu_calendar", "menu_on_top", "menu_list", "menu_new_window"):
             self.assertNotIn(tr(key), labels)    # (v1.2.6: a button on screen does each of these)
 

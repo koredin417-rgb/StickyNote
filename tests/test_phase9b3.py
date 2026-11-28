@@ -158,7 +158,7 @@ class KeysPageTest(Case):
     def test_in_settings_not_the_menu(self):
         labels = self.nw._more_menu().labels()     # (v1.2.6, the user's trim: Settings has the page)
         PopupMenu.close_current()
-        self.assertFalse(any(lb.startswith(tr("menu_keys")) for lb in labels), labels)
+        self.assertFalse(any(lb.startswith(tr("set_keys")) for lb in labels), labels)
         self.assertIn("set_keys", dict(__import__("ui_views").SETTING_GROUPS)["grp_help"])
 
     def test_opens_in_settings(self):

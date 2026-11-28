@@ -170,6 +170,7 @@ class NoteWindow:
         self.rail_top = tk.Frame(rail, bd=0, cursor="fleur")
         self.rail_top.pack(side="top", fill="x", pady=(px(RAIL_PAD), 0))
         self.rail_sep = tk.Frame(self.rail_top, width=px(16), height=1, bd=0)    # nav | format
+        self.rail_sep_create = tk.Frame(self.rail_top, width=px(16), height=1, bd=0)    # create | views (item 21)
         main = self.main = tk.Frame(self.frame, bd=0)
         main.pack(side="left", fill="both", expand=True)
 
@@ -181,8 +182,8 @@ class NoteWindow:
             return IconButton(master or self.rail_top, app, glyph, act, tip, width=RAIL_BUTTON[0],
                               height=RAIL_BUTTON[1], box=RAIL_ICON_BOX, **kw)
         self.btn_memo = rail_button(GLYPH["add"], self.new_memo, tr("tip_new_memo"))
-        self.btn_window = rail_button(GLYPH["note"], lambda: app.new_window(self), tr("tip_new_window"),
-                                      overlay=GLYPH["add"])
+        self.btn_window = rail_button(GLYPH["open_window"], lambda: app.new_window(self), tr("tip_new_window"))
+        # (item 21: Windows' own "open in a new window", not a second + beside the new memo's)
         self.btn_list = rail_button(GLYPH["list"], self.show_list, tr("tip_list"))
         self.btn_cal = rail_button(GLYPH["calendar"], self.toggle_calendar, tr("tip_calendar"))
         self.btn_pin = rail_button(GLYPH["on_top"], self.toggle_pin, tr("tip_pin"))
@@ -368,6 +369,8 @@ class NoteWindow:
                                                                                         self._todo_hover_check)))
         Tooltip(self.todo_undo, tr("tip_todo_undo"))
         Tooltip(self.todo_remove, tr("tip_todo_remove"))
+        self.body.bind("<Configure>", lambda e: self._todo_row and self._later(     # (item 15: the text
+            "todo_follow", 0, lambda: self._todo_row and self._show_todo_icons(self._todo_row)), add="+")  # re-laid
         for w in (self.body, self.header_entry, win):
             for k in ("d", "Lock-D"):           # (with Caps Lock on the letter comes as a capital)
                 w.bind(f"<Control-{k}>", lambda e: (self.trash_current() if self.view == "home" else None,
@@ -1951,9 +1954,12 @@ class NoteWindow:
         bh, gap = px(RAIL_BUTTON[1]), px(RAIL_GAP)
         room = height - 2 * self.edge - 2 * px(RAIL_PAD) - 2 * bh      # under the top pad, above the gear and ⋯
 
+        create = (self.btn_memo, self.btn_window)
+
         def need(bs):
             both = any(b in self.format_buttons for b in bs) and any(b in self.nav_buttons for b in bs)
-            return len(bs) * bh + (gap if both else 0)
+            split = any(b in create for b in bs) and any(b in self.nav_buttons and b not in create for b in bs)
+            return len(bs) * bh + (gap if both else 0) + (gap if split else 0)
         show = list(wanted)
         for b in self.give_way:
             if need(show) <= room:
@@ -1970,10 +1976,16 @@ class NoteWindow:
             for b in self.nav_buttons + self.format_buttons:
                 b.pack_forget()
             self.rail_sep.pack_forget()
+            self.rail_sep_create.pack_forget()
             nav = any(b in self.nav_buttons for b in shown)
+            made = any(b in create for b in shown)
+            views = next((v for v in shown if v in self.nav_buttons and v not in create), None)
+            pad = ((gap - 1) // 2, gap - 1 - (gap - 1) // 2)
             for b in shown:
+                if b is views and made:     # (item 21: "create" apart from "views")
+                    self.rail_sep_create.pack(side="top", pady=pad)
                 if b is next((f for f in shown if f in self.format_buttons), None) and nav:
-                    self.rail_sep.pack(side="top", pady=((gap - 1) // 2, gap - 1 - (gap - 1) // 2))
+                    self.rail_sep.pack(side="top", pady=pad)
                 b.pack(side="top")
         self._draw_row(width)
 
@@ -2021,8 +2033,9 @@ class NoteWindow:
         nf, sf = self._num_font, self._small_font
         base = round(h / 2 + 0.36 * px(DATE_NUM_PX))       # the digits' ink centred in the row
         x = px(10)                          # in line with the memo's text under it
-        cv.create_text(x, base - nf.metrics("ascent"), anchor="nw", text=num, font=nf, fill=c.fg, tags=("text",))
-        x += nf.measure(num) + px(6)
+        cv.create_text(x, base - nf.metrics("ascent"), anchor="nw", text=num, font=nf, tags=("text",),
+                       fill=c.fg if folded else c.muted_text)   # (item 19: quieter than the memo's title;
+        x += nf.measure(num) + px(6)                            # folded, it leads the strip with the memo)
         hint = None
         if folded:                          # what the memo says, cut to fit (cached: runs at every resize)
             lines = self._fold_lines()      # (the first fold's hint goes after it, quieter, where it
@@ -2138,6 +2151,7 @@ class NoteWindow:
         for w in (self.rail, self.rail_top):
             w.configure(bg=rc.bg)
         self.rail_sep.configure(bg=rc.border)
+        self.rail_sep_create.configure(bg=rc.border)
         for b in self.rail_buttons:
             b.recolor(rc, strong=(b is self.btn_pin and p.pinned))
         for b in (self.btn_back, self.btn_min, self.btn_close):
@@ -2837,10 +2851,10 @@ class NoteWindow:
         px = self.app.px
         size = px(22)
         y = info[1] + (info[3] - size) // 2
-        right = self.body.winfo_width() - px(6) - size
-        self.todo_remove.place(x=right, y=y, width=size, height=size, bordermode="ignore")
-        if self._line_mark(row) == DONE:
-            self.todo_undo.place(x=right - size, y=y, width=size, height=size, bordermode="ignore")
+        right = -(px(6) + size)             # from the text's right edge: they follow it (item 15: they
+        self.todo_remove.place(relx=1.0, x=right, y=y, width=size, height=size, bordermode="ignore")   # stayed
+        if self._line_mark(row) == DONE:                                   # at the old width when the rail hid)
+            self.todo_undo.place(relx=1.0, x=right - size, y=y, width=size, height=size, bordermode="ignore")
         else:
             self.todo_undo.place_forget()
         self._todo_row = row

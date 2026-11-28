@@ -20,10 +20,10 @@ import version
 import winapi
 from store import BACKUPS_KEPT, CUSTOM_COLORS, SNAP_GAPS
 from texts import tr
-from ui_common import (GLYPH, ICON_BOX, MARK_CONTRAST, PALETTE, TEXT_CONTRAST, UI_FONT, Colors, FlatButton,
+from ui_common import (GLYPH, ICON_BOX, MARK_CONTRAST, PALETTE, TEXT_CONTRAST, UI_FONT, Colors, EntryHint, FlatButton,
                        FontPicker, NumberBox, Slider, Stepper, Tooltip, _finish_typing_first, _mix, accent_color,
                        contrast, dot_photo, fit_text, hero_photo, keycap_photo, luminance, paint_glyph, readable,
-                       ui_font)
+                       parse_hex, ui_font)
 
 PAGE_KEYS = ("set_color", "set_font", "set_default_color", "set_theme_color", "set_transparency",
              "set_snap", "set_minimize", "set_date_format", "set_keys", "set_folder", "set_update")
@@ -211,6 +211,7 @@ class SettingsPages:
             w.configure(bg=k.rest, fg=readable(self.frame, c.muted, k.rest, TEXT_CONTRAST))
         for fn in self.page_recolors.values():
             fn(c, k)
+        self._recolor_hex(c)
 
     def _sync_pages(self):
         for fn in self.page_syncs.values():
@@ -278,6 +279,7 @@ class SettingsPages:
             Tooltip(cv, tr("tip_custom_color"))
             custom.append(cv)
         self.palettes[which] = (basic, custom)
+        self._hex_row(inner, which)
         warn = self._on_card(tk.Frame(inner, bd=0))       # a colour too strong for text: what happens
         words = self._card_text(warn, muted=True, wrap=True)
         words.pack(fill="x")
@@ -330,6 +332,69 @@ class SettingsPages:
                 line.configure(fg=pc.fg)
                 note.configure(highlightbackground=pc.border, highlightcolor=pc.border)
         self.page_syncs[{"memo": "set_color", "default": "set_default_color", "theme": "set_theme_color"}[which]] = sync
+
+    def _hex_row(self, inner, which):
+        """A colour by its hex code (v1.2.6, the user: "#FFF1DE" or "FFF1DE"): a swatch that shows the
+        code as it is typed, the field, and Use (or Enter). Used at once, and kept among the personal
+        colours when there is room and it is not one already."""
+        px = self.app.px
+        row = self._on_card(tk.Frame(inner, bd=0))
+        row.pack(anchor="w", pady=(px(8), 0))
+        size = px(SWATCH_PX) - px(4)
+        dot = self._on_card(tk.Canvas(row, width=size, height=size, highlightthickness=0, bd=0))
+        dot.pack(side="left", padx=(0, px(6)))
+        well = tk.Frame(row, bd=0)
+        well.pack(side="left")
+        var = tk.StringVar(well)
+        entry = tk.Entry(well, textvariable=var, width=9, bd=0, relief="flat", highlightthickness=0,
+                         font=(UI_FONT, 10))
+        entry.pack(side="left", ipady=px(3), padx=px(6))
+        hint = EntryHint(entry, "#FFF1DE", var)
+        use = FlatButton(row, tr("hex_use"), lambda: self._apply_hex(which))
+        use.pack(side="left", padx=(px(6), 0))
+        self.flat.append(use)
+        bad = self._card_text(inner, "", font=(UI_FONT, 8))
+        bad.pack(anchor="w")
+        entry.bind("<Return>", lambda e: (self._apply_hex(which), "break")[1])
+        var.trace_add("write", lambda *a: self._show_hex(which))
+        self.__dict__.setdefault("hex_rows", {})[which] = (row, dot, well, var, entry, hint, bad)
+
+    def _show_hex(self, which):
+        """The swatch shows the code being typed when it reads as a colour; the warning goes."""
+        row, dot, well, var, entry, hint, bad = self.hex_rows[which]
+        color = parse_hex(var.get())
+        dot.delete("all")
+        if color is not None:
+            size = int(dot.cget("width"))
+            k = self._card_colors()
+            ring = readable(dot, Colors.of(dot, color, solid=True).border, k.rest, MARK_CONTRAST)
+            dot._photo = dot_photo(self.app, color, ring, size, self.app.px(1))
+            dot.create_image(size // 2, size // 2, image=dot._photo)
+        bad.configure(text="")
+
+    def _apply_hex(self, which):
+        row, dot, well, var, entry, hint, bad = self.hex_rows[which]
+        text = var.get()
+        if not text.strip():
+            return
+        color = parse_hex(text)
+        if color is None:
+            bad.configure(text=tr("hex_bad"), fg=readable(bad, self.nw.colors.danger, self._card_colors().rest,
+                                                           MARK_CONTRAST))
+            return
+        palette = {c.upper() for _n, c in PALETTE}
+        if color not in palette and color not in self.app.prefs.custom_colors:
+            self.app.add_custom_color(color)         # (kept, when there is room)
+        self._pick(which, color)
+        var.set("")
+
+    def _recolor_hex(self, c):
+        k = self._card_colors()
+        for row, dot, well, var, entry, hint, bad in self.__dict__.get("hex_rows", {}).values():
+            well.configure(bg=c.well)
+            entry.configure(bg=c.well, fg=c.fg, insertbackground=self.app.cursor_color(c.well),
+                            selectbackground=c.select, selectforeground=c.fg)
+            hint.update()
 
     def _draw_swatch(self, cv, color, selected):
         """A round swatch on the card: the colour itself, ringed so it shows on its own colour; the

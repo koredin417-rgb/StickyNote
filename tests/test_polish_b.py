@@ -158,6 +158,61 @@ class KeyboardTest(Case):
         self.assertFalse(b.find_withtag("focusring"))
 
 
+class HexTest(Case):
+    """A colour by its hex code on the colour pages (the user: "#FFF1DE" or "FFF1DE", both)."""
+
+    def test_both_forms_read(self):
+        from ui_common import parse_hex
+        self.assertEqual(parse_hex("#FFF1DE"), "#FFF1DE")
+        self.assertEqual(parse_hex("fff1de"), "#FFF1DE")
+        self.assertEqual(parse_hex(" #ff f1de "), "#FFF1DE")
+        for bad in ("", "#FFF", "FFF1D", "#GGGGGG", "FFF1DE0"):
+            self.assertIsNone(parse_hex(bad), bad)
+
+    def type_into(self, entry, text):
+        entry.focus_force()
+        self.settle(0.1)
+        for ch in text:
+            entry.event_generate("<KeyPress>", keysym="numbersign" if ch == "#" else ch, when="tail")
+        entry.event_generate("<KeyPress>", keysym="Return", when="tail")
+        self.settle(0.3)
+
+    def test_typed_code_sets_the_memo_colour(self):
+        nw = self.nw
+        nw.show_settings()
+        self.settle()
+        sv = nw.settings_view
+        sv.open("set_color", animated=False)
+        self.settle(0.3)
+        row, dot, well, var, entry, hint, bad = sv.hex_rows["memo"]
+        self.type_into(entry, "fff1de")
+        self.assertEqual(nw.note.color.upper(), "#FFF1DE")
+        self.assertIn("#FFF1DE", self.app.prefs.custom_colors)      # (kept among the personal colours)
+        self.assertEqual(var.get(), "")
+        self.type_into(entry, "zz12")
+        self.assertEqual(bad.cget("text"), tr("hex_bad"))
+        self.assertEqual(nw.note.color.upper(), "#FFF1DE")         # (unchanged)
+
+
+class RailWhileMovingTest(Case):
+    """The rail coming back while notes are dragged: no slide (its picture stayed behind, the user)."""
+
+    def test_no_slide_while_moving(self):
+        nw, app = self.nw, self.app
+        app.prefs.rail_hide = True
+        rc = nw.rail_calm
+        rc.hide()
+        self.settle(1.0)
+        self.assertTrue(rc.hidden)
+        app.moving = True
+        try:
+            rc.show()
+            self.assertIsNone(rc._cover)
+            self.assertFalse(rc.hidden)
+        finally:
+            app.moving = False
+
+
 class TrimTest(Case):
     """The user's trim (v1.2.6): Settings on the rail at every size, the menus without repeats."""
 

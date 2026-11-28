@@ -1,5 +1,51 @@
 # Changelog
 
+## 1.2.6 — 2026-11-28
+
+Fewer menus, one place for each thing, and the rest of the app review (phase B).
+
+### Changed
+- **Settings has its own button:** a gear at the bottom of the rail, above ⋯, at every note size.
+  The smallest note is a little taller (205 px) so every button still fits.
+- **The note menu is shorter:** it has only what no button on screen does. New memo, Minimize,
+  Keys and gestures and Settings are gone from it (each has a button or a key). New window,
+  Calendar, Keep on top and Memo list show there only when the note is too short for their buttons.
+  "Use this size for new notes" moved to the Tidy menu, next to the size it sets. Moving snapped
+  notes together is a switch in Settings › Arrangement.
+- **The calendar's ⋯ menu** has only Detach / Attach. "This month" and the big / small view are
+  its head's own buttons.
+- **Settings:** the text cursor's colour is on the main theme colour page. General is split into
+  General and Help and app. Export is on the memo folder's page. The "move this memo to the bin"
+  row is gone (the note menu and Ctrl+D have it).
+- **Buttons are smooth rounded chips** everywhere (list, Settings, the tour), and a choice's chips
+  no longer sit in a square well. The steppers' − and + are round chips. The tour's card has
+  round corners.
+- **Bin cards look like the list's cards:** the title first, a quiet "n days left · date", the paper
+  lift, and restore and delete as icons under the mouse.
+- **The big calendar has more room:** a last row that is all next month is left out (the other rows
+  grow), a day's memos start right under its number unless a period crosses that day, and a single
+  long title takes two lines.
+- **Period lines in the small calendar are smooth** (round where they start and end).
+- **Back to this month:** click the calendar's month number.
+- **Menus from the keyboard:** Shift+F10 or the Menu key opens the text's menu at the caret, or the
+  note's menu.
+- **Keyboard focus:** Tab reaches the buttons; the one with the keys has a ring; Enter or Space
+  presses it.
+- **Easier to hit:** the colour dot is as wide as − and ×, and × reaches the window's edge.
+- **The date is quieter than the memo's title** (title first).
+- **The rail:** a thin line between "new" and the views, and the new-window button has its own icon.
+- **The colour menu** is 5 × 2. On a dark note the colour dot has a light ring (it looked like a hole).
+- **A colour by its code:** each colour page has a field for a hex code, "#FFF1DE" or "FFF1DE". It
+  is used at once and kept among your colours when there is room.
+
+### Fixed
+- The to-do line's undo and remove buttons follow the text when the rail hides or comes back.
+- **The resting rail on a nearly solid note** (up to 15 % see-through) slides like on a solid one.
+  The see-through version from 1.2.5 showed black corners or an empty card on some screens; a
+  clearly see-through note switches without the slide, as before.
+- The rail no longer starts a slide while notes are being moved (its picture stayed behind), and a
+  slide's picture has no black corners.
+
 ## 1.2.5 — 2026-11-28
 
 Polish from the app review: the parts that looked unfinished.

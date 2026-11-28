@@ -77,7 +77,7 @@ PALETTE = (
     ("Charcoal", "#2E2E2E"),
 )
 
-MIN_W, MIN_H = 260, 196         # (v1.2.6: the five view buttons, the Settings gear and ⋯ always fit)
+MIN_W, MIN_H = 260, 205         # (v1.2.6: the five view buttons with their divider, the Settings gear and ⋯ always fit)
 GRIP_REACH = 28                  # on the list and bin pages the grip shows only this close to the corner
 TOAST_RADIUS, TOAST_INSET = 9, 3   # the bottom bar: a rounded card this round, its words this far in
 SETTINGS_MIN_W, SETTINGS_MIN_H = 320, 420     # Settings opens at least this big (the window only: D)
@@ -121,7 +121,7 @@ RAIL_W = 38                      # the rail down a note's left side, with its co
 RAIL_BUTTON = (30, 26)           # ... its buttons (w, h)
 RAIL_PAD = 6                     # ... the room above its first button and under its ⋯
 RAIL_GAP = 9                     # ... between its nav and format buttons (a short line in the middle)
-DATE_NUM_PX = 22                 # the date row: today's day, bold (px, not pt) ...
+DATE_NUM_PX = 18                 # the date row: today's day, bold (px, not pt; 22 before v1.2.6, item 19: the memo's title first) ...
 DATE_SMALL_PX = 13               # ... the month and weekday beside it, a folded memo's text, a page's name
 CAL_NUM_PX = 28                  # the calendar's head: the month's number, bold (px) ...
 CAL_YEAR_PX = 13                 # ... and the year beside it, on its baseline (like the note's date row)
@@ -1279,8 +1279,20 @@ class ColorDot(tk.Canvas):
         w, h, d = int(self.cget("width")), int(self.cget("height")), self.app.px(12)
         x0, y0 = (w - d) // 2, (h - d) // 2
         fill = readable(self, self.color, colors.bg, 1.35)     # (its own colour, a step deeper: it shows on itself)
+        if getattr(colors, "dark", False):  # (item 17: on a dark note a dark dot read as a hole: a light ring,
+            self._ring = _mix(self, colors.fg, colors.bg, 0.3)     # its fill a step above the page)
+            fill = _mix(self, self.color, colors.fg, 0.16)
         self._photo = dot_photo(self.app, fill, self._ring, d, self.app.px(1))     # (smooth, no jagged oval)
         self.create_image(w // 2, h // 2, image=self._photo)
+
+
+def parse_hex(text):
+    """A colour typed as a hex code: "#FFF1DE" or "FFF1DE" (any case, spaces ignored) -> "#FFF1DE";
+    anything else -> None (the user: recognize them both)."""
+    t = "".join(str(text).split()).lstrip("#")
+    if len(t) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in t):
+        return "#" + t.upper()
+    return None
 
 
 FLAT_RADIUS = 6                  # a text button's corners (px at 100 %): a smooth rounded chip (v1.2.6, item 11)
@@ -2285,7 +2297,7 @@ class PopupMenu:
         colors, current, _command = self._swatch
         row = tk.Frame(body, bg=c.bg, bd=0)
         row.pack(fill="x", padx=px(10), pady=(px(2), px(6)))
-        size, per = px(18), 7
+        size, per = px(18), 5             # (item 18: the 10 colours as 5 x 2, personal ones in rows after)
         for i, color in enumerate(colors):
             cv = tk.Canvas(row, width=size, height=size, bd=0, highlightthickness=0, bg=c.bg, cursor="hand2")
             cv.grid(row=i // per, column=i % per, padx=(0, px(4)), pady=(0, px(4)))
