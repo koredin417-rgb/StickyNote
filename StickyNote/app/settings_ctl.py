@@ -156,8 +156,13 @@ class SettingsMixin:
         self.refresh_lists()
 
     def toggle_group_drag(self):
-        self.prefs.group_drag = not self.prefs.group_drag
+        self.set_group_drag(not self.prefs.group_drag)
+
+    def set_group_drag(self, on):
+        """Settings > 배치 (v1.2.6; it was in the note menu): snapped notes move and resize together."""
+        self.prefs.group_drag = bool(on)
         self.request_save()
+        self._sync_settings()
 
     def set_list_sort(self, sort):
         self.prefs.list_sort = sort if sort in LIST_SORTS else LIST_SORTS[0]

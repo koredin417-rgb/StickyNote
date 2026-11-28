@@ -170,6 +170,7 @@ class NoteWindow:
         self.rail_top = tk.Frame(rail, bd=0, cursor="fleur")
         self.rail_top.pack(side="top", fill="x", pady=(px(RAIL_PAD), 0))
         self.rail_sep = tk.Frame(self.rail_top, width=px(16), height=1, bd=0)    # nav | format
+        self.rail_sep_create = tk.Frame(self.rail_top, width=px(16), height=1, bd=0)    # create | views (item 21)
         main = self.main = tk.Frame(self.frame, bd=0)
         main.pack(side="left", fill="both", expand=True)
 
@@ -181,8 +182,8 @@ class NoteWindow:
             return IconButton(master or self.rail_top, app, glyph, act, tip, width=RAIL_BUTTON[0],
                               height=RAIL_BUTTON[1], box=RAIL_ICON_BOX, **kw)
         self.btn_memo = rail_button(GLYPH["add"], self.new_memo, tr("tip_new_memo"))
-        self.btn_window = rail_button(GLYPH["note"], lambda: app.new_window(self), tr("tip_new_window"),
-                                      overlay=GLYPH["add"])
+        self.btn_window = rail_button(GLYPH["open_window"], lambda: app.new_window(self), tr("tip_new_window"))
+        # (item 21: Windows' own "open in a new window", not a second + beside the new memo's)
         self.btn_list = rail_button(GLYPH["list"], self.show_list, tr("tip_list"))
         self.btn_cal = rail_button(GLYPH["calendar"], self.toggle_calendar, tr("tip_calendar"))
         self.btn_pin = rail_button(GLYPH["on_top"], self.toggle_pin, tr("tip_pin"))
@@ -199,6 +200,9 @@ class NoteWindow:
                                self.btn_bullets, self.btn_todo, self.btn_picture)
         self.btn_more = rail_button(GLYPH["more"], self._more_menu, tr("tip_more"), master=rail)
         self.btn_more.pack(side="bottom", pady=(0, px(RAIL_PAD)))
+        self.btn_settings = rail_button(GLYPH["gear"], self.show_settings, tr("tip_settings"), master=rail)
+        self.btn_settings.pack(side="bottom")   # (v1.2.6, the user: Settings out of the menu, at every size;
+                                                # MIN_H leaves room for it and every view button)
         # a short note gives these up first, in this order: they are in the ⋯ menu then. The format
         # buttons go first (B/I/U/S have keys); the calendar button goes last (Q3)
         self.give_way = (self.btn_picture, self.btn_strike, self.btn_underline, self.btn_italic, self.btn_bold,
@@ -218,15 +222,15 @@ class NoteWindow:
         bar.pack_propagate(False)
         self.btn_back = IconButton(bar, app, GLYPH["back"], self.go_back, tr("tip_back"), width=30,
                                    height=DATE_ROW_H - 2)
-        self.btn_close = IconButton(bar, app, GLYPH["close"], self._close_click, tr("tip_close"), width=30,
+        self.btn_close = IconButton(bar, app, GLYPH["close"], self._close_click, tr("tip_close"), width=34,
                                     height=DATE_ROW_H - 2)
-        self.btn_close.pack(side="right", padx=(0, px(4)))
+        self.btn_close.pack(side="right")      # (item 20: it reaches the window's edge: a flick to the corner hits it)
         # minimize, left of the close button (picked option B, 2026-11-27): "Top bar only" folds
         self.btn_min = IconButton(bar, app, GLYPH["minimize"], self._min_click, tr("menu_minimize"), width=30,
                                   height=DATE_ROW_H - 2)
         self.btn_min.pack(side="right")
         # the memo's colour, left of − (phase 11: colour from the note, not only in Settings)
-        self.btn_color = ColorDot(bar, app, self.color_menu, tr("tip_color"), width=26, height=DATE_ROW_H - 2)
+        self.btn_color = ColorDot(bar, app, self.color_menu, tr("tip_color"), width=30, height=DATE_ROW_H - 2)
         self.btn_color.pack(side="right")
         # today's day, big, with the month and weekday beside it (folded: the memo's lines; on
         # another page: its name), drawn in one canvas: see _draw_row
@@ -238,7 +242,7 @@ class NoteWindow:
         self._title_font = tkfont.Font(win, family=UI_BOLD, size=-px(DATE_SMALL_PX), weight="bold")
         self._narrow: dict = {}             # font name -> its narrowest glyph's width (fit_text)
         self.date_tip = Tooltip(self.row, tr("tip_date"))
-        self.rail_buttons = self.nav_buttons + self.format_buttons + (self.btn_more,)
+        self.rail_buttons = self.nav_buttons + self.format_buttons + (self.btn_settings, self.btn_more)
         self.buttons = self.rail_buttons + (self.btn_back, self.btn_min, self.btn_close)
         # the date row and the rail's empty part move the note (and the notes snapped to it);
         # double-click on the date row folds it up / unfolds it; right-click: the note's menu
@@ -365,6 +369,8 @@ class NoteWindow:
                                                                                         self._todo_hover_check)))
         Tooltip(self.todo_undo, tr("tip_todo_undo"))
         Tooltip(self.todo_remove, tr("tip_todo_remove"))
+        self.body.bind("<Configure>", lambda e: self._todo_row and self._later(     # (item 15: the text
+            "todo_follow", 0, lambda: self._todo_row and self._show_todo_icons(self._todo_row)), add="+")  # re-laid
         for w in (self.body, self.header_entry, win):
             for k in ("d", "Lock-D"):           # (with Caps Lock on the letter comes as a capital)
                 w.bind(f"<Control-{k}>", lambda e: (self.trash_current() if self.view == "home" else None,
@@ -392,6 +398,9 @@ class NoteWindow:
         for k in ("N", "n"):
             win.bind(f"<Control-Shift-{k}>", lambda e: (app.new_window(self), "break")[1])
         win.bind("<Escape>", lambda e: self.go_back() if self.view != "home" else None)
+        for key in ("<Shift-F10>", "<App>"):    # (item 14: a menu from the keyboard, as in Windows)
+            self.body.bind(key, lambda e: (self._menu_key(text=True), "break")[1])
+            win.bind(key, lambda e: (self._menu_key(text=False), "break")[1])
         win.bind("<MouseWheel>", self._wheel)
         win.bind("<Configure>", self._on_configure)
         win.bind("<FocusIn>", lambda e: setattr(app, "last_note", self), add="+")    # (App._bring_notes)
@@ -1358,7 +1367,7 @@ class NoteWindow:
     def _show_close(self):
         """× always shows: on a page it goes back to the memo, on the memo it closes the note."""
         if not self.btn_close.winfo_manager():
-            self.btn_close.pack(side="right", padx=(0, self.app.px(4)), before=self.btn_min)
+            self.btn_close.pack(side="right", before=self.btn_min)
         self.btn_close.tooltip.text = self.close_tip()
         dot = self.view == "home" and not self.pad.collapsed    # (the colour dot: the memo's, unfolded)
         if dot and not self.btn_color.winfo_manager():
@@ -1943,11 +1952,14 @@ class NoteWindow:
         if self._editing and self.view == "home":
             wanted += self.format_buttons
         bh, gap = px(RAIL_BUTTON[1]), px(RAIL_GAP)
-        room = height - 2 * self.edge - 2 * px(RAIL_PAD) - bh          # under the top pad, above ⋯
+        room = height - 2 * self.edge - 2 * px(RAIL_PAD) - 2 * bh      # under the top pad, above the gear and ⋯
+
+        create = (self.btn_memo, self.btn_window)
 
         def need(bs):
             both = any(b in self.format_buttons for b in bs) and any(b in self.nav_buttons for b in bs)
-            return len(bs) * bh + (gap if both else 0)
+            split = any(b in create for b in bs) and any(b in self.nav_buttons and b not in create for b in bs)
+            return len(bs) * bh + (gap if both else 0) + (gap if split else 0)
         show = list(wanted)
         for b in self.give_way:
             if need(show) <= room:
@@ -1964,10 +1976,16 @@ class NoteWindow:
             for b in self.nav_buttons + self.format_buttons:
                 b.pack_forget()
             self.rail_sep.pack_forget()
+            self.rail_sep_create.pack_forget()
             nav = any(b in self.nav_buttons for b in shown)
+            made = any(b in create for b in shown)
+            views = next((v for v in shown if v in self.nav_buttons and v not in create), None)
+            pad = ((gap - 1) // 2, gap - 1 - (gap - 1) // 2)
             for b in shown:
+                if b is views and made:     # (item 21: "create" apart from "views")
+                    self.rail_sep_create.pack(side="top", pady=pad)
                 if b is next((f for f in shown if f in self.format_buttons), None) and nav:
-                    self.rail_sep.pack(side="top", pady=((gap - 1) // 2, gap - 1 - (gap - 1) // 2))
+                    self.rail_sep.pack(side="top", pady=pad)
                 b.pack(side="top")
         self._draw_row(width)
 
@@ -2015,8 +2033,9 @@ class NoteWindow:
         nf, sf = self._num_font, self._small_font
         base = round(h / 2 + 0.36 * px(DATE_NUM_PX))       # the digits' ink centred in the row
         x = px(10)                          # in line with the memo's text under it
-        cv.create_text(x, base - nf.metrics("ascent"), anchor="nw", text=num, font=nf, fill=c.fg, tags=("text",))
-        x += nf.measure(num) + px(6)
+        cv.create_text(x, base - nf.metrics("ascent"), anchor="nw", text=num, font=nf, tags=("text",),
+                       fill=c.fg if folded else c.muted_text)   # (item 19: quieter than the memo's title;
+        x += nf.measure(num) + px(6)                            # folded, it leads the strip with the memo)
         hint = None
         if folded:                          # what the memo says, cut to fit (cached: runs at every resize)
             lines = self._fold_lines()      # (the first fold's hint goes after it, quieter, where it
@@ -2132,6 +2151,7 @@ class NoteWindow:
         for w in (self.rail, self.rail_top):
             w.configure(bg=rc.bg)
         self.rail_sep.configure(bg=rc.border)
+        self.rail_sep_create.configure(bg=rc.border)
         for b in self.rail_buttons:
             b.recolor(rc, strong=(b is self.btn_pin and p.pinned))
         for b in (self.btn_back, self.btn_min, self.btn_close):
@@ -2293,21 +2313,9 @@ class NoteWindow:
 
     def _rail_items(self, menu):
         """The rail buttons a short note has no room for (its ⋯ shows them)."""
-        in_menu = (self.btn_memo, self.btn_window, self.btn_list, self.btn_cal, self.btn_pin)   # (_note_menu has them)
-        hidden = [b for b in self.rail_hidden() if b not in in_menu]
-        if not hidden:
-            return
-        fmt = [b for b in hidden if b in self.format_buttons]     # the text's formats: one row of icons
-        if fmt:
+        fmt = [b for b in self.rail_hidden() if b in self.format_buttons]   # (the view buttons: _note_menu)
+        if fmt:                             # the text's formats: one row of icons
             menu.icon_row([(b.glyph, b._command, b.active, b.tooltip.text.split("\n")[0]) for b in fmt])
-        rest = [b for b in hidden if b not in fmt]
-        if rest:
-            menu.separator()
-        for b in rest:                      # "Pin (Ctrl+...)": the name, the keys in their chip like the rest
-            name = b.tooltip.text.split("\n")[0]
-            label, _, key = name.partition(" (")
-            key = key.rstrip(")") if key and any(m in key for m in ("Ctrl", "Alt", "Shift")) else None
-            menu.add(label if key else name, b._command, checked=b.active, icon=b.glyph, key=key)
 
     def _text_menu(self, x, y) -> PopupMenu:
         """Right-click in the memo text: cut, copy, paste, select all, bullets and to-do (U2)."""
@@ -2843,10 +2851,10 @@ class NoteWindow:
         px = self.app.px
         size = px(22)
         y = info[1] + (info[3] - size) // 2
-        right = self.body.winfo_width() - px(6) - size
-        self.todo_remove.place(x=right, y=y, width=size, height=size, bordermode="ignore")
-        if self._line_mark(row) == DONE:
-            self.todo_undo.place(x=right - size, y=y, width=size, height=size, bordermode="ignore")
+        right = -(px(6) + size)             # from the text's right edge: they follow it (item 15: they
+        self.todo_remove.place(relx=1.0, x=right, y=y, width=size, height=size, bordermode="ignore")   # stayed
+        if self._line_mark(row) == DONE:                                   # at the old width when the rail hid)
+            self.todo_undo.place(relx=1.0, x=right - size, y=y, width=size, height=size, bordermode="ignore")
         else:
             self.todo_undo.place_forget()
         self._todo_row = row
@@ -2980,31 +2988,28 @@ class NoteWindow:
         return self._note_menu(event.x_root, event.y_root)
 
     def _note_menu(self, x, y, rail=False) -> PopupMenu:
-        """The note's one menu (right-click on the top row, and ⋯ with ``rail``: plus the rail
-        buttons a short note has no room for)."""
+        """The note's one menu (right-click on the top row, and ⋯ with ``rail``: plus the format
+        buttons a short note has no room for). v1.2.6 (the user's trim): only what no button on
+        screen does; a view button shows here only while the note is too short for it."""
         app = self.app
-        menu = (PopupMenu(app, self.frame)
-                .swatches(self._swatch_colors(), self.note.color, self.set_color)
-                .add(tr("menu_new_memo"), self.new_memo, icon=GLYPH["add"], key="Ctrl+N")
-                .add(tr("menu_new_window"), lambda: app.new_window(self), icon=GLYPH["note"]))
+        menu = PopupMenu(app, self.frame).swatches(self._swatch_colors(), self.note.color, self.set_color)
         if app.can_reopen():
             menu.add(tr("menu_reopen"), lambda: app.reopen_closed(self), icon=GLYPH["undo_action"],
                      key="Ctrl+Shift+T")
-        menu.add(tr("menu_calendar"), self.toggle_calendar, checked=self.calendar is not None,
-                 icon=GLYPH["calendar"])
-        menu.add(tr("menu_on_top"), self.toggle_pin, checked=self.pad.pinned, icon=GLYPH["on_top"])
+        shown = self.rail_shown()
+        for b, key, cmd, checked in (
+                (self.btn_window, "menu_new_window", lambda: app.new_window(self), None),
+                (self.btn_list, "menu_list", self.show_list, None),
+                (self.btn_cal, "menu_calendar", self.toggle_calendar, self.calendar is not None),
+                (self.btn_pin, "menu_on_top", self.toggle_pin, self.pad.pinned)):
+            if b not in shown:              # (folded, or too short for it: the rail has no room)
+                menu.add(tr(key), cmd, icon=b.glyph, checked=checked)
         if any(w.pad.pinned for w in app.windows.values() if w is not self):
             menu.add(tr("menu_unpin_all"), app.unpin_all, icon=GLYPH["on_top"])
-        hidden = [(glyph, key, cmd) for glyph, key, cmd, b in (
-            (GLYPH["list"], "menu_list", self.show_list, self.btn_list),
-            (GLYPH["gear"], "menu_settings", self.show_settings, None),
-            (GLYPH["style"], "menu_style", lambda: self._style_menu(x, y), None),
-            (GLYPH["trash"], "menu_trash", self.trash_current, None),
-            (GLYPH["minimize"], "menu_minimize", self.minimize_button, None))
-            if (b is None or b not in self.rail_shown()) and (key != "menu_trash" or self.view == "home")]
-        menu.separator()                    # what the rail does not show (its ⋯ has it too)
-        for glyph, key, cmd in hidden:
-            menu.add(tr(key), cmd, icon=glyph)
+        menu.separator()
+        menu.add(tr("menu_style"), lambda: self._style_menu(x, y), icon=GLYPH["style"])
+        if self.view == "home":
+            menu.add(tr("menu_trash"), self.trash_current, icon=GLYPH["trash"], key="Ctrl+D")
         menu.separator()
         menu.add(tr("menu_expand" if self.pad.collapsed else "menu_collapse"), self.toggle_collapse,
                  icon=GLYPH["fold_down" if self.pad.collapsed else "fold_up"], key=tr("key_double_click"))
@@ -3014,18 +3019,28 @@ class NoteWindow:
         if any(w.pad.collapsed for w in shown_notes):
             menu.add(tr("menu_unfold_all"), lambda: app.fold_all(False), icon=GLYPH["fold_down"])
         menu.add(tr("menu_tidy"), lambda: self._tidy_menu(x, y), icon=GLYPH["tidy"])
-        size = [self.pad.width, self.pad.height]
-        menu.add(tr("menu_default_size"), lambda: app.set_note_size(self), checked=app.prefs.note_size == size,
-                 icon=GLYPH["fit"])
-        menu.separator()
-        menu.add(tr("menu_group_drag"), app.toggle_group_drag, checked=app.prefs.group_drag, icon=GLYPH["link"])
         if len(app.group_of(self.pad.id)) > 1:
             menu.add(tr("menu_detach"), lambda: app.detach(self), icon=GLYPH["cut"])
-        menu.add(tr("menu_keys"), self.show_keys, icon=GLYPH["info"])
+        if self.pad.collapsed:              # (folded: no rail, so no gear; Settings stays reachable)
+            menu.separator()
+            menu.add(tr("menu_settings"), self.show_settings, icon=GLYPH["gear"])
         if rail:
             self._rail_items(menu)
         menu.popup(x, y)
         return menu
+
+    def _menu_key(self, text):
+        """Shift+F10 / the Menu key: in the memo text, its menu at the caret; else the note's menu
+        under the top row. The menu takes the keys (↑ ↓ Enter, Esc)."""
+        try:
+            if text and self.view == "home":
+                b = self.body.bbox("insert") or (0, 0, 0, 0)
+                x, y = self.body.winfo_rootx() + b[0], self.body.winfo_rooty() + b[1] + b[3]
+                return self._text_menu(x, y)
+            r = self.row
+            return self._note_menu(r.winfo_rootx() + self.app.px(8), r.winfo_rooty() + r.winfo_height())
+        except tk.TclError:
+            return None
 
     def _swatch_colors(self):
         """The 10 colours, then the personal ones (Settings), each once."""
@@ -3052,6 +3067,10 @@ class NoteWindow:
         if app.prefs.note_size:
             menu.add(tr("tidy_default"), lambda: app.tidy(self, "default"), icon=GLYPH["note"])
         menu.add(tr("tidy_keep"), lambda: app.tidy(self, "keep"), icon=GLYPH["tidy"])
+        menu.separator()
+        size = [self.pad.width, self.pad.height]      # (v1.2.6: here, beside the size it sets; it was in
+        menu.add(tr("menu_default_size"), lambda: app.set_note_size(self),      # the note menu)
+                 checked=app.prefs.note_size == size, icon=GLYPH["fit"])
         menu.separator()
 
         def order(o):                       # pick the order, then the size (the menu comes back)

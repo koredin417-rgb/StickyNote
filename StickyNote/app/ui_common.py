@@ -77,7 +77,7 @@ PALETTE = (
     ("Charcoal", "#2E2E2E"),
 )
 
-MIN_W, MIN_H = 260, 170
+MIN_W, MIN_H = 260, 205         # (v1.2.6: the five view buttons with their divider, the Settings gear and ⋯ always fit)
 GRIP_REACH = 28                  # on the list and bin pages the grip shows only this close to the corner
 TOAST_RADIUS, TOAST_INSET = 9, 3   # the bottom bar: a rounded card this round, its words this far in
 SETTINGS_MIN_W, SETTINGS_MIN_H = 320, 420     # Settings opens at least this big (the window only: D)
@@ -121,7 +121,7 @@ RAIL_W = 38                      # the rail down a note's left side, with its co
 RAIL_BUTTON = (30, 26)           # ... its buttons (w, h)
 RAIL_PAD = 6                     # ... the room above its first button and under its ⋯
 RAIL_GAP = 9                     # ... between its nav and format buttons (a short line in the middle)
-DATE_NUM_PX = 22                 # the date row: today's day, bold (px, not pt) ...
+DATE_NUM_PX = 18                 # the date row: today's day, bold (px, not pt; 22 before v1.2.6, item 19: the memo's title first) ...
 DATE_SMALL_PX = 13               # ... the month and weekday beside it, a folded memo's text, a page's name
 CAL_NUM_PX = 28                  # the calendar's head: the month's number, bold (px) ...
 CAL_YEAR_PX = 13                 # ... and the year beside it, on its baseline (like the note's date row)
@@ -915,16 +915,16 @@ class Stepper(tk.Frame):
     between ``lo`` and ``hi`` and calls ``command(value)``; the wheel steps too."""
 
     def __init__(self, master, app, lo, hi, command):
-        super().__init__(master, bd=0, highlightthickness=1)
+        super().__init__(master, bd=0, highlightthickness=0)
         self.app, self.lo, self.hi, self.command, self.value = app, lo, hi, command, lo
-        px = app.px
-        self.minus = tk.Label(self, text="−", font=(UI_FONT, 10), width=2, cursor="hand2")
+        px = app.px                         # (v1.2.6, item 11: − and + are round chips, no square box)
+        self.minus = FlatButton(self, "−", lambda: self.step(-1))
         self.num = tk.Label(self, font=ui_font(9, True), width=3)
-        self.plus = tk.Label(self, text="+", font=(UI_FONT, 10), width=2, cursor="hand2")
+        self.plus = FlatButton(self, "+", lambda: self.step(1))
+        for b in (self.minus, self.plus):
+            b.configure(font=(UI_FONT, 10), padx=px(7), pady=0)
         for w in (self.minus, self.num, self.plus):
-            w.pack(side="left", ipady=px(1))
-        self.minus.bind("<ButtonRelease-1>", lambda e: self.step(-1))
-        self.plus.bind("<ButtonRelease-1>", lambda e: self.step(1))
+            w.pack(side="left")
         for w in (self, self.minus, self.num, self.plus):
             w.bind("<MouseWheel>", lambda e: (self.step(1 if e.delta > 0 else -1), "break")[1])
         self._colors = None
@@ -943,17 +943,17 @@ class Stepper(tk.Frame):
 
     def recolor(self, bg, fg, muted, edge, hover):
         self._colors = (bg, fg, muted, edge, hover)
-        self.configure(bg=bg, highlightbackground=edge, highlightcolor=edge)
+        self.configure(bg=bg)
+        well = _mix(self, edge, bg, 0.45)   # (the chips: a step off the card, lit on hover)
+        for b in (self.minus, self.plus):
+            b._bg, b._hover = well, hover
         self._paint()
-        for w in (self.minus, self.plus):
-            w.bind("<Enter>", lambda e, w=w: w.configure(bg=self._colors[4]))
-            w.bind("<Leave>", lambda e, w=w: w.configure(bg=self._colors[0]))
 
     def _paint(self):
         bg, fg, muted, _edge, _hover = self._colors
         self.num.configure(bg=bg, fg=fg)
-        self.minus.configure(bg=bg, fg=muted if self.value <= self.lo else fg)
-        self.plus.configure(bg=bg, fg=muted if self.value >= self.hi else fg)
+        self.minus.configure(bg=self.minus._bg, fg=muted if self.value <= self.lo else fg)
+        self.plus.configure(bg=self.plus._bg, fg=muted if self.value >= self.hi else fg)
 
 
 def dot_photo(app, fill, ring, size, ring_w=1, check=None):
@@ -1119,9 +1119,29 @@ class IconButton(tk.Canvas):
         self._pulse_pad = None          # (phase 10 I: the chip's size while it pulses)
         self.tooltip = Tooltip(self, tip)
         self._hovered = False
+        self._focused = False                   # (item 23: Tab reaches it; a ring shows it has the keys)
+        self.configure(takefocus=1)
         self.bind("<Enter>", lambda e: self._hover_to(True), add="+")
         self.bind("<Leave>", lambda e: self._hover_to(False), add="+")
         self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<FocusIn>", lambda e: self._focus_to(True), add="+")
+        self.bind("<FocusOut>", lambda e: self._focus_to(False), add="+")
+        for key in ("<Return>", "<space>"):
+            self.bind(key, lambda e: (self._command(), "break")[1])
+
+    def _focus_to(self, on):
+        if on != self._focused:
+            self._focused = on
+            self._draw()
+
+    def _focus_ring(self):
+        if not self._focused or not self.app.icons.available:
+            return
+        w, h = int(self.cget("width")), int(self.cget("height"))
+        m = self.app.px(1)
+        self._ring = ring_photo(self.app, max(4, w - 2 * m), max(4, h - 2 * m), self._fg, self.app.px(6),
+                                max(1, self.app.px(2)))
+        self.create_image(m, m, anchor="nw", image=self._ring, tags=("focusring",))
 
     def _rest(self):
         return self._bg
@@ -1175,10 +1195,12 @@ class IconButton(tk.Canvas):
             chip = self._on_hover if self._hovered else self._on_bg
             self.photo = chip_photo(self.app, self.glyph, self._on_fg, chip, self.box, unit)
             self.create_image(self._x0 - pad, self._y0 - pad, anchor="nw", image=self.photo)
+            self._focus_ring()
             return
         if self.app.icons.available:
             self.photo = self.app.icons.photo(self.glyph, self._fg, box, badge=self.overlay is not None)
             self.create_image(self._x0, self._y0, anchor="nw", image=self.photo)
+            self._focus_ring()
             return
         size = max(6, round(self.box * 0.72))           # no icon font file: plain text glyphs
         self.create_text(w / 2, h / 2, text=self.glyph, font=(self.app.icon_font, size), fill=self._fg)
@@ -1257,22 +1279,182 @@ class ColorDot(tk.Canvas):
         w, h, d = int(self.cget("width")), int(self.cget("height")), self.app.px(12)
         x0, y0 = (w - d) // 2, (h - d) // 2
         fill = readable(self, self.color, colors.bg, 1.35)     # (its own colour, a step deeper: it shows on itself)
+        if getattr(colors, "dark", False):  # (item 17: on a dark note a dark dot read as a hole: a light ring,
+            self._ring = _mix(self, colors.fg, colors.bg, 0.3)     # its fill a step above the page)
+            fill = _mix(self, self.color, colors.fg, 0.16)
         self._photo = dot_photo(self.app, fill, self._ring, d, self.app.px(1))     # (smooth, no jagged oval)
         self.create_image(w // 2, h // 2, image=self._photo)
 
 
+def parse_hex(text):
+    """A colour typed as a hex code: "#FFF1DE" or "FFF1DE" (any case, spaces ignored) -> "#FFF1DE";
+    anything else -> None (the user: recognize them both)."""
+    t = "".join(str(text).split()).lstrip("#")
+    if len(t) == 6 and all(ch in "0123456789abcdefABCDEF" for ch in t):
+        return "#" + t.upper()
+    return None
+
+
+FLAT_RADIUS = 6                  # a text button's corners (px at 100 %): a smooth rounded chip (v1.2.6, item 11)
+
+
+def ring_photo(app, w, h, color, radius, width=2):
+    """A smooth rounded ring ``w`` x ``h`` in ``color``, see-through inside and out (keyboard focus,
+    v1.2.6 item 23): drawn 8x and shrunk, cached."""
+    key = ("ring", w, h, color, radius, width)
+    photo = app.icons._photos.get(key)
+    if photo is None:
+        s = 8
+        outer = Image.new("L", (w * s, h * s), 0)
+        d = ImageDraw.Draw(outer)
+        d.rounded_rectangle((0, 0, w * s - 1, h * s - 1), radius=radius * s, fill=255)
+        i = width * s
+        d.rounded_rectangle((i, i, w * s - 1 - i, h * s - 1 - i), radius=max(0, (radius - width) * s), fill=0)
+        img = Image.new("RGBA", (w, h), ImageColor.getrgb(color)[:3] + (0,))
+        img.putalpha(outer.reduce(s))
+        photo = app.icons._photos[key] = ImageTk.PhotoImage(img, master=app.icons.root)
+    return photo
+
+
+def bar_photo(app, w, h, color, round_left=True, round_right=True):
+    """A smooth bar ``w`` x ``h`` in ``color`` (a period memo's line), its ends round where it
+    starts and ends: drawn 8x and shrunk, see-through around it, cached (v1.2.6, item 16: Tk's own
+    round caps were rough)."""
+    key = ("bar", w, h, color, round_left, round_right)
+    photo = app.icons._photos.get(key)
+    if photo is None:
+        s, r = 8, h / 2
+        big = Image.new("L", (max(1, w) * s, max(1, h) * s), 0)
+        d = ImageDraw.Draw(big)
+        d.rounded_rectangle((0, 0, w * s - 1, h * s - 1), radius=round(r * s), fill=255)
+        if not round_left:
+            d.rectangle((0, 0, round(r * s), h * s - 1), fill=255)
+        if not round_right:
+            d.rectangle((w * s - 1 - round(r * s), 0, w * s - 1, h * s - 1), fill=255)
+        img = Image.new("RGBA", (max(1, w), max(1, h)), ImageColor.getrgb(color)[:3] + (0,))
+        img.putalpha(big.reduce(s))
+        photo = app.icons._photos[key] = ImageTk.PhotoImage(img, master=app.icons.root)
+    return photo
+
+
+def chip_back(widget, w, h, fill, edge, radius, ground):
+    """A rounded chip ``w`` x ``h`` in ``fill`` (with a 1 px ``edge`` ring, or None) on ``ground``:
+    drawn 8x and shrunk (smooth), cached on its Tk root (the last 256: a picture belongs to one root)."""
+    root = widget._root()
+    backs = root.__dict__.setdefault("_chip_backs", OrderedDict())
+    key = (w, h, fill, edge, radius, ground)
+    photo = backs.get(key)
+    if photo is not None:
+        backs.move_to_end(key)
+        return photo
+    s, r = 8, min(radius, h // 2, w // 2)
+
+    def mask(inset):
+        m = Image.new("L", (w * s, h * s), 0)
+        i = inset * s
+        ImageDraw.Draw(m).rounded_rectangle((i, i, w * s - 1 - i, h * s - 1 - i), radius=max(0, (r - inset) * s), fill=255)
+        return m.reduce(s)
+    rgb = lambda c: tuple(round(v * 255) for v in _rgb(widget, c))
+    img = Image.new("RGB", (w, h), rgb(ground))
+    if edge is not None:
+        img.paste(Image.new("RGB", (w, h), rgb(edge)), (0, 0), mask(0))
+        img.paste(Image.new("RGB", (w, h), rgb(fill)), (0, 0), mask(1))
+    else:
+        img.paste(Image.new("RGB", (w, h), rgb(fill)), (0, 0), mask(0))
+    photo = backs[key] = ImageTk.PhotoImage(img, master=root)
+    while len(backs) > 256:
+        backs.popitem(last=False)
+    return photo
+
+
 class FlatButton(tk.Label):
-    """A text button that looks like part of the note."""
+    """A text button that looks like part of the note: a smooth rounded chip (its back a picture,
+    chip_back; v1.2.6, item 11: they were square). ``configure(bg=...)`` sets the chip's colour (the
+    label's own background is what is around it, for the corners); a 1 px ``highlightthickness``
+    with ``highlightbackground`` draws the chip's edge ring."""
 
     def __init__(self, master, text, command, danger=False, **kw):
         k = max(1.0, master.winfo_fpixels("1i") / 96)      # (App.scale)
-        super().__init__(master, text=text, cursor="hand2", bd=0, padx=round(9 * k), pady=round(4 * k),
-                         font=(UI_FONT, 9), **kw)
+        self._k = k
+        self._pad = (round(9 * k), round(4 * k))
+        self._fill, self._edge, self._ring = None, None, False
+        self._icon = False                      # an icon button (its own picture): flat, as before
+        self._focused = False                   # (item 23: Tab reaches it; its ring shows it has the keys)
+        super().__init__(master, text=text, cursor="hand2", bd=0, padx=0, pady=0, compound="center",
+                         font=(UI_FONT, 9), highlightthickness=0)
         self._command, self.danger = command, danger
         self._bg = self._hover = "#FFFFFF"
+        if kw:
+            self.configure(**kw)
+        super().configure(takefocus=1)
         self.bind("<Enter>", lambda e: self.configure(bg=self._hover))
         self.bind("<Leave>", lambda e: self.configure(bg=self._bg))
         self.bind("<ButtonRelease-1>", self._release)
+        self.bind("<FocusIn>", lambda e: self._focus_to(True), add="+")
+        self.bind("<FocusOut>", lambda e: self._focus_to(False), add="+")
+        for key in ("<Return>", "<space>"):
+            self.bind(key, lambda e: (self._command(), "break")[1])
+
+    def _focus_to(self, on):
+        if on != self._focused:
+            self._focused = on
+            self._paint()
+
+    def configure(self, cnf=None, **kw):
+        if cnf:
+            kw = {**cnf, **kw}
+        if not kw:
+            return super().configure()
+        fill = kw.pop("bg", kw.pop("background", None))
+        ring = kw.pop("highlightthickness", None)
+        edge = kw.pop("highlightbackground", None)
+        kw.pop("highlightcolor", None)
+        padx, pady = kw.pop("padx", None), kw.pop("pady", None)
+        if padx is not None or pady is not None:
+            self._pad = (self._pad[0] if padx is None else int(padx), self._pad[1] if pady is None else int(pady))
+        if "image" in kw:                       # (someone else's picture on it: an icon, not a chip back)
+            self._icon = bool(str(kw["image"]))
+        if kw:
+            super().configure(**kw)
+        if fill is not None:
+            self._fill = fill
+        if ring is not None:
+            self._ring = int(ring) > 0
+        if edge is not None:
+            self._edge = edge
+        self._paint()
+    config = configure
+
+    def cget(self, key):
+        if key in ("bg", "background") and self._fill is not None:
+            return self._fill                   # (the chip's colour, as a flat label's was)
+        if key in ("highlightbackground", "highlightcolor") and self._edge is not None:
+            return self._edge                   # (its edge ring)
+        if key == "highlightthickness":
+            return 1 if self._ring else 0
+        return super().cget(key)
+    __getitem__ = cget
+
+    def _paint(self):
+        if self._fill is None:
+            return
+        if self._icon:
+            super().configure(bg=self._fill, activebackground=self._fill, padx=self._pad[0], pady=self._pad[1])
+            return
+        try:
+            ground = self.master.cget("bg")
+            f = tkfont.Font(font=super().cget("font"))
+            text = str(super().cget("text"))
+        except tk.TclError:
+            return
+        w = max(1, f.measure(text) + 2 * self._pad[0])
+        h = max(1, f.metrics("linespace") + 2 * self._pad[1])
+        edge = self._edge if self._ring and self._edge and self._edge != self._fill else None
+        if self._focused:                       # (the keys are on it: its ring in its ink)
+            edge = str(super().cget("fg"))
+        photo = chip_back(self, w, h, self._fill, edge, round(FLAT_RADIUS * self._k), ground)
+        super().configure(image=photo, bg=ground, activebackground=ground)
+        self._photo = photo
 
     def _release(self, event):
         if 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
@@ -2115,7 +2297,7 @@ class PopupMenu:
         colors, current, _command = self._swatch
         row = tk.Frame(body, bg=c.bg, bd=0)
         row.pack(fill="x", padx=px(10), pady=(px(2), px(6)))
-        size, per = px(18), 7
+        size, per = px(18), 5             # (item 18: the 10 colours as 5 x 2, personal ones in rows after)
         for i, color in enumerate(colors):
             cv = tk.Canvas(row, width=size, height=size, bd=0, highlightthickness=0, bg=c.bg, cursor="hand2")
             cv.grid(row=i // per, column=i % per, padx=(0, px(4)), pady=(0, px(4)))

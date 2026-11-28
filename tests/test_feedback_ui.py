@@ -299,10 +299,11 @@ class CalendarSizeTest(FeedbackCase):
         cal = self.open()
         head = cal.btn_close.master
         px = self.app.px
-        buttons = (cal.btn_today, cal.btn_prev, cal.btn_next, cal.btn_size, cal.btn_more, cal.btn_close)
+        buttons = (cal.btn_today, cal.btn_prev, cal.btn_next, cal.btn_size, cal.btn_more)
         self.assertEqual({b.winfo_reqwidth() for b in buttons}, {px(20)})
+        self.assertEqual(cal.btn_close.winfo_reqwidth(), px(24))        # (v1.2.6 item 20: to the window's edge)
         self.assertLessEqual(head.winfo_reqwidth(), cal.least[0])       # (nothing in it is cut off)
-        self.assertEqual(head.winfo_reqwidth(), 6 * px(20) + cal.head_cv.winfo_reqwidth() + 2 * px(4))
+        self.assertEqual(head.winfo_reqwidth(), 5 * px(20) + px(24) + cal.head_cv.winfo_reqwidth() + px(4))
 
 
 

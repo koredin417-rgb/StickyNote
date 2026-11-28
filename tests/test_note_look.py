@@ -68,8 +68,20 @@ class NoteLookTest(unittest.TestCase):
 
     def test_more_menu_items(self):
         menu = self.nw._more_menu()             # Phase 9 (U2): the right-click menu, which has these too
-        for key in ("menu_style", "menu_trash", "menu_settings", "menu_minimize"):
-            self.assertIn(tr(key), menu.labels())
+        labels = menu.labels()
+        for key in ("menu_style", "menu_trash", "menu_tidy"):
+            self.assertIn(tr(key), labels)
+        for key in ("menu_minimize", "set_keys", "menu_settings", "set_group_drag",
+                    "menu_default_size", "menu_calendar", "menu_on_top", "menu_list", "menu_new_window"):
+            self.assertNotIn(tr(key), labels)    # (v1.2.6: a button on screen does each of these)
+
+    def test_settings_gear_on_the_rail_at_the_least_size(self):
+        nw = self.nw
+        self.size(nw, MIN_W, MIN_H)
+        self.assertTrue(nw.btn_settings.winfo_ismapped())
+        self.assertEqual(set(nw.rail_shown()), set(nw.nav_buttons))    # every view button still fits
+        self.assertLessEqual(nw.btn_settings.winfo_rooty() + nw.btn_settings.winfo_height(),
+                             nw.btn_more.winfo_rooty())
 
     def test_row_fold_and_menu(self):
         nw = self.nw
@@ -130,14 +142,16 @@ class NoteLookTest(unittest.TestCase):
         nw = self.nw
         self.size(nw, 320, 320)
         self.typing(nw)
-        # Phase 9 (Q3): the format buttons give way first (picture, then strike), the calendar last
-        self.assertEqual(nw.rail_hidden(), (nw.btn_strike, nw.btn_picture))
-        self.assertEqual(nw.rail_shown(), self.nav(nw) + (nw.btn_bold, nw.btn_italic, nw.btn_underline,
+        # Phase 9 (Q3): the format buttons give way first (picture, strike, underline), the calendar
+        # last; v1.2.6: the Settings gear above ⋯ takes a button's room
+        self.assertEqual(nw.rail_hidden(), (nw.btn_underline, nw.btn_strike, nw.btn_picture))
+        self.assertEqual(nw.rail_shown(), self.nav(nw) + (nw.btn_bold, nw.btn_italic,
                                                           nw.btn_bullets, nw.btn_todo))
         menu = nw._more_menu()
         # Phase 9 (U2): ⋯ is the right-click menu with the rail's hidden buttons; Phase A: the formats
         # among them in one row of icons at its top (it ran to ~28 rows on a small note)
-        self.assertEqual([g for g, *_ in menu._icon_row], [nw.btn_strike.glyph, nw.btn_picture.glyph])
+        self.assertEqual([g for g, *_ in menu._icon_row],
+                         [nw.btn_underline.glyph, nw.btn_strike.glyph, nw.btn_picture.glyph])
         self.assertNotIn(nw.btn_strike.tooltip.text.split("\n")[0], menu.labels())
         PopupMenu.close_current()
         top = len(nw._note_menu(0, 0).labels())

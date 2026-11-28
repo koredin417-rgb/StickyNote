@@ -75,13 +75,13 @@ class UpdateSettingsTest(unittest.TestCase):
         pump(self.app, timeout=0.1)
 
     def test_update_row_in_general(self):
-        self.assertEqual(dict(ui_views.SETTING_GROUPS)["grp_general"][-1], "set_update")
+        self.assertEqual(dict(ui_views.SETTING_GROUPS)["grp_help"][-1], "set_update")    # (v1.2.6: Help and app)
         self.assertEqual(ui_views.SETTING_HELP["set_update"], "help_update")
         nw = self.start()
         nw.show_settings()
         pump(self.app, timeout=0.2)
         self.assertEqual(nw.settings_view.list_rows["set_update"][2].cget("text"), f"v{version.VERSION}")
-        self.assertEqual(version.VERSION, "1.2.5")
+        self.assertEqual(version.VERSION, "1.2.6")
 
     def test_check_shows_new_version(self):
         sv = self.open_page(self.start())
