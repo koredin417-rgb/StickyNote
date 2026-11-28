@@ -417,6 +417,11 @@ class Motion:
         cal.draw()
         x, y = item.now[:2]
         cal.top.geometry(f"{w}x{h}+{x}+{y}")
+        try:                                    # the new size taken and painted now, before any frame: Windows
+            cal.top.update_idletasks()          # showed the part just uncovered (or the old drawing's gap)
+        except tk.TclError:                     # black until Tk's next idle paint (the user: black first,
+            return                              # then the calendar, at every expand and shrink)
+        winapi.paint_now(cal.top)
         cal.least = cal.least_size()            # (measured here, outside the frame loop: move_to reads no idle)
 
     def _show(self, item, k) -> bool:

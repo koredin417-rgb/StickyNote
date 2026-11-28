@@ -42,18 +42,24 @@ class Case(unittest.TestCase):
 
 
 class CloseTest(Case):
-    """Q7: no × on the pages; a Reopen notice after a close; the last note says the app closes."""
+    """Q7: × on a page closes the page, not the note; a Reopen notice after a close; the last
+    note says the app closes."""
 
-    def test_no_close_button_on_pages(self):
+    def test_close_on_pages_goes_back_to_the_memo(self):
         nw = self.nw
         for show in (nw.show_list, nw.show_settings, nw.show_bin):
             show()
             self.settle()
-            self.assertFalse(nw.btn_close.winfo_ismapped(), show.__name__)
+            self.assertTrue(nw.btn_close.winfo_ismapped(), show.__name__)     # (the user: Settings had none)
             self.assertTrue(nw.btn_min.winfo_ismapped(), show.__name__)
-            nw.show_home()              # (← from the bin goes to the list, not the memo)
+            self.assertEqual(nw.btn_close.tooltip.text, tr("tip_close_page"))
+            b = nw.btn_close            # (a real click, through Tk's queue)
+            b.event_generate("<ButtonPress-1>", x=4, y=4, when="tail")
+            b.event_generate("<ButtonRelease-1>", x=4, y=4, when="tail")
             self.settle()
-            self.assertTrue(nw.btn_close.winfo_ismapped(), show.__name__)
+            self.assertEqual(nw.view, "home", show.__name__)
+            self.assertIn(nw.pad.id, self.app.windows)                         # the note stays open
+            self.assertNotEqual(nw.btn_close.tooltip.text, tr("tip_close_page"))
 
     def test_close_offers_reopen(self):
         self.fill(self.nw, "남는 노트", "x")

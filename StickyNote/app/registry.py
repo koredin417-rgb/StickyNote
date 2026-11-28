@@ -75,11 +75,10 @@ class RegistryMixin:
 
     def close_tips(self):
         """The × says when closing a note closes the app: the last note (Q7)."""
-        last = len(self.windows) <= 1
         for w in self.windows.values():
             b = getattr(w, "btn_close", None)
             if b is not None:
-                b.tooltip.text = tr("tip_close_last" if last else "tip_close")
+                b.tooltip.text = w.close_tip()
 
     # ---- memos -------------------------------------------------------------------------
     def add_note(self, note: Note) -> Note:

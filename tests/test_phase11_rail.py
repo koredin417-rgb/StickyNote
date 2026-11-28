@@ -220,15 +220,26 @@ class Review2Test(Case):
         pump(self.app, lambda: self.rail.armed(), timeout=3)
         self.assertTrue(self.rail.armed())
 
-    def test_see_through_note_swaps_without_a_picture(self):
+    def test_see_through_note_slides_at_its_own_alpha(self):
+        """v1.2.5 (the user: on a see-through note the rail only snapped): the picture stands in for
+        the note at its alpha (the note hidden under it), and the note is back at its alpha after."""
+        from ui_common import _alpha
         nw = self.nw
         nw.pad.transparency = 30
         nw.apply_look()
         self.settle()
         self.focus = self.hover = False
         self.rail.check()
-        pump(self.app, lambda: self.rail.hidden, timeout=5)
-        self.assertIsNone(self.rail._cover)
+        pump(self.app, lambda: self.rail._cover is not None, timeout=5)
+        cover = self.rail._cover
+        if cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        self.assertTrue(cover.see)
+        self.assertAlmostEqual(_alpha(cover), nw.pad.alpha, places=2)
+        self.assertLess(_alpha(nw.win), 0.05)                       # one window at its alpha, not two
+        pump(self.app, lambda: self.rail._cover is None, timeout=5)
+        self.assertTrue(self.rail.hidden)
+        self.assertAlmostEqual(_alpha(nw.win), nw.pad.alpha, places=2)
 
     def test_a_swap_mid_fade_keeps_its_picture(self):
         self.focus = self.hover = False

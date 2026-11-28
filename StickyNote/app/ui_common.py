@@ -78,6 +78,8 @@ PALETTE = (
 )
 
 MIN_W, MIN_H = 260, 170
+GRIP_REACH = 28                  # on the list and bin pages the grip shows only this close to the corner
+TOAST_RADIUS, TOAST_INSET = 9, 3   # the bottom bar: a rounded card this round, its words this far in
 SETTINGS_MIN_W, SETTINGS_MIN_H = 320, 420     # Settings opens at least this big (the window only: D)
 SETTINGS_KEEP_MS = 60_000       # a note's Settings page is kept this long after it is left (back again: at
                                 # once), then freed: some 2-3 MB of widgets a note, made again when opened
@@ -814,6 +816,51 @@ def thumb_caps(app, w, fill, bg):
         caps = app.icons._photos[key] = (ImageTk.PhotoImage(img.crop((0, 0, w, half)), master=app.icons.root),
                                          ImageTk.PhotoImage(img.crop((0, half, w, w)), master=app.icons.root))
     return caps
+
+
+def todo_box_photo(app, size, done, edge, fill, tick, page):
+    """A to-do's box, ``size`` px, drawn smooth (8x and shrunk) on ``page``: open, a rounded square
+    ringed in ``edge``; done, filled with ``fill`` and ticked in ``tick``. (The font's ☐ ☑ were thin
+    and changed with the font.) Cached by its colours and size."""
+    key = ("todobox", size, bool(done), edge, fill, tick, page)
+    photo = app.icons._photos.get(key)
+    if photo is None:
+        s = 8
+        big = Image.new("RGBA", (size * s, size * s), ImageColor.getrgb(page)[:3] + (0,))
+        d = ImageDraw.Draw(big)
+        r, w = max(2, round(size * 0.24)) * s, max(1, round(size / 9)) * s
+        if done:
+            d.rounded_rectangle((0, 0, size * s - 1, size * s - 1), radius=r, fill=ImageColor.getrgb(fill))
+        else:
+            d.rounded_rectangle((0, 0, size * s - 1, size * s - 1), radius=r, fill=ImageColor.getrgb(edge))
+            d.rounded_rectangle((w, w, size * s - 1 - w, size * s - 1 - w), radius=max(1, r - w),
+                                fill=ImageColor.getrgb(page))
+        img = big.reduce(s)
+        if done and app.icons.available:
+            box = max(6, round(size * 0.78))
+            ink = Image.new("RGBA", (box, box), ImageColor.getrgb(tick)[:3] + (0,))
+            ink.putalpha(app.icons.mask(GLYPH["check"], box))
+            img.alpha_composite(ink, ((size - box) // 2, (size - box) // 2))
+        photo = app.icons._photos[key] = ImageTk.PhotoImage(img, master=app.icons.root)
+    return photo
+
+
+def soft_card_photo(app, w, h, radius, fill):
+    """A ``w`` x ``h`` card of ``fill`` with ``radius`` corners, its edge anti-aliased against whatever
+    it sits on (alpha; drawn 8x and shrunk). Cached by size and colour."""
+    key = ("softcard", w, h, radius, fill)
+    photo = app.icons._photos.get(key)
+    if photo is None:
+        s = 8
+        mask = Image.new("L", (w * s, h * s), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, w * s - 1, h * s - 1), radius=radius * s, fill=255)
+        img = Image.new("RGBA", (w, h), ImageColor.getrgb(fill)[:3] + (0,))
+        img.putalpha(mask.reduce(s))
+        if len(app.icons._photos) > 600:            # (sizes change with the text: keep the cache small)
+            for k in [k for k in app.icons._photos if k[0] == "softcard"][:200]:
+                app.icons._photos.pop(k, None)
+        photo = app.icons._photos[key] = ImageTk.PhotoImage(img, master=app.icons.root)
+    return photo
 
 
 def hero_photo(app, glyph, ink, fill, ring, size):
@@ -1888,6 +1935,43 @@ def _watch_text(text: tk.Text, callback):
     t.call("bind", text._w, "<Destroy>", "+catch {rename %W {}}")
 
 
+class EntryHint:
+    """A quiet placeholder in an empty one-line entry (the memo's title, the list's search): it
+    shows while the entry is empty and has no caret, goes when the caret comes in (a click, Tab,
+    the list opening on its search) or a letter is typed, and a click on it is a click in the entry."""
+
+    def __init__(self, entry, text, var):
+        self.entry, self.var, self.text = entry, var, text
+        self.label = tk.Label(entry, text=text, bd=0, padx=0, pady=0, cursor="xterm", anchor="w")
+        self.label.bind("<ButtonPress-1>", lambda e: (entry.focus_set(), entry.icursor("end")))
+        var.trace_add("write", lambda *a: self.update())
+        entry.bind("<KeyPress>", lambda e: entry.after_idle(self.update), add="+")
+        entry.bind("<KeyRelease>", lambda e: self.update(), add="+")
+        entry.bind("<Configure>", lambda e: self.update(), add="+")
+        entry.bind("<FocusIn>", lambda e: self.update(), add="+")
+        entry.bind("<FocusOut>", lambda e: self.update(), add="+")
+
+    def update(self):
+        e = self.entry
+        try:
+            if not e.winfo_exists():
+                return
+            focused = e.focus_get() is e
+        except (KeyError, tk.TclError):
+            focused = False
+        try:                                # the caret in it: gone (the user: the caret sat behind the
+            if self.var.get() or focused:   # hint, over the label; the hint is for an empty, idle box)
+                self.label.place_forget()
+                return
+            bg, fg = e.cget("bg"), e.cget("fg")     # (quiet, yet readable: the app's text contrast)
+            self.label.configure(text=self.text, font=e.cget("font"), bg=bg,
+                                 fg=readable(e, _mix(e, fg, bg, 0.55), bg, TEXT_CONTRAST))
+            inset = int(e.cget("bd")) + int(e.cget("highlightthickness"))
+            self.label.place(x=inset, rely=0.5, anchor="w")
+        except tk.TclError:
+            pass
+
+
 class EntryPreedit:
     """Korean in a one-line entry (the list's search, a memo's title): the syllable the IME is putting
     together, shown at the insert point as if already typed. The IME's own (white) box is off for
@@ -1974,6 +2058,8 @@ class PopupMenu:
         self.rows: list = []            # (row frame, text label, item)
         self.swatch_cells: list = []    # (colour, its canvas): the swatch row at the top (phase 11)
         self._swatch = None             # (colours, the one in use, command(colour))
+        self._icon_row = None           # [(glyph, command, on, tip)]: a row of icon buttons at the top
+        self.icon_cells: list = []
         self.top = self.body = None
         self._active = None
         self._had_focus = False
@@ -1983,6 +2069,31 @@ class PopupMenu:
         shown as a small chip on the right."""
         self.items.append((label, command, checked, danger, icon, key))
         return self
+
+    def icon_row(self, entries) -> PopupMenu:
+        """A row of icon buttons at the menu's top (B I U S on a small note: one row, not four): each
+        ``(glyph, command, on, tip)``; ``on`` shows it on its chip; a click closes the menu and runs it."""
+        self._icon_row = list(entries)
+        return self
+
+    def _icon_buttons(self, body, c):
+        px = self.app.px
+        row = tk.Frame(body, bg=c.bg, bd=0)
+        row.pack(fill="x", padx=px(8), pady=(px(2), px(4)))
+        for glyph, command, on, tip in self._icon_row:
+            cell = tk.Label(row, bg=c.bg, bd=0, cursor="hand2", width=px(28), height=px(26))
+            cell.pack(side="left", padx=(0, px(2)))
+            if on and self.app.icons.available:
+                cell.configure(image=chip_photo(self.app, glyph, c.fg, c.select, SMALL_ICON_BOX, 4))
+            else:
+                menu_icon(self.app, cell, glyph, c.fg)
+            cell.bind("<Enter>", lambda e, w=cell: w.configure(bg=c.hover))
+            cell.bind("<Leave>", lambda e, w=cell: w.configure(bg=c.bg))
+            cell.bind("<ButtonRelease-1>", lambda e, run=command: (self.close(), run()))
+            cell.tooltip = Tooltip(cell, tip)
+            self.icon_cells.append(cell)
+        if self.items:
+            tk.Frame(body, bg=c.border, height=1).pack(fill="x", padx=px(8), pady=px(3))
 
     def swatches(self, colors, current, command) -> PopupMenu:
         """A row of colour swatches at the menu's top (phase 11: colour from the note); the one in
@@ -2049,6 +2160,8 @@ class PopupMenu:
         tk.Frame(body, bg=c.bg, height=px(4)).pack(fill="x")
         if self._swatch:
             self._swatch_row(body, c)
+        if self._icon_row:
+            self._icon_buttons(body, c)
         icons = any(item and item[4] for item in self.items)
         for item in self.items:
             if item is None:
@@ -2096,6 +2209,13 @@ class PopupMenu:
             y = max(area[1], y - h)
         menu_in(top, int(x), int(y), w, h, self.app.px(MENU_DROP) * (-1 if up else 1))
         top.attributes("-topmost", True)
+        try:                                # Windows 11: rounded like its own menus, with their soft
+            top.update_idletasks()          # shadow; then DWM draws the edge, not our 1 px line
+            if winapi.round_corners(top, small=True):
+                top.configure(bg=c.bg)
+                body.pack_configure(padx=0, pady=0)
+        except tk.TclError:
+            pass
         top.lift()
         top.bind("<ButtonPress>", self._press, add="+")
         top.bind("<Escape>", lambda e: self.close())

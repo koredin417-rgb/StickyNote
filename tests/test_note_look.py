@@ -64,7 +64,7 @@ class NoteLookTest(unittest.TestCase):
     def test_date_row_texts(self):
         self.assertEqual(self.nw.row_texts(), list(texts.date_row(date.today())))
         self.assertEqual(texts.date_row(date(2026, 11, 25), lang="ko"), ("25", "11월 수요일"))
-        self.assertEqual(texts.date_row(date(2026, 11, 25), lang="en"), ("25", "Wed, Nov"))
+        self.assertEqual(texts.date_row(date(2026, 11, 25), lang="en"), ("25", "Nov · Wednesday"))
 
     def test_more_menu_items(self):
         menu = self.nw._more_menu()             # Phase 9 (U2): the right-click menu, which has these too
@@ -134,9 +134,11 @@ class NoteLookTest(unittest.TestCase):
         self.assertEqual(nw.rail_hidden(), (nw.btn_strike, nw.btn_picture))
         self.assertEqual(nw.rail_shown(), self.nav(nw) + (nw.btn_bold, nw.btn_italic, nw.btn_underline,
                                                           nw.btn_bullets, nw.btn_todo))
-        labels = nw._more_menu().labels()
-        # Phase 9 (U2): ⋯ is the right-click menu, then the rail's hidden buttons at the end
-        self.assertEqual(labels[-2:], [b.tooltip.text.split("\n")[0] for b in (nw.btn_strike, nw.btn_picture)])
+        menu = nw._more_menu()
+        # Phase 9 (U2): ⋯ is the right-click menu with the rail's hidden buttons; Phase A: the formats
+        # among them in one row of icons at its top (it ran to ~28 rows on a small note)
+        self.assertEqual([g for g, *_ in menu._icon_row], [nw.btn_strike.glyph, nw.btn_picture.glyph])
+        self.assertNotIn(nw.btn_strike.tooltip.text.split("\n")[0], menu.labels())
         PopupMenu.close_current()
         top = len(nw._note_menu(0, 0).labels())
         PopupMenu.close_current()
@@ -148,7 +150,11 @@ class NoteLookTest(unittest.TestCase):
         top = len(nw._note_menu(0, 0).labels())
         PopupMenu.close_current()
         in_menu = (nw.btn_memo, nw.btn_window, nw.btn_list, nw.btn_cal, nw.btn_pin)   # (once: review fix)
-        self.assertEqual(len(nw._more_menu().labels()), top + len([b for b in nw.rail_hidden() if b not in in_menu]))
+        more = nw._more_menu()              # (the formats among them: the icon row, not rows)
+        hidden = [b for b in nw.rail_hidden() if b not in in_menu]
+        self.assertEqual(len(more.labels()), top + len([b for b in hidden if b not in nw.format_buttons]))
+        self.assertEqual(len(more._icon_row or ()), len([b for b in hidden if b in nw.format_buttons]))
+        PopupMenu.close_current()
         last = nw.rail_shown()[-1]
         self.assertLessEqual(last.winfo_rooty() + last.winfo_height(), nw.btn_more.winfo_rooty())
 
@@ -170,7 +176,7 @@ class NoteLookTest(unittest.TestCase):
         self.assertTrue(nw.btn_back.winfo_ismapped())
         self.assertLess(nw.btn_back.winfo_rootx(), nw.row.winfo_rootx())
         self.assertEqual(nw.row_texts(), [tr("title_list")])
-        self.assertFalse(nw.btn_close.winfo_ismapped())     # Phase 9 (Q7): ← and Esc go back, no ×
+        self.assertTrue(nw.btn_close.winfo_ismapped())      # × on the page closes the page (v1.2.5)
         self.assertTrue(nw.rail.winfo_ismapped())
         nw.go_back()
         pump(self.app, timeout=0.2)

@@ -50,15 +50,43 @@ class MorphTest(unittest.TestCase):
     def test_cover_follows_the_box(self):
         cal = self.cal
         cal.click_view("big")
-        sizes = []
+        sizes, windows = [], set()
 
         def watch():
             m = cal._morph
             if m is not None and m.top.winfo_ismapped():
-                sizes.append(m.top.winfo_width())
+                sizes.append(m.size[0])                      # (the picture scales; its window stays)
+                windows.add((m.top.winfo_width(), m.top.winfo_height()))
             return cal._morph is None and sizes
         pump(self.app, watch, timeout=4)
         self.assertGreater(len(set(sizes)), 2)               # it grew through in-between sizes
+        self.assertEqual(len(windows), 1)                    # one window size: never resized (black frames)
+
+    def test_grows_out_from_the_note(self):
+        """The card starts where the small calendar is and keeps the edge it shares with the note
+        (the user: it grew from its far corner, its start read after the calendar had moved)."""
+        import ui_calendar
+        cal, nw = self.cal, self.nw
+        small = self.box()
+        boxes = []
+        orig = ui_calendar._Morph.place
+
+        def rec(m, x, y, w, h, k=None):
+            orig(m, x, y, w, h, k=k)
+            boxes.append((round(x), round(y), round(x + w), round(y + h)))
+        ui_calendar._Morph.place = rec
+        try:
+            cal.click_view("big")
+            self.settle()
+        finally:
+            ui_calendar._Morph.place = orig
+        self.assertTrue(boxes)
+        self.assertEqual(boxes[0], (small[0], small[1], small[0] + small[2], small[1] + small[3]))
+        if getattr(cal, "_lifted", None) is None:                        # (no slide by a screen edge)
+            note_x = nw.win.winfo_rootx()
+            keep = 2 if small[0] < note_x else 0                         # left of the note: its right edge
+            self.assertEqual(len({b[keep] for b in boxes}), 1)
+            self.assertEqual(len({b[1] for b in boxes}), 1)              # and the top it shares with it
 
     def test_shrinks_back(self):
         cal = self.cal
