@@ -117,7 +117,8 @@ class SettingsPages:
                           "set_transparency": self._b_alpha, "set_font": self._b_font,
                           "set_date_format": self._b_date, "set_snap": self._b_snap,
                           "set_minimize": self._b_minimize, "set_folder": self._b_folder,
-                          "set_keys": self._b_keys, "set_update": self._b_update}
+                          "set_keys": self._b_keys, "set_update": self._b_update,
+                          "set_report": self._b_report}
 
     def has_page(self, key) -> bool:
         return key in self._builders
@@ -782,6 +783,36 @@ class SettingsPages:
         self._updater = self.app.updater
         self._updater.listeners.append(self._sync_update)
         self.page_syncs["set_update"] = self._sync_update
+
+    def _b_report(self, p):
+        """Report a problem (v1.2.7): the newest error, and the button that opens it on GitHub, ready-filled
+        (report.py); what goes, and what never does."""
+        px = self.app.px
+        inner = self._card(p)
+        self.report_status = self._card_text(inner, font=ui_font(9, True), wrap=True)
+        self.report_status.pack(fill="x")
+        row = self._on_card(tk.Frame(inner, bd=0))
+        row.pack(fill="x", pady=(px(8), 0))
+        self.report_send = FlatButton(row, tr("rep_send"), self.app.report_problem)
+        self.report_send.pack(side="left")
+        self.report_log = FlatButton(row, tr("rep_log"), self.app.show_error_log)    # (or the file itself, by
+        self.report_log.pack(side="left", padx=(px(6), 0))                            # mail or chat: the user)
+        Tooltip(self.report_log, tr("rep_log_tip"))
+        self.flat += [self.report_send, self.report_log]
+        self._card_text(inner, tr("rep_private"), muted=True, font=(UI_FONT, 8), wrap=True).pack(
+            fill="x", pady=(px(8), 0))
+        self.page_syncs["set_report"] = self._sync_report
+
+    def _sync_report(self):
+        if "set_report" not in self.pages:
+            return
+        last = self.app.last_error()
+        if last is None:
+            text = tr("rep_none")
+        else:
+            when, what = last
+            text = tr("rep_last", when=when.strftime("%Y-%m-%d %H:%M")) + "\n" + what
+        self.report_status.configure(text=text)
 
     def _sync_update(self):
         if "set_update" not in self.pages:

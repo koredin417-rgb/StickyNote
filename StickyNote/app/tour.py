@@ -21,7 +21,6 @@ from ui_common import UI_BOLD, UI_FONT, FlatButton, TODO, animate, readable, sto
 TOUR_DIM = 0.55                 # how dark the rest of the screen goes
 TOUR_HOLE_PAD = 6               # the hole reaches this far round what it shows (px at 100 %)
 TOUR_MOVE_MS = anim.BASE        # the hole eases to the next stop this fast
-TOUR_START_MS = 400             # after the first start, the dim comes this late (the note has shown)
 # the five stops: (what to show, what the card says)
 STOPS = (
     ("home", "tour_step1"),

@@ -66,9 +66,6 @@ class Links:
             self.remove(a, b)
         return gone
 
-    def to_lists(self) -> dict:
-        return {a: sorted(s) for a, s in sorted(self._adj.items())}
-
     @classmethod
     def from_lists(cls, d, known):
         L = cls()

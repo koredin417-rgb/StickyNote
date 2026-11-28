@@ -31,24 +31,12 @@ from store import (BIN_DAY_CHOICES, CURSOR_COLORS, CUSTOM_COLORS, EMPTY_TITLE, I
                    PIN_LIMIT_MAX, SNAP_GAPS, STYLES, TIDY_ORDERS, Note, NoteStore, Pad, Prefs)
 from texts import tr
 from ui_views import *  # noqa: F401,F403  (the parts before this one)
+from shots import capture
+import store as _store
 
 
 # --------------------------------------------------------------------------- calendar popup
-def _dock_side(note, cal) -> str:
-    """Which side of the note's box the docked calendar's box is on: by their facing edges,
-    else (overlapping) by their centres."""
-    if cal[0] >= note[2]:
-        return "right"
-    if cal[2] <= note[0]:
-        return "left"
-    if cal[1] >= note[3]:
-        return "below"
-    if cal[3] <= note[1]:
-        return "above"
-    (nx, ny), (cx, cy) = geom.center(note), geom.center(cal)
-    if abs(cx - nx) >= abs(cy - ny):
-        return "right" if cx >= nx else "left"
-    return "below" if cy >= ny else "above"
+_dock_side = calgeom.dock_side
 
 
 def _page_tag(month) -> str:
@@ -186,13 +174,14 @@ class _Morph:
     while the calendar grew and shrank). It is painted, on the card's paper, before it shows."""
 
     def __init__(self, cal, img, alpha):
+        self.radius = cal.app.px(DWM_RADIUS) if getattr(cal, "edge", 1) == 0 else 0
+        w0, h0 = img.size
+        self.bg = img.getpixel((w0 // 2, h0 - 3))           # the card's paper (the bottom margin)
+        img = self.paper_corners(img)
         self.cal, self.img, self.alpha, self.frames = cal, img, alpha, 0
         self.new = None                     # the new view's picture, once it is drawn (click_view)
         self.k = 0.0
         self.half = img.resize((max(1, img.width // 2), max(1, img.height // 2)), Image.BOX)
-        self.radius = cal.app.px(DWM_RADIUS) if getattr(cal, "edge", 1) == 0 else 0
-        w0, h0 = img.size
-        self.bg = img.getpixel((w0 // 2, h0 - 3))           # the card's paper (the bottom margin)
         edge = img.getpixel((0, h0 // 2))
         self.edge = edge if edge != self.bg else None       # its 1 px border, when it has one
         t = cal.top
@@ -222,6 +211,14 @@ class _Morph:
         winapi.paint_now(top)
         top.attributes("-alpha", min(alpha, 0.999))        # (click-through: below 1.0, layered by Tk
         winapi.set_click_through(top, True)                 # first: winapi.set_click_through)
+
+    def paper_corners(self, img):
+        """``img`` (a picture of the calendar) with its four corners outside DWM's rounding in the
+        card's paper: on the screen they come out black, and scaled up as the card grew they were
+        bigger than the card's rounding (the user: black at the corners while it expanded)."""
+        if not self.radius:
+            return img                      # (a little past the rounding, every half-black pixel paper: one
+        return fill_corners(img.copy(), self.radius + 2, self.bg, threshold=8)   # showed as a dotted ring)
 
     @staticmethod
     def _scaled(src, half, w, h):
@@ -318,6 +315,7 @@ class CalendarPopup:
                               width=CAL_HEAD_BUTTON_W)
         self.btn_close = top_button(GLYPH["close"], lambda: self.nw.close_calendar(), tr("tip_close_calendar"))
         self.btn_close.configure(width=px(CAL_HEAD_BUTTON_W + 4))     # (item 20: to the window's edge)
+        self.btn_close.center_w = px(CAL_HEAD_BUTTON_W)              # (its icon spaced as its neighbours')
         self.btn_close.pack(side="right")
         self.btn_more = top_button(GLYPH["more"], self._more_menu, tr("tip_more"))
         self.btn_more.pack(side="right")
@@ -676,22 +674,6 @@ class CalendarPopup:
         longer turns it big or mini (that flipped the calendar at every release of a note resize)."""
         return view0, False, None
 
-    def _stretch_rule(self, side, note, fw, fh, view0):
-        """The old stretch rule (unused): a mini stretched past STRETCH_UP became big, a big one
-        squeezed below STRETCH_DOWN went back to mini."""
-        px, gap, pad = self.app.px, self.app._gap(), self.nw.pad
-        lens = {v: self._least_for(v) for v in ("mini", "big")}
-        lo = BIG_CELL_MIN if view0 == "big" else SMALL_CELL_MIN
-        cur = lens[view0]
-        _cw, _ch, ratio = calgeom.fit_cells(fw, fh, cur[0] - 7 * px(lo[0]), cur[1] - 6 * px(lo[1]), 6)
-        bw, bh = lens["big"]
-        beside = side in ("right", "left")
-        big_box = calgeom.spot_box(note, side, bw if beside else max(fw, bw), max(fh, bh) if beside else bh, gap)
-        big_fits = geom.fits_one(big_box, self.app.usable())
-        chrome_w, chrome_h = bw - 7 * px(BIG_CELL_MIN[0]), bh - 6 * px(BIG_CELL_MIN[1])
-        can_fill = fh <= chrome_h + 6 * px(BIG_CELL_FILL[1]) if beside else fw <= chrome_w + 7 * px(BIG_CELL_FILL[0])
-        return calgeom.stretch_view(ratio, view0, pad.calendar_auto_big, pad.calendar_hold, big_fits, can_fill)
-
     def _box_for(self, side, note, view):
         """The calendar's box on ``side`` of ``note`` in ``view``: matched to the note along the
         shared edge, at least its least size, the other side just wide (or tall) enough that
@@ -851,6 +833,8 @@ class CalendarPopup:
                 self.edge = 1
                 self.frame.pack_configure(padx=1, pady=1)
                 self.head_cv.configure(height=self._head_h())
+        if self.edge == 0:
+            winapi.set_border_color(top, self.colors.frame)
         winapi.set_owner(top, self.nw.win)
         top.attributes("-topmost", self.nw.pad.pinned)
         top.lift()
@@ -1027,16 +1011,6 @@ class CalendarPopup:
         self._plan_flags = (auto_big, hold)
         self._grow_docked(note, side, view, cal_box, "drag", "resized")
 
-    def grip_drag(self, dx, dy) -> None:
-        """Test-facing: drag the grip by (dx, dy) with synthetic events and let go."""
-        import types
-
-        def ev(a, b):
-            return types.SimpleNamespace(x_root=int(a), y_root=int(b), state=0)
-        self._resize_start(ev(1000, 1000))
-        self._resize_move(ev(1000 + dx, 1000 + dy))
-        self._resize_end()
-
     def _draw_grip(self):
         g, c = self.grip, getattr(self, "colors", None)
         if c is None:
@@ -1175,10 +1149,9 @@ class CalendarPopup:
                 try:
                     if (top.winfo_width(), top.winfo_height()) == (g[2] - g[0], g[3] - g[1]):
                         winapi.paint_now(top)   # (laid out first: else the old head's buttons were in it)
-                        snap = winapi.snapshot(top)
-                        if snap:
-                            sw, sh, raw = snap
-                            m.new = Image.frombuffer("RGB", (sw, sh), raw, "raw", "BGRX", 0, 1).copy()
+                        img = capture(top)
+                        if img is not None:
+                            m.new = m.paper_corners(img)
                 except tk.TclError:
                     pass
         try:                                # its new size taken now, so the new view's picture is ready
@@ -1388,17 +1361,6 @@ class CalendarPopup:
                 app.link_drop(sorted(ids), snapped)
             app.settle_links()
             app.request_save()
-
-    def move_drag(self, dx, dy) -> None:
-        """Test-facing: drag the undocked calendar by (dx, dy) with synthetic events and let go."""
-        import types
-        x, y = self.top.winfo_rootx() + 10, self.top.winfo_rooty() + 3
-
-        def ev(a, b):
-            return types.SimpleNamespace(x_root=int(a), y_root=int(b), state=0)
-        self._move_start(ev(x, y))
-        self._move_to(ev(x + dx, y + dy))
-        self._move_end()
 
     # -- months
     def next_month(self):
@@ -2021,17 +1983,6 @@ class CalendarPopup:
             pv.top.geometry(f"{w}x{h}+{x}+{y - round(drop * (1 - k))}")
         animate(pv.top, "drop", PEEK_DROP_MS, step)
 
-    def peek_day_at_pointer(self, iso, pointer):
-        """The hover path as a test can drive it: the day's memo preview by ``pointer``."""
-        d = date.fromisoformat(iso)
-        notes = self._memos_by_day().get(iso, [])
-        if not notes:
-            return
-        self._pointer = pointer
-        self._cancel_peek()
-        self._peek = (d, notes, 0)
-        self._show_peek()
-
     def _peek_wheel(self, event):
         self._peek_step(event.delta)
         return "break"
@@ -2228,7 +2179,19 @@ class CalendarPopup:
         g.configure(height=hh + ch * len(weeks))
 
     def _memos_by_day(self, periods=True):
-        """Day -> its memos: the period memos covering it first (``periods``), then that day's own."""
+        """Day -> its memos: the period memos covering it first (``periods``), then that day's own.
+        Kept while nothing changed (any memo edit, a note window coming or going): it was made again at
+        every frame of a grip drag and every hovered day (v1.2.7 review). Not to be changed by callers."""
+        app = self.app
+        key = (_store.edits, len(app.notes), app._space_epoch, periods)
+        kept = self.__dict__.setdefault("_by_day", {})
+        if kept.get(periods, (None,))[0] == key:
+            return kept[periods][1]
+        by_day = self._make_memos_by_day(periods)
+        kept[periods] = (key, by_day)
+        return by_day
+
+    def _make_memos_by_day(self, periods):
         by_day: dict = {}
         if periods:
             for n in self._periods():
@@ -2307,7 +2270,7 @@ class CalendarPopup:
         """(w, h) of today's pill: as wide for 1 as for 28, a little taller than the number."""
         px = self.app.px
         h = round(px(16) * k)
-        w = max(round(px(26) * k), tkfont.Font(self.top, font=font).measure("88") + px(10))
+        w = max(round(px(26) * k), font_of(self.top, font).measure("88") + px(10))
         return w + w % 2, h + h % 2
 
     def _today_circle(self, cx, cy, font, k=1.0, text=""):
@@ -2355,9 +2318,9 @@ class CalendarPopup:
         m = self.month[1]
         by_day = self._memos_by_day(periods=False)
         font = (UI_FONT, 9)
-        measure = tkfont.Font(self.top, font=font).measure
+        measure = font_of(self.top, font).measure
         band_font = (UI_FONT, 8)
-        band_measure = tkfont.Font(self.top, font=band_font).measure
+        band_measure = font_of(self.top, band_font).measure
         chip_h, gap, band_h = px(MEMO_CHIP_H), px(2), px(PERIOD_BAND_H)
         period_rows = self._period_rows(weeks)
         bold_font, band_bold = (UI_BOLD, 9, "bold"), (UI_BOLD, 8, "bold")
@@ -2477,6 +2440,8 @@ class CalendarPopup:
     def recolor(self, c):
         self.colors = c
         self.top.configure(bg=c.frame)              # (seen only as the 1 px border: edge 1)
+        if self.edge == 0:                          # (DWM's edge, as the note's: one colour, active or not)
+            winapi.set_border_color(self.top, c.frame)
         for w in (self.frame, self.grid, self.detail, self.detail_name, self.detail_text, self.head,
                   self.head_cv):
             w.configure(bg=c.bg)                    # the C look: the head is the page, like the note's date row

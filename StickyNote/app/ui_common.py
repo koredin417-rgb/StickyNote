@@ -44,6 +44,7 @@ GLYPH["trash"] = ""                 # Delete (bin)
 GLYPH["on_top"] = ""         # keep on top: Windows' own icon (Calculator); the pin is the list's (Q4)
 GLYPH["select"] = "\ue762"         # the memo list's select mode (backlog 4)
 GLYPH["folder"] = "\ue8b7"         # Open folder (a failed save; Settings, memo folder)
+GLYPH["report"] = "\ued15"         # Feedback: report a problem (v1.2.7)
 GLYPH.update(copy="\ue8c8", select_all="\ue8b3")     # the memo text's menu (U2)
 GLYPH.update(bold="\ue8dd", italic="\ue8db", underline="\ue8dc", strike="\uede0",
              bullets="\ue8fd", todo="\ue73a", picture="\ueb9f")       # the format bar under the memo
@@ -86,7 +87,6 @@ SETTINGS_KEEP_MS = 60_000       # a note's Settings page is kept this long after
 SAVE_DELAY_MS = 400
 SAVE_SOON_MS = 1000              # save_soon: once the motion an action started is over, at most this late
 SIGNAL_POLL_MS = 10_000          # the signal files (an older launcher or installer): the port is the way now
-DAY_CHECK_MS = 30_000            # (unused: the day is checked at midnight and on WM_TIMECHANGE / resume)
 DOUBLE_CLICK_MS = 260
 BIN_DAYS = 7                     # memos stay in the bin this long, then are deleted for good (Settings)
 UNDO_MS = 8000                   # how long the "Moved to the bin · Undo" bar stays
@@ -107,7 +107,6 @@ SNAP_TAU_S = 0.028               # ... a snap eases in (and out) on this lag: 90
 THROW_WINDOW_S, THROW_MIN_S = 0.08, 0.03   # a drop's speed: the pointer's last 80 ms (none under 30 ms)
 SNAP_ALIGN_PULL = 0.25           # touching a note on one side, its edges line up from this far (share of the size)
 NEW_SNAP_PULL = 0.30             # a new note goes into the slot it lands this near to (share of its size)
-PICTURE_CACHE = 96               # shrunk pictures kept for the list, thumbnails and preview
 CLOSE_ALL_S = 2.0                # notes closed this shortly before the last one count as "close all"
 IMAGE_PATTERNS = "*.png *.jpg *.jpeg *.gif *.bmp *.webp"
 BULLET = "• "                     # a bulleted line starts with this
@@ -115,7 +114,6 @@ TODO, DONE = "\u2610 ", "\u2611 "  # a to-do line starts with an empty box, a do
 LINE_MARKS = (BULLET, TODO, DONE)   # all two characters long
 BOX_FONT = "Segoe UI Symbol"        # draws the boxes the same in any memo font
 FINISH_TYPING_TAG = "FinishTyping"  # bind tag: a click in a text field first finishes a Korean syllable
-FORMAT_BUTTON_W = 30            # format bar buttons (px at 100 %)
 DATE_ROW_H = 36                  # a note's date row along its top, its edge included: the folded strip
 RAIL_W = 38                      # the rail down a note's left side, with its controls
 RAIL_BUTTON = (30, 26)           # ... its buttons (w, h)
@@ -126,7 +124,6 @@ DATE_SMALL_PX = 13               # ... the month and weekday beside it, a folded
 CAL_NUM_PX = 28                  # the calendar's head: the month's number, bold (px) ...
 CAL_YEAR_PX = 13                 # ... and the year beside it, on its baseline (like the note's date row)
 GLIDE_MS = anim.LONG             # a note sliding back onto the screen / detaching
-FRAME_MS = 15                    # one step of a slide
 FLASH_MS = 400                   # a new or reopened note's top bar fades from the theme color this long
 NEW_SLIDE_MS = anim.LONG         # a new note slides out from behind the note it was made from
 GROUP_RING = (6, 9, 2)           # the line around notes moving together: gap, corner radius, width (px at 100 %)
@@ -166,7 +163,6 @@ CHIP_SETTLE_MS = anim.FAST       # a dropped memo title slides into its new day
 DONE_FADE_MS = anim.BASE         # a ticked to-do shows dark, then fades to its done color
 BIG_CELL = (100, 84)             # a day in the big month view (px at 100 %), until resized
 BIG_CELL_MIN, BIG_CELL_MAX = (64, 52), BIG_CELL     # never bigger than its default size (grip, docked or not)
-BIG_CELL_FILL = (220, 180)       # the stretch rule's "big could fill the note" test only (keeps its old hysteresis)
 SMALL_CELL = (32, 30)            # a day in the small month view (px at 100 %)
 SMALL_CELL_MIN, SMALL_CELL_MAX = SMALL_CELL, SMALL_CELL     # the mini is locked at this size: bigger is the big view
 PERIOD_BAND_H = 15               # a period memo's band in the big view (px at 100 %): 8 pt text
@@ -175,7 +171,6 @@ CAL_MIN_ALPHA = 0.92             # the calendar is never more see-through than t
 TOP_BUTTON_H = 28                # icon buttons in the top bar
 assert PILE_STEP == DATE_ROW_H       # a folded note's height; geom keeps the 100 % value (it cannot import this module)
 TIDY_SIZES = {"small": (260, 200), "medium": (320, 280), "large": (400, 360)}   # "Tidy up" (px at 100 %)
-CASCADE_STEP = 28                # "Tidy up" on a full screen: the next layer starts this far in
 
 
 def today_label(d: date, lang: str | None = None) -> str:
@@ -380,9 +375,30 @@ def animate(widget, key, ms, step, done=None, ease=_ease_out, kind="move"):
     anim.clock_of(widget).animate(widget, key, ms, step, done, ease, kind)
 
 
+def font_of(widget, spec):
+    """A tkfont.Font for ``spec`` (a font description: a tuple, or a string like "Pretendard 9"), made
+    once per Tk root and kept: measuring made and dropped one at every draw, repaint or <Configure>
+    (v1.2.7 review). A named font ("font12") is not kept: it may change."""
+    if isinstance(spec, str) and spec.startswith("font") and spec[4:].isdigit():
+        return tkfont.Font(font=spec)
+    try:
+        root = widget._root()
+    except AttributeError:
+        return tkfont.Font(font=spec)
+    fonts = root.__dict__.setdefault("_kept_fonts", {})
+    key = spec if isinstance(spec, (str, tuple)) else str(spec)
+    f = fonts.get(key)
+    if f is None:
+        f = fonts[key] = tkfont.Font(root, font=spec)
+    return f
+
+
 def stop_animation(widget, key):
     try:
-        anim.clock_of(widget).stop(widget, key)
+        clock = anim.clock_of(widget)
+        clock.stop(widget, key)
+        if key in ("show", "fade"):         # (a window's fade is one "alpha" tween whatever its key: fade();
+            clock.stop(widget, "alpha")     # stopping "show" or "fade" stopped nothing, v1.2.7 review)
     except tk.TclError:
         pass
 
@@ -755,7 +771,13 @@ class IconPainter:
             if badge:
                 img = _with_plus_badge(img)
             w, h = img.size
-            scale = box * OPTICAL_SCALE.get(glyph, 1.0) / max(w, h)
+            # one scale for every glyph: the font's own proportions (its icons are drawn to look alike at
+            # one size), the calendar's icon filling the box; each fitted to the box by its ink made thin
+            # ones tall and wide ones wide (v1.2.7: the user, the calendar head not uniform)
+            ref = self._ref_ink()
+            fit = box / max(w, h)
+            scale = min(fit, box / ref) if glyph != TODAY_GLYPH and ref else fit
+            scale *= OPTICAL_SCALE.get(glyph, 1.0)
             size = (max(1, round(w * scale)), max(1, round(h * scale)))
             img = img.resize(size, Image.LANCZOS)
             if mirror:
@@ -764,6 +786,17 @@ class IconPainter:
             square.paste(img, ((box - size[0]) // 2, (box - size[1]) // 2))
             IconPainter._masks[key] = square
         return IconPainter._masks[key]
+
+    def _ref_ink(self):
+        """The calendar glyph's ink size at RENDER (the one scale's measure), or None."""
+        ref = getattr(self, "_ref", None)
+        if ref is None and self._font is not None:
+            s = self.RENDER
+            img = Image.new("L", (s * 2, s * 2), 0)
+            ImageDraw.Draw(img).text((s // 2, s // 2), GLYPH["calendar"], font=self._font, fill=255)
+            bb = img.getbbox()
+            ref = self._ref = max(bb[2] - bb[0], bb[3] - bb[1]) if bb else 0
+        return ref
 
     def photo(self, glyph, color, box, badge=False, mirror=False):
         key = (glyph, color, box, badge, mirror)
@@ -1187,7 +1220,8 @@ class IconButton(tk.Canvas):
         self.delete("all")
         w, h = int(self.cget("width")), int(self.cget("height"))
         box = self.app.px(self.box)
-        self._x0, self._y0 = (w - box) // 2, (h - box) // 2
+        cw = getattr(self, "center_w", None) or w     # (centred in its first center_w px: a wider hit area
+        self._x0, self._y0 = (cw - box) // 2, (h - box) // 2   # at the edge, the icon in line with its row)
         pulse = self._pulse_pad
         if (self.active or pulse is not None) and self.app.icons.available:     # on: the icon on its chip
             unit = CHIP_PAD if pulse is None else pulse
@@ -1213,12 +1247,6 @@ class IconButton(tk.Canvas):
         if color != self._fg:
             self._fg = self.ink_color = color
             self._draw()
-
-    def ink_box(self):
-        """Where the icon's ink is, in this button's pixels: (x0, y0, x1, y1)."""
-        box = self.app.px(self.box)
-        x0, y0, x1, y1 = self.app.icons.mask(self.glyph, box, self.overlay is not None).getbbox()
-        return self._x0 + x0, self._y0 + y0, self._x0 + x1, self._y0 + y1
 
     def recolor(self, colors, strong=False):
         self._bg, self._hover = colors.bg, colors.hover
@@ -1253,37 +1281,133 @@ def _today_mask(size):
     return img
 
 
+TAB_W, TAB_H, TAB_PULL = 12, 22, 3     # the memo-colour tab (px at 100 %); under the mouse it hangs this much lower
+
+
+_CORNER_MASKS: dict = {}
+
+
+def fill_corners(img, radius, rgb, threshold=None):
+    """``img`` (RGB, changed in place and returned) with its four corners outside a rounding of
+    ``radius`` px in ``rgb``: a window's picture, black there on the screen outside DWM's rounding
+    (rail slides, Settings' grow cover, the calendar's zoom). One corner mask, drawn 4x and shrunk,
+    cached by radius, pasted at the four corners: the same pixels as a whole-picture mask, ~0.4 ms
+    instead of 5-25 (v1.2.7 review). ``threshold``: pixels more than this see-through become wholly
+    ``rgb`` (a half-black pixel showed as a dotted ring when the picture was scaled up)."""
+    w, h = img.size
+    r = min(int(radius), w // 2, h // 2)
+    if r < 1:
+        return img
+    key = (r, threshold)
+    quads = _CORNER_MASKS.get(key)
+    if quads is None:
+        n, s = 2 * (r + 4), 4                  # (room for the shrink's reach past the arc: same pixels)
+        big = Image.new("L", (n * s, n * s), 255)
+        ImageDraw.Draw(big).rounded_rectangle((0, 0, n * s - 1, n * s - 1), radius=r * s, fill=0)
+        m = big.resize((n, n), Image.LANCZOS)
+        if threshold is not None:
+            m = m.point(lambda a: 255 if a > threshold else 0)
+        q = n // 2
+        quads = _CORNER_MASKS[key] = (m.crop((0, 0, q, q)), m.crop((q, 0, n, q)),
+                                      m.crop((0, q, q, n)), m.crop((q, q, n, n)))
+    q = quads[0].width
+    if w < 2 * q or h < 2 * q:                  # (a picture too small for the corner masks: the whole one)
+        s = 4
+        big = Image.new("L", (w * s, h * s), 255)
+        ImageDraw.Draw(big).rounded_rectangle((0, 0, w * s - 1, h * s - 1), radius=r * s, fill=0)
+        m = big.resize((w, h), Image.LANCZOS)
+        if threshold is not None:
+            m = m.point(lambda a: 255 if a > threshold else 0)
+        img.paste(Image.new("RGB", (w, h), tuple(rgb[:3])), (0, 0), m)
+        return img
+    paper = Image.new("RGB", (q, q), tuple(rgb[:3]))
+    for mask, (x, y) in zip(quads, ((0, 0), (w - q, 0), (0, h - q), (w - q, h - q))):
+        img.paste(paper, (x, y), mask)
+    return img
+
+
+def tab_image(w, h, fill):
+    """A bookmark tab ``w`` x ``h`` in ``fill`` (RGBA): square at its top (it hangs from the note's top
+    edge), round at its foot, drawn 8x and shrunk (v1.2.7, the user's pick ④)."""
+    s = 8
+    m = Image.new("L", (w * s, h * s), 0)
+    ImageDraw.Draw(m).rounded_rectangle((0, -w * s, w * s - 1, h * s - 1), radius=w * s // 2, fill=255)
+    img = Image.new("RGBA", (w, h), ImageColor.getrgb(fill)[:3] + (0,))
+    img.putalpha(m.reduce(s))
+    return img
+
+
+def tab_photo(app, w, h, fill):
+    """tab_image as a cached picture."""
+    key = ("tab", w, h, fill)
+    photo = app.icons._photos.get(key)
+    if photo is None:
+        photo = app.icons._photos[key] = ImageTk.PhotoImage(tab_image(w, h, fill), master=app.icons.root)
+    return photo
+
+
 class ColorDot(tk.Canvas):
-    """Phase 11: the memo's colour as a small round dot on the top bar (ringed so it shows on its
-    own colour); a click opens the palette (``command``)."""
+    """The memo's colour on the top bar: a bookmark tab hanging from the note's top edge, in the note's
+    own deep tone (v1.2.7, the user's pick ④ of six; it was a dot); under the mouse it hangs a little
+    lower, as if pulled. A click opens the palette (``command``)."""
 
     def __init__(self, master, app, command, tip, width=30, height=30):
         super().__init__(master, width=app.px(width), height=app.px(height), bd=0, highlightthickness=0,
                          cursor="hand2")
         self.app, self.command = app, command
-        self.color, self._bg, self._hover, self._ring = "#FFFFFF", "#FFFFFF", "#EEEEEE", "#888888"
+        self.color, self._bg, self._fill = "#FFFFFF", "#FFFFFF", "#888888"
+        self._drawn = None                      # (what is drawn: (resting, length px, fill): drawn only anew)
+        self.resting = False                    # the note resting (its rail away): the tab goes with it
+        self._len = float(TAB_H)                # its length now (px at 100 %): the pull glides
         self.tooltip = Tooltip(self, tip)
-        self.bind("<Enter>", lambda e: self.configure(bg=self._hover), add="+")
-        self.bind("<Leave>", lambda e: self.configure(bg=self._bg), add="+")
+        self.bind("<Enter>", lambda e: self._pull(True), add="+")
+        self.bind("<Leave>", lambda e: self._pull(False), add="+")
         self.bind("<ButtonRelease-1>", lambda e: self.command())
 
     def _rest(self):
         return self._bg
 
+    def _pull(self, on):
+        """Under the mouse it hangs a little lower, gliding there (anim.FAST), and back."""
+        start, end = self._len, float(TAB_H + (TAB_PULL if on else 0))
+        clock = anim.clock_of(self)
+        if clock.mode == "off":
+            self._len = end
+            self._draw()
+            return
+
+        def step(k):
+            self._len = start + (end - start) * k
+            self._draw()
+        animate(self, "pull", anim.FAST, step, kind="move")
+
+    def rest(self, on):
+        """The note rests (its rail away) or not: the tab is drawn or not (its place kept)."""
+        if bool(on) != self.resting:
+            self.resting = bool(on)
+            self._draw()
+
     def set(self, color, colors):
         self.color = str(color).upper()
-        self._bg, self._hover = colors.bg, colors.hover
-        self._ring = readable(self, Colors.of(self, self.color, solid=True).border, colors.bg, MARK_CONTRAST)
+        self._bg = colors.bg
+        self._fill = readable(self, accent_color(self, self.color, colors.bg), colors.bg, MARK_CONTRAST)
         self.configure(bg=self._bg)
+        self._draw()
+
+    def _draw(self):
+        px = self.app.px
+        th = px(round(self._len))
+        now = (self.resting, th, self._fill)
+        if now == self._drawn and self.find_all():
+            return
+        self._drawn = now
         self.delete("all")
-        w, h, d = int(self.cget("width")), int(self.cget("height")), self.app.px(12)
-        x0, y0 = (w - d) // 2, (h - d) // 2
-        fill = readable(self, self.color, colors.bg, 1.35)     # (its own colour, a step deeper: it shows on itself)
-        if getattr(colors, "dark", False):  # (item 17: on a dark note a dark dot read as a hole: a light ring,
-            self._ring = _mix(self, colors.fg, colors.bg, 0.3)     # its fill a step above the page)
-            fill = _mix(self, self.color, colors.fg, 0.16)
-        self._photo = dot_photo(self.app, fill, self._ring, d, self.app.px(1))     # (smooth, no jagged oval)
-        self.create_image(w // 2, h // 2, image=self._photo)
+        if self.resting:
+            return
+        w = int(self.cget("width"))
+        tw = px(TAB_W)
+        self._photo = tab_photo(self.app, tw, th, self._fill)
+        self.create_image((w - tw) // 2, 0, anchor="nw", image=self._photo)
 
 
 def parse_hex(text):
@@ -1443,7 +1567,7 @@ class FlatButton(tk.Label):
             return
         try:
             ground = self.master.cget("bg")
-            f = tkfont.Font(font=super().cget("font"))
+            f = font_of(self, super().cget("font"))
             text = str(super().cget("text"))
         except tk.TclError:
             return
@@ -1751,8 +1875,8 @@ class OverlayScroll:
 
     def recolor(self, bg):
         self.bg = bg
-        accent = accent_color(self.target, self.app.theme_colors().color, bg)
-        self.thumb = readable(self.target, accent, bg, MARK_CONTRAST)    # seen on a page of its own hue too
+        accent = accent_color(self.target, bg, bg)     # the page's own colour, deep (v1.2.7, the user's pick A:
+        self.thumb = readable(self.target, accent, bg, MARK_CONTRAST)    # not the theme's opposite on every note)
         self.cv.configure(bg=bg)
         self._draw()
 

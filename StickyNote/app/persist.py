@@ -6,6 +6,7 @@ import calendar as _calendar
 import colorsys
 from collections import OrderedDict
 import os
+import subprocess
 import sys
 import time
 import tkinter as tk
@@ -175,6 +176,18 @@ class PersistMixin:
             os.startfile(str(self.store.folder))
         except OSError as exc:
             self._log(f"open folder failed: {exc!r}")
+
+    def show_error_log(self) -> None:
+        """error.log in Explorer, picked (to send it by mail or chat: the user, v1.2.7); no log yet:
+        the folder it would be in."""
+        log = self.store.folder / "error.log"
+        try:
+            if log.exists():
+                subprocess.Popen(["explorer.exe", f"/select,{log}"])
+            else:
+                os.startfile(str(self.store.folder))
+        except OSError as exc:
+            self._log(f"show error log failed: {exc!r}")
 
     def _ending_session(self) -> None:
         try:

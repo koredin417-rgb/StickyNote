@@ -31,9 +31,20 @@ def main() -> None:
 
     winapi.set_dpi_aware()
     winapi.set_app_id(APP_ID)
-    from app import App                        # import after DPI setup
-    app = App(folder, signal_file=signal)
-    app.root.mainloop()
+    try:
+        from app import App                    # import after DPI setup
+        app = App(folder, signal_file=signal)
+        app.root.mainloop()
+    except Exception:                          # a crash: in error.log as any error (the next start offers
+        import traceback                       # to report it: report.py), then as before
+        from datetime import datetime
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            with open(folder / "error.log", "a", encoding="utf-8") as f:
+                f.write(f"[{datetime.now().isoformat(timespec='seconds')}] {traceback.format_exc()}\n")
+        except OSError:
+            pass
+        raise
     del instance
 
 

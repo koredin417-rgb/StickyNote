@@ -197,11 +197,6 @@ class ScreensMixin:
     def _signature(screens) -> tuple:
         return tuple(sorted((tuple(s.monitor), tuple(s.work)) for s in screens))
 
-    def set_fake_screens(self, screens: list[Screen]) -> None:
-        """Tests: these screens stand in for the monitors, taken in at once (no debounce)."""
-        self._fake_screens = list(screens)
-        self.check_screens(immediate=True)
-
     def check_screens(self, *, immediate: bool = False) -> None:
         """Polled every SCREEN_POLL_MS: when the monitors differ from the ones taken in and stay so
         for SCREEN_SETTLE_MS, take them in (the same setup: every note returns; another: switch_setup)."""

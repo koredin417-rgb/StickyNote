@@ -48,21 +48,7 @@ def _placed(cal) -> bool:
     return getattr(cal, "target_box", None) is not None and not getattr(cal, "_closing", False)
 
 
-def _side_of(note: Box, cal: Box) -> str:
-    """Which side of the note's box the docked calendar's box is on: by their facing edges,
-    else (overlapping, kept on a crowded screen) by their centres."""
-    if cal[0] >= note[2]:
-        return "right"
-    if cal[2] <= note[0]:
-        return "left"
-    if cal[1] >= note[3]:
-        return "below"
-    if cal[3] <= note[1]:
-        return "above"
-    (nx, ny), (cx, cy) = geom.center(note), geom.center(cal)
-    if abs(cx - nx) >= abs(cy - ny):
-        return "right" if cx >= nx else "left"
-    return "below" if cy >= ny else "above"
+_side_of = calgeom.dock_side
 
 
 QUIT_SIGNAL = "quit.signal"             # the installer asks a running app to close (saved)

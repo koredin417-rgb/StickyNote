@@ -231,7 +231,7 @@ class NoteWindow:
         self.btn_min.pack(side="right")
         # the memo's colour, left of − (phase 11: colour from the note, not only in Settings)
         self.btn_color = ColorDot(bar, app, self.color_menu, tr("tip_color"), width=30, height=DATE_ROW_H - 2)
-        self.btn_color.pack(side="right")
+        self.btn_color.pack(side="right", anchor="n")     # (its tab hangs from the note's top edge)
         # today's day, big, with the month and weekday beside it (folded: the memo's lines; on
         # another page: its name), drawn in one canvas: see _draw_row
         self.row = tk.Canvas(bar, width=1, height=1, bd=0, highlightthickness=0, cursor="fleur")
@@ -441,13 +441,23 @@ class NoteWindow:
         return self._settings_view
 
     def end_covers(self):
-        """It is about to move or resize: a slide's picture over it (the rail's, a page change's) is a
-        window of its own that would stay behind; it goes now, the note laid out as it ends."""
+        """It is about to move or resize: a slide's picture over it (the rail's, a page change's,
+        Settings' grow card) is a window of its own that would stay behind; it goes now."""
         try:
             self.rail_calm._end_cover()
             self._end_page_change()
         except (AttributeError, tk.TclError):
             pass
+        self._end_grow_cover()
+
+    def _end_grow_cover(self):
+        top, self._grow_top = getattr(self, "_grow_top", None), None
+        if top is not None:
+            stop_animation(top, "alpha")
+            try:
+                top.destroy()
+            except tk.TclError:
+                pass
 
     def _free_settings(self):
         """Settings left a while ago (SETTINGS_KEEP_MS): its page goes (made again when opened)."""
@@ -474,6 +484,8 @@ class NoteWindow:
             self.toggle_collapse()
         self._end_page_change()
         old_view = getattr(self, "view", view)
+        if view != old_view and getattr(self, "_tip_up", False):   # (a one-time tip is for the page it
+            self.hide_undo()                                        # came on: it covered other pages' rows)
         calm = getattr(self, "rail_calm", None)
         if calm is not None and calm.hidden and view != "home":    # pages keep the rail: back at once, before
             calm.show(cover=False)          # the page change takes its picture (phase 11)
@@ -502,7 +514,9 @@ class NoteWindow:
         else:                               # the date row: back, the page's name, close; the rail stays
             if not self.btn_back.winfo_manager():
                 self.btn_back.pack(side="left", before=self.row)
-            page = {"list": self.list_view, "settings": self.settings_view, "bin": self.bin_view}[view]
+            page = (self.list_view if view == "list" else self.settings_view if view == "settings"   # (only the
+                    else self.bin_view)     # page shown: a dict of all three made Settings at every first page,
+                                            # ~150 widgets, ~300 ms, measured in the final pass)
             page.frame.pack(fill="both", expand=True)
         self._arrange_chrome()              # (the format buttons are the memo's)
         self.bump_look()
@@ -523,6 +537,8 @@ class NoteWindow:
         try:
             if (not getattr(self, "_built", False) or clock.mode == "off" or self.pad.collapsed
                     or self._cover is not None or getattr(self, "_rolling_cover", None) is not None
+                    or self.app.moving or self.app.motion.drives(self.pad.id)     # (gliding: it would stay
+                                                                                  # behind, v1.2.7 review)
                     or not self.win.winfo_ismapped() or self.win.state() != "normal"):
                 return None
             v = self.views
@@ -642,12 +658,86 @@ class NoteWindow:
         folded = self.pad.collapsed
         grow = not self._wide and (folded or self._settings_box() is not None)
         early = grow and not folded and not self.rolling and not self.app.motion.drives(self.pad.id)
+        cover = None
         if early:                           # the bigger window first: the page is laid out once, at its own
-            self._widen_for_settings()      # size, not at the note's and then again (measured: most of the open)
+            old = (self.win.winfo_rootx(), self.win.winfo_rooty())     # size, not at the note's and then again
+            box = self._settings_box()      # (measured: most of the open), under a card of its new size. The
+            self._end_grow_cover()          # card first, the note's picture taken at its own size: made after,
+            cover = self._grow_top = self._grow_cover(box, old) if box is not None else None   # its picture
+            self._widen_for_settings()      # laid the grown window out first, ~190 ms of black (the user, v1.2.7)
+            if cover is not None and (not self._wide or tuple(self._wide_box) != tuple(box)):
+                self._end_grow_cover()      # (it grew elsewhere after all: no card in the wrong place)
+                cover = None
+            if cover is not None:
+                try:
+                    cover.lift(self.win)    # (growing lifted the note: the card over it again, at once)
+                    x, y, w, h = self._wide_box
+                    self.win.update_idletasks()     # (its pending layout run under the card: the size takes
+                    self.win.geometry(f"{w}x{h}+{x}+{y}")   # there, not the place; the place asked again)
+                except tk.TclError:
+                    cover = None
         self._show_view("settings", animate=not grow)      # (growing: no slide over the old size)
         self.settings_view.reset()
+        if cover is not None:               # once Settings is laid out and drawn under it (Tk's idle pass, not
+            self.win.after_idle(lambda: self.win.after(0, lambda: self._fade_grow_cover(cover)))   # forced:
+                                            # forcing the window's events put the grown window back in place)
         if grow and not early:
             self._widen_when_still()
+
+    def _grow_cover(self, box, old):
+        """The note grows for Settings: a card of the new size in the note's colour, the note's picture
+        where it is, in a window over it, while the window grows and Settings is laid out under it (the
+        grown part showed black until then, ~0.2 s the first time: the user). None: nothing to show."""
+        if box is None or self.app.clock.mode == "off":
+            return None
+        try:
+            if not self.win.winfo_ismapped() or self.win.state() != "normal":
+                return None
+            shot = self.app.shots.fresh(self, keep=False)
+            if shot is None:
+                return None
+            shot = shot.convert("RGB")
+            x, y, w, h = box
+            ox, oy = old[0] - x, old[1] - y
+            px, page = self.app.px, self.colors.bg      # (the shot's corners outside DWM's rounding are black:
+            fill_corners(shot, px(8) + 1, tuple(c // 257 for c in self.win.winfo_rgb(page)))   # the page's there)
+            top = tk.Toplevel(self.win)
+            top.withdraw()
+            top.overrideredirect(True)
+            cv = tk.Canvas(top, bd=0, highlightthickness=0, width=w, height=h, bg=page)
+            cv.pack(fill="both", expand=True)
+            top._photo = ImageTk.PhotoImage(shot, master=top)
+            cv.create_image(ox, oy, anchor="nw", image=top._photo)
+            top.geometry(f"{w}x{h}+{x}+{y}")
+            top.attributes("-topmost", bool(self.pad.pinned))
+            top.deiconify()
+            if self.edge == 0:
+                winapi.clip_box(top, w, h, px(8))
+            top.lift(self.win)
+            top.update_idletasks()
+            winapi.paint_now(top)
+            return top
+        except (tk.TclError, ValueError, OSError):
+            return None
+
+    def _fade_grow_cover(self, top):
+        if getattr(self, "_grow_top", None) is not top:
+            return                          # (ended meanwhile: end_covers, Esc, a close)
+        def gone():
+            if getattr(self, "_grow_top", None) is top:
+                self._grow_top = None
+            try:
+                top.destroy()
+            except tk.TclError:
+                pass
+        try:
+            top.attributes("-alpha", 0.999)
+            winapi.set_click_through(top, True)
+            top.lift(self.win)
+        except tk.TclError:
+            gone()
+            return
+        fade(top, "alpha", 0.999, 0.0, anim.FAST, done=gone)
 
     def show_keys(self):
         """Keys and gestures (U1): Settings, with that page open."""
@@ -688,8 +778,13 @@ class NoteWindow:
         return x, y, w, h
 
     def _widen_when_still(self):
-        """Widen for Settings once the note is still (a folded one unfolds first)."""
-        if self.view != "settings" or self._closing:
+        """Widen for Settings once the note is still (a folded one unfolds first). Left Settings
+        meanwhile: the notes it had moved aside go home."""
+        if self._closing:
+            return
+        if self.view != "settings":
+            if not self.rolling and not self.app.motion.drives(self.pad.id):
+                self.app.give_back(toward=_pad_box(self.pad))
             return
         if self.rolling or self.app.motion.drives(self.pad.id):
             self._later("widen", 40, self._widen_when_still)
@@ -711,6 +806,17 @@ class NoteWindow:
                                             # whole window at once, 170 ms of the Settings open (measured)
         self.bump_look()
         self._redock_calendar()             # its docked calendar beside the window seen, not under it
+        self._room_for_wide()
+
+    def _room_for_wide(self):
+        """The notes the bigger window would cover move aside (the user: Settings at its size must not
+        cover them); they go back when it closes (_end_wide)."""
+        x, y, w, h = self._wide_box
+        box = (x, y, x + w, y + h)
+        cal = self.calendar
+        if cal is not None and cal.docked and cal.target_box is not None:
+            box = geom.union([box, tuple(cal.target_box)])   # (the pair: its calendar beside the window)
+        self.app.make_room_for(self.pad.id, box)
 
     def dock_box(self):
         """The box its docked calendar sits beside: Settings' bigger window while it shows, else the
@@ -774,11 +880,14 @@ class NoteWindow:
             pass
         self._redock_calendar()
 
-    def _end_wide(self):
-        """Settings closes (or the note folds, goes away, is dragged): the window is the pad again."""
+    def _end_wide(self, back=True):
+        """Settings closes (or the note folds, goes away, is dragged): the window is the pad again.
+        ``back``: the notes it moved aside go home now (Motion.run: not inside its plan; they go once
+        it is still and not wide again, _widen_when_still)."""
         if not self._wide:
             return
         self._wide = False
+        stop_animation(self.win, "wide_shift")      # (its shift glide would put the window back out)
         x0, y0, x1, y1 = _pad_box(self.pad)
         try:
             self.win.geometry(f"{x1 - x0}x{y1 - y0}+{x0}+{y0}")
@@ -790,6 +899,8 @@ class NoteWindow:
             self.app.motion.when_still(self._redock_calendar)
         else:
             self._redock_calendar()
+        if back and not self._closing:      # the notes it moved aside go home (where free)
+            self.app.give_back(toward=(x0, y0, x1, y1))
 
     def toggle_settings(self):
         if self.view == "settings":
@@ -1018,7 +1129,7 @@ class NoteWindow:
                             fill=c.hover if hover else c.bg)
         ink = c.fg if hover else c.muted    # the picture icon, then its words (a typed "+" read as the
         text = tr("add_picture_bar")        # thumbnails' +, which adds a tab: a different thing)
-        f = tkfont.Font(font=(UI_FONT, 9))
+        f = font_of(self.win, (UI_FONT, 9))
         box = px(SMALL_ICON_BOX)
         icon = self.app.icons.photo(GLYPH["picture"], ink, box) if self.app.icons.available else None
         span = f.measure(text) + (box + px(6) if icon else 0)
@@ -1193,6 +1304,7 @@ class NoteWindow:
             return False
         self.show_sticky(tr(f"once_{key}"), lambda: None, GLYPH["close"], tr("close_tip"))
         self._later("toast", TIP_MS, self.hide_undo)
+        self._tip_up = True                 # (a page change takes it away: it covered their rows)
         return True
 
     def _unstick(self):
@@ -1306,6 +1418,7 @@ class NoteWindow:
         if job is not None:
             self.win.after_cancel(job)
         self._undo_note, self._notice, self._undo_action = None, False, None
+        self._tip_up = False
         stop_animation(self.toast, "rise")
         if self.toast.place_info():         # (it showed: the look changes)
             self.toast.place_forget()
@@ -1342,6 +1455,8 @@ class NoteWindow:
             if self.edge == 0 and not winapi.round_corners(self.win):
                 self.edge = 1               # DWM said no: square corners and the 1 px border
                 self._pack_frame()
+        if self.edge == 0:                  # (DWM's edge in the note's own, active or not: apply_look too)
+            winapi.set_border_color(self.win, self.colors.frame)
         self.win.attributes("-topmost", self.pad.pinned)
         self.win.lift()
         if focus:
@@ -1371,7 +1486,7 @@ class NoteWindow:
         self.btn_close.tooltip.text = self.close_tip()
         dot = self.view == "home" and not self.pad.collapsed    # (the colour dot: the memo's, unfolded)
         if dot and not self.btn_color.winfo_manager():
-            self.btn_color.pack(side="right", after=self.btn_min)
+            self.btn_color.pack(side="right", after=self.btn_min, anchor="n")
         elif not dot and self.btn_color.winfo_manager():
             self.btn_color.pack_forget()
 
@@ -1426,27 +1541,6 @@ class NoteWindow:
             app.space_changed()
         app.drop_tile(self, pt, mods)
 
-    def set_height(self, h):
-        """Make the note ``h`` tall (its docked calendar was resized: they stay level); the
-        notes stacked under it (snapped) move along by as much, as when it folds up."""
-        p = self.pad
-        if p.collapsed or h == p.height:
-            return
-        group = self.app.group_windows(p.id)
-        before = _pad_box(p)
-        delta = h - p.height
-        p.height = h
-        self.win.geometry(f"{p.width}x{h}")
-        slack = self.app.px(2)
-        for w in group:
-            if w is self:
-                continue
-            l, t, r, b = _pad_box(w.pad)
-            if t >= before[3] - slack and min(r, before[2]) - max(l, before[0]) > 0:
-                w.pad.y += delta
-                w.win.geometry(f"+{w.pad.x}+{w.pad.y}")
-        self.app.space_changed()
-
     def set_size(self, w, h):
         """Make the note ``w`` x ``h`` (the resize path of the grip and the menu): one grow in drag
         mode (its neighbours are pushed, the growth stops at the screen's edge); its docked
@@ -1490,7 +1584,8 @@ class NoteWindow:
             for key in ("slide", "alpha"):
                 stop_animation(cal.top, key)
             wins.append(cal.top)
-        for cover in (self.rail_calm._cover, getattr(self, "_page_cover", None)):
+        for cover in (self.rail_calm._cover, getattr(self, "_page_cover", None),
+                      getattr(self, "_grow_top", None)):
             try:                            # a slide's picture still over it fades out with it (it
                 if cover is not None and cover.winfo_exists():  # stayed, then went at once)
                     wins.append(cover)
@@ -1839,28 +1934,6 @@ class NoteWindow:
         self.app.request_save()
         self.app.calendar_buttons()
 
-    def _reopen_calendar(self):
-        """Restored from minimized with ``pad.calendar`` set: its calendar comes back where the
-        note kept its room, pushing nothing."""
-        pad, app = self.pad, self.app
-        if not pad.calendar or self.calendar is not None:
-            return
-        self.calendar = cal = CalendarPopup(self)
-        if cal.docked:
-            side, view, cal_box, _clear = cal.plan_dock(side=pad.calendar_side)
-            if side is None:                # G7: no side fits any screen: it comes back undocked
-                cal.undock_to(cal_box)
-            else:
-                cal.set_view(view)
-                cal.least = cal.least_size()
-            cal.move_to(cal_box)
-        else:
-            cal.move_to(cal._undocked_box())
-        cal.reveal()
-        app.space_changed()
-        app.request_save()
-        app.calendar_buttons()
-
     def user_moved(self, moved: bool = False) -> None:
         """The user dragged (``moved``), resized or folded this note: what the calendar made it
         give up is its own now (P4), and it leaves its pile. ``own_size`` stays."""
@@ -2157,6 +2230,8 @@ class NoteWindow:
         for b in (self.btn_back, self.btn_min, self.btn_close):
             b.recolor(c)
         self.btn_color.set(n.color, c)
+        if self.edge == 0:                  # (DWM draws the edge: in the note's, not Windows' active / inactive)
+            winapi.set_border_color(self.win, c.frame)
         self.rail_calm.recolor()
         self._draw_row()
         cursor = self.app.cursor_color(c.bg)        # the main theme color's opposite
@@ -2606,8 +2681,8 @@ class NoteWindow:
         except tk.TclError:
             return
         if shown:
-            linespace = tkfont.Font(font=(BOX_FONT, self.note.font_size + 1)).metrics("linespace")
-            ascent = tkfont.Font(font=(self.note.font_family, self.note.font_size)).metrics("ascent")
+            linespace = font_of(b, (BOX_FONT, self.note.font_size + 1)).metrics("linespace")
+            ascent = font_of(b, (self.note.font_family, self.note.font_size)).metrics("ascent")
             pad_x, pad_y = int(b.cget("padx")), int(b.cget("pady"))
             size = max(px(9), round(linespace * 0.62))
             accent = readable(b, accent_color(b, self.app.theme_colors().color, c.bg), c.bg, MARK_CONTRAST)
@@ -2931,6 +3006,7 @@ class NoteWindow:
     # ---- move / resize ------------------------------------------------------------------------------
     def _drag_start(self, event):
         self.rail_calm._end_cover()         # (phase 11: a fading picture would stay where the note was)
+        stop_animation(self.win, "wide_shift")      # (Settings' shift glide: the drag has the window now)
         self.date_tip.hide()
         self.app.moving = True              # docked calendars keep their side while things move
         for w in self.app.group_windows(self.pad.id):
@@ -3106,11 +3182,6 @@ class NoteWindow:
         if along is not None and along[0].target_box is not None:
             boxes.append(tuple(along[0].target_box))
         return boxes
-
-    def _drag_shape_box(self, x, y, group):
-        """The box of everything that moves with the drag, were this note at (x, y): the notes
-        of the group, and their docked calendars where they are placed from the same pads."""
-        return geom.union(self._drag_parts(x, y, group))
 
     def _drag_parts(self, x, y, group):
         """Each piece that moves with the drag, were this note at (x, y): the notes, their
@@ -3299,6 +3370,10 @@ class NoteWindow:
             for o, (l, t, r, b) in self._resize_group:  # those in its row or column will change size: their
                 if min(r, a1) - max(l, a0) > 0 or min(b, b1) - max(t, b0) > 0:     # pictures go in now, at
                     o.freeze()              # the press, where nothing moves yet (not at the first frame)
+        elif self.view != "home" and not self.pad.collapsed:
+            self.freeze()                   # a page alone (the list's cards, Settings' rows): its widgets laid
+                                            # out again at every step lagged (the user, v1.2.7); its picture
+                                            # stands in, and it is laid out once, at the release
 
     def _resize_move(self, event):
         """The pointer moved: noted, and applied once at the next display frame (_apply_resize)."""
@@ -3457,6 +3532,8 @@ class NoteWindow:
             dropped = {w: (w.pad.x, w.pad.y) for w in members}
             before = self._resize_before
         if self._resize and not resized:    # one note resized past the screen's edge: back in
+            if self._cover is not None:     # (a page resized as a picture: its widgets back, at the new size)
+                self.thaw()
             self.win.update_idletasks()
             dropped = {self: (self.pad.x, self.pad.y)}
         tiles = self.app.prefs.auto_layout and (self._drag or self._resize) and not resized
@@ -3683,6 +3760,7 @@ class NoteWindow:
         p = self.pad
         if self._closing or self.win.state() != "normal":
             return
+        self.end_covers()                   # (a page's or the rail's picture over it: not over the folded strip)
         self._end_wide()
         if self.app.prefs.auto_layout and not p.free:    # the tiles close up / make room
             self._fold_tip_for(not p.collapsed)

@@ -433,6 +433,38 @@ class LayoutMixin:
                 self.windows[pid].win.lift()
         return dict(plan.allowed)
 
+    def make_room_for(self, pad_id: str, box: Box) -> None:
+        """A note's window shows bigger for a while (Settings, _widen_for_settings) while its pad keeps
+        its own box: the others in the way move aside as for a growing calendar (one plan, gliding),
+        each marked where it was, and give_back takes them home when it is the pad's size again (the
+        user: the note must not cover them). The note itself, and held room, never move. Auto layout:
+        nothing (the tiles keep their places)."""
+        if self.prefs.auto_layout:
+            return
+        box = tuple(int(v) for v in box)
+        screens, gap, px = self.screens(), self._gap(), self.px
+        areas = geom.usable(screens, gap)
+        cal = self._open_calendar()
+        cal_box = tuple(cal.target_box) if cal is not None and _placed(cal) else None
+        area = areas[geom.screen_of(box, screens)]
+        plan = space.plan_growth({pad_id: box}, self.space(), self.links, areas, gap, mode="app",
+                                 min_w=px(MIN_W), min_h=px(MIN_H), pile_corner_=space.pile_corner(area, cal_box),
+                                 step=px(PILE_STEP), slack=px(2))
+        boxes = {k: b for k, b in plan.boxes.items() if k != pad_id}
+        for pid in set(boxes) | set(plan.piled) | set(plan.shrunk):
+            nw = self.windows.get(pid)
+            if nw is None or pid == pad_id:
+                continue
+            if nw.pad.cal_mark is None:             # (where it goes back to: give_back, as the calendar's)
+                x0, y0, x1, y1 = geom.pad_box(nw.pad)
+                nw.pad.cal_mark = [x0, y0, x1 - x0, y1 - y0]
+            if pid in plan.piled:
+                nw.pad.stacked = True
+            if pid in plan.shrunk and nw.pad.own_size is None:
+                nw.pad.own_size = [nw.pad.width, nw.pad.height]
+        if boxes:
+            self.apply_plan(boxes, undo_label=None)
+
     def plan_resize(self, changes: dict, shapes: list):
         """The plan of a live resize (drag mode, against ``shapes``): nothing is applied."""
         screens, gap, px = self.screens(), self._gap(), self.px
