@@ -1257,10 +1257,10 @@ class MemoPreview:
 # --------------------------------------------------------------------------- settings page
 SETTING_GROUPS = (
     ("grp_memo", ("set_color", "set_font")),
-    ("grp_look", ("set_default_color", "set_theme_color", "set_cursor", "set_transparency")),
-    ("grp_place", ("set_snap", "set_auto_layout", "set_rail_hide", "set_minimize", "set_motion")),
-    ("grp_general", ("set_language", "set_date_format", "set_pin_limit", "set_bin_days", "set_keys", "set_tour",
-                     "set_folder", "set_update")),
+    ("grp_look", ("set_default_color", "set_theme_color", "set_transparency")),     # (the cursor: on the theme page)
+    ("grp_place", ("set_snap", "set_auto_layout", "set_group_drag", "set_rail_hide", "set_minimize", "set_motion")),
+    ("grp_general", ("set_language", "set_date_format", "set_pin_limit", "set_bin_days")),
+    ("grp_help", ("set_keys", "set_tour", "set_folder", "set_update")),     # (v1.2.6: General split in two)
 )
 # Keys and gestures (U1): (the key, what it does) and (the gesture, what it does)
 KEY_ROWS = (
@@ -1281,7 +1281,7 @@ SETTING_HELP = {
     "set_snap": "help_snap", "set_auto_layout": "help_auto_layout", "set_rail_hide": "help_rail_hide", "set_minimize": "tip_minimize_style", "set_motion": "help_motion",
     "set_language": "help_language", "set_date_format": "help_date_format", "set_pin_limit": "help_pin_limit",
     "set_bin_days": "help_bin_days", "set_keys": "help_keys", "set_tour": "help_tour", "set_folder": "help_folder",
-    "set_update": "help_update",
+    "set_update": "help_update", "set_group_drag": "help_group_drag",
 }
 # Settings C (2026-11-28): each row's icon (Segoe Fluent), and the rows whose choice is in the row
 SETTING_ICONS = {
@@ -1289,9 +1289,9 @@ SETTING_ICONS = {
     "set_cursor": "\ue933", "set_transparency": "\ue746", "set_snap": "\ue71b", "set_auto_layout": "\ue8a9",
     "set_minimize": "\ue921", "set_motion": "\ue9f3", "set_language": "\ue775", "set_date_format": "\ue787",
     "set_pin_limit": "\ue718", "set_bin_days": "\ue74d", "set_keys": "\ue765", "set_folder": "\ue8b7",
-    "set_update": "\ue896", "set_rail_hide": "\ue8a0", "set_tour": "\ue897",
+    "set_update": "\ue896", "set_rail_hide": "\ue8a0", "set_tour": "\ue897", "set_group_drag": "\ue7c2",
 }
-QUICK = ("set_language", "set_cursor", "set_motion", "set_bin_days", "set_auto_layout", "set_rail_hide",
+QUICK = ("set_language", "set_motion", "set_bin_days", "set_auto_layout", "set_group_drag", "set_rail_hide",
          "set_pin_limit")   # (the pinned count: − n + in its row, no page of its own)
 # Settings, clear cards (2026-11-28, the user's pick): every card reads on any note colour
 SET_CARD_LIFT = (0.62, 0.08)     # a card: the page mixed this far toward white (light page, dark page)
@@ -1373,24 +1373,9 @@ class SettingsView(SettingsPages):
                     self.lines.append(line)
                 self._list_row(card, key)
 
-        # the memos: export and this memo to the bin, as rows on a card of their own (clear cards)
-        cap = tk.Label(body, text=tr("grp_memos"), font=ui_font(9, True), anchor="w")
-        cap.pack(fill="x", pady=(px(14), px(5)), **pad)
-        self.muted.append(cap)
-        card = tk.Frame(body, bd=0)
-        card.pack(fill="x", **pad)
-        strips = []
-        for _ in range(3):
-            strip = tk.Frame(body, height=1, bd=0)
-            strip.pack(fill="x", **pad)
-            strips.append(strip)
-        self.cards.append((card, strips))
+        # (v1.2.6, the user's trim: no Memos card. Export is on the memo folder's page; this memo to the
+        # bin is in the note menu and Ctrl+D, not a fourth time here)
         self.action_rows = []
-        self._action_row(card, tr("set_export"), EXPORT_GLYPH, self._export, tip=tr("tip_backups"))
-        line = tk.Frame(card, height=1, bd=0)
-        line.pack(fill="x", padx=px(10))
-        self.lines.append(line)
-        self._action_row(card, tr("set_trash"), GLYPH["trash"], self._delete, danger=True)
         tk.Frame(body, height=px(14), bd=0).pack(fill="x")      # (room under the last card)
         self.rule = None
 
@@ -1500,10 +1485,18 @@ class SettingsView(SettingsPages):
         if key == "set_rail_hide":
             self.rail_switch = Switch(row, self.app, self.app.set_rail_hide)
             return self.rail_switch
+        if key == "set_group_drag":         # (v1.2.6: from the note menu)
+            self.group_switch = Switch(row, self.app, self.app.set_group_drag)
+            return self.group_switch
         if key == "set_pin_limit":
             self.pin_step = Stepper(row, self.app, 0, PIN_LIMIT_MAX, self.app.set_pin_limit)
             return self.pin_step
-        seg = tk.Frame(row, bd=0, padx=px(2), pady=px(2))
+        return self._choice_seg(row, key)
+
+    def _choice_seg(self, row, key):
+        """A small well of choices for ``key`` (the one in use stands out: sync)."""
+        px = self.app.px
+        seg = tk.Frame(row, bd=0)            # (v1.2.6, item 11: no square well; the chips are round)
         self.segs.append(seg)
         options = {
             "set_language": [(code, name, lambda c=code: self._choose_language(c)) for code, name in texts.LANGUAGES],
@@ -1513,10 +1506,10 @@ class SettingsView(SettingsPages):
                              for d in BIN_DAY_CHOICES],
         }[key]
         buttons = {}
-        for value, label, command in options:
+        for i, (value, label, command) in enumerate(options):
             b = FlatButton(seg, label, command)
             b.configure(padx=px(6), pady=px(1))
-            b.pack(side="left")
+            b.pack(side="left", padx=(px(3) if i else 0, 0))
             buttons[value] = b
             self.flat.append(b)
         setattr(self, {"set_language": "lang_buttons", "set_cursor": "cursor_buttons", "set_motion": "motion_buttons",
@@ -1600,6 +1593,7 @@ class SettingsView(SettingsPages):
             "set_keys": lambda: "",
             "set_tour": lambda: "",
             "set_rail_hide": lambda: "",
+            "set_group_drag": lambda: "",
             "set_folder": lambda: Path(self.app.store.folder).name,
             "set_update": lambda: f"v{version.VERSION}",
         }[key]()
@@ -1785,7 +1779,8 @@ class SettingsView(SettingsPages):
             prefs = self.app.prefs
             k = self._card_colors()
             well = self._well(c, k)
-            for buttons, now in ((self.lang_buttons, texts.language()), (self.cursor_buttons, prefs.cursor_color),
+            for buttons, now in ((self.lang_buttons, texts.language()),
+                                 (self.__dict__.get("cursor_buttons", {}), prefs.cursor_color),   # (theme page)
                                  (self.bin_buttons, prefs.bin_days), (self.motion_buttons, self.app.clock.mode)):
                 self._paint_choices(buttons, now, well)
             self.pin_step.set(prefs.pin_limit)
@@ -1794,7 +1789,8 @@ class SettingsView(SettingsPages):
             white = contrast(self.frame, accent, "#FFFFFF") >= MARK_CONTRAST     # (Windows' own: a white knob
             knob = "#FFFFFF" if white else "#202020"                             # on the accent, where it reads)
             off = readable(self.frame, c.muted, k.rest, MARK_CONTRAST)     # off: a quieter ring and knob
-            for switch, on in ((self.auto_switch, prefs.auto_layout), (self.rail_switch, bool(prefs.rail_hide))):
+            for switch, on in ((self.auto_switch, prefs.auto_layout), (self.rail_switch, bool(prefs.rail_hide)),
+                               (self.group_switch, bool(prefs.group_drag))):
                 switch.set(on, ink=accent if on else off, pale=knob if on else k.rest, bg=k.rest)
             self._sync_rows()
             self._sync_pages()
@@ -1836,8 +1832,8 @@ class SettingsView(SettingsPages):
             value.configure(fg=words)
             paint_glyph(self.app, chevron, GLYPH["unfold"], ink, box=SECTION_ICON_BOX)
             paint_glyph(self.app, self.row_icons[key], SETTING_ICONS[key], ink, box=ICON_BOX)
-        for seg in self.segs:
-            seg.configure(bg=self._well(c, k))
+        for seg in self.segs:               # (the card under the chips: their corners read on it)
+            seg.configure(bg=k.rest)
         for b in self.flat:
             b.recolor(c)
         self.pin_step.recolor(k.rest, c.fg, readable(self.frame, c.muted, k.rest, MARK_CONTRAST), k.edge, k.lit)
@@ -1853,10 +1849,6 @@ class SettingsView(SettingsPages):
         if not self._syncing:
             self.nw.set_transparency(value)
             self.alpha.set(self.nw.pad.transparency)
-
-    def _delete(self):
-        self.nw.show_home()
-        self.nw.trash_current()
 
     def _export(self):
         name = f"{tr('export_name')}-{date.today().isoformat()}.txt"
@@ -1929,44 +1921,77 @@ class BinView:
         return texts.days_left(days)
 
     def _card(self, note):
+        """A memo in the bin, drawn as the list's cards are (v1.2.6, item 12): the title first, a few
+        lines, then a quiet "n days left · date"; the paper lift, and restore and delete for good as
+        icons that show under the mouse."""
         px = self.app.px
         c = Colors.of(self.frame, note.color)
+        page = self.nw.colors.bg
+        k = card_colors(self.frame, note.color, page)
         avail = self.area.canvas.winfo_width()
         if avail <= 1:                  # page not shown yet: use the window's width
             avail = (self.nw.win.winfo_width() if self.nw.win.winfo_width() > 1 else self.nw.pad.width) - 2
         width = max(px(120), avail - px(24))
-        outer = tk.Frame(self.area.inner, bg=c.border, bd=0)
-        outer.pack(fill="x", padx=px(10), pady=(0, px(6)))
-        card = tk.Frame(outer, bg=c.bg, bd=0)
-        card.pack(fill="both", expand=True, padx=1, pady=1)
-        meta = readable(self.frame, c.muted, c.bar, TEXT_CONTRAST)     # on the strip: readable words (Q9)
-        top = tk.Frame(card, bg=c.bar)
-        top.pack(fill="x")
-        left = tk.Label(top, text=self.time_left(note), bg=c.bar, fg=c.fg, font=(UI_FONT, 9))
-        left.pack(side="left", padx=(px(8), 0), pady=px(3))
+        outer = tk.Frame(self.area.inner, bg=page, bd=0)
+        outer.pack(fill="x", padx=px(10))
+        top_gap = tk.Frame(outer, bg=page, height=px(1), bd=0)
+        top_gap.pack(fill="x")
+        card = tk.Frame(outer, bg=k.rest, bd=0, highlightthickness=px(1) if CARD_HOVER == "D" else 0,
+                        highlightbackground=k.rest, highlightcolor=k.rest)
+        card.pack(fill="x")
+        strips = []
+        for color in k.rest_strips:
+            s = tk.Frame(outer, bg=color, height=px(1), bd=0)
+            s.pack(fill="x")
+            strips.append(s)
+        bottom_gap = tk.Frame(outer, bg=page, height=px(CARD_GAP), bd=0)
+        bottom_gap.pack(fill="x")
+
+        row = tk.Frame(card, bg=k.rest, bd=0)
+        row.pack(fill="x", padx=(px(8), px(6)), pady=(px(6), 0))
+        headed = note.style == "header" and note.header.strip()
+        font = (note.font_family, 10, "bold")
+        lv = self.nw.list_view
+        room = width - px(16) - 2 * (px(SMALL_ICON_BOX) + 2 * px(CARD_ICON_PAD)) - px(CARD_ICON_GAP)
+        empty = not headed and note.title == EMPTY_TITLE
+        title = tk.Label(row, text=lv._fit_line(note.header.strip() if headed else memo_title(note), font, room),
+                         bg=k.rest, fg=k.muted if empty else k.fg, anchor="w", font=font, bd=0, padx=0)
+        title.pack(side="left", fill="x", expand=True)
+        lv.card_preview(card, note, c, width, title=False, bg=k.rest, muted=k.muted)
+        foot = tk.Frame(card, bg=k.rest, bd=0)
+        foot.pack(fill="x", padx=px(8), pady=(px(3), px(7)))
+        small = (UI_FONT, 9)
+        left = tk.Label(foot, text=self.time_left(note), bg=k.rest, fg=k.muted, font=small, bd=0, padx=0)
+        left.pack(side="left")
         self.notices[note.id] = left
-        tk.Label(top, text=_span_label(note), bg=c.bar, fg=meta,
-                 font=(UI_FONT, 9)).pack(side="right", padx=(0, px(8)))
-        tk.Frame(card, bg=c.bg, height=px(4)).pack(fill="x")
-        self.nw.list_view.card_preview(card, note, c, width)
-        row = tk.Frame(card, bg=c.bg)
-        row.pack(fill="x", padx=px(6), pady=(px(2), px(4)))
-        delete = IconButton(row, self.app, GLYPH["trash"], lambda n=note: self.delete_forever(n),
-                            tr("delete_forever"), height=24)
-        restore = IconButton(row, self.app, GLYPH["restore"], lambda n=note: self.restore(n), tr("restore"),
-                             height=24)
-        restore.recolor(c, strong=True)
-        _danger_icon(delete, c)
-        delete.pack(side="right")
-        restore.pack(side="right", padx=(0, px(2)))
+        tk.Label(foot, text=" · " + _span_label(note), bg=k.rest, fg=k.muted, font=small, bd=0,
+                 padx=0).pack(side="left")
+
+        delete = tk.Label(row, bg=k.rest, cursor="hand2", padx=px(CARD_ICON_PAD), bd=0)
+        delete.pack(side="right", before=title)
+        restore = tk.Label(row, bg=k.rest, cursor="hand2", padx=px(CARD_ICON_PAD), bd=0)
+        restore.pack(side="right", after=delete, padx=(0, px(CARD_ICON_GAP)))
+        delete.bind("<ButtonRelease-1>", lambda e, n=note: self.delete_forever(n))
+        restore.bind("<ButtonRelease-1>", lambda e, n=note: self.restore(n))
+        Tooltip(delete, tr("delete_forever"))
+        Tooltip(restore, tr("restore"))
+        danger = readable(self.frame, c.danger, k.lit, MARK_CONTRAST)
+        icons = [(delete, GLYPH["trash"], k.muted, danger, False), (restore, GLYPH["restore"], k.muted, k.fg, False)]
+        card.lifts = CardLift(self.app, card, k, top_gap, bottom_gap, strips, icons, title=title)
+
+        def leave(event):
+            under = outer.winfo_containing(event.x_root, event.y_root)
+            if under is None or not str(under).startswith(str(outer)):
+                card.lifts.to(0)
+        _bind_tree(outer, "<Enter>", lambda e: card.lifts.to(CARD_LEVELS))
+        _bind_tree(outer, "<Leave>", leave)
         self.buttons[note.id] = (restore, delete)
 
     def restore(self, note):
         self.app.restore_note(note.id)
 
     def delete_forever(self, note):
-        button = self.buttons.get(note.id, (None, None))[1]
-        if self._confirm(("delete", note.id), button, self.notices.get(note.id), tr("confirm_delete")):
+        if self._confirm(("delete", note.id), None, self.notices.get(note.id), tr("confirm_delete")):
             self.app.delete_forever(note.id)
 
     def empty_bin(self):

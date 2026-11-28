@@ -104,7 +104,6 @@ class MenuTest(Case):
         self.settle()
         nw.body.focus_force()                   # (typing: the format buttons want room too)
         self.settle()
-        self.assertTrue(nw.rail_hidden())
         labels = nw._more_menu().labels()
         PopupMenu.close_current()
         self.assertEqual(len(labels), len(set(labels)), labels)
@@ -112,7 +111,7 @@ class MenuTest(Case):
     def test_minimize_follows_top_bar_only(self):
         nw = self.nw
         self.app.prefs.minimize_style = "bar"
-        nw._more_menu().invoke(tr("menu_minimize"))
+        nw.minimize_button()                    # (the − button; v1.2.6: not in the menu as well)
         self.settle()
         self.assertTrue(nw.pad.collapsed)
         self.assertEqual(nw.win.state(), "normal")

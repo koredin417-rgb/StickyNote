@@ -10,7 +10,7 @@ from ui_common import (ICON_BOX, MIN_H, MIN_W, RAIL_ICON_BOX, SETTINGS_MIN_H, SE
                        chip_photo, contrast)
 from geom import pad_box as _pad_box
 from store import NoteStore
-from ui_views import QUICK, SETTING_ICONS, card_colors
+from ui_views import QUICK, SETTING_GROUPS, SETTING_ICONS, card_colors
 
 
 class Case(unittest.TestCase):
@@ -85,11 +85,12 @@ class OnChipTest(Case):
         self.assertIs(a, chip_photo(self.app, "", "#000000", "#DDDDDD", 14))
 
     def test_checked_menu_item_on_chip(self):
-        nw = self.nw
-        nw.toggle_pin()
+        nw = self.nw                            # (v1.2.6: "Use this size" in the tidy menu is a checked item)
+        self.app.set_note_size(nw)
         self.settle(0.1)
-        menu = nw._note_menu(nw.win.winfo_rootx() + 40, nw.win.winfo_rooty() + 40)
-        row = next(r for r, _t, item in menu.rows if item[0] == tr("menu_on_top"))
+        nw._tidy_menu(nw.win.winfo_rootx() + 40, nw.win.winfo_rooty() + 40)
+        menu = PopupMenu.current
+        row = next(r for r, _t, item in menu.rows if item[0] == tr("menu_default_size"))
         mark, pic = row.winfo_children()[:2]
         self.assertEqual(str(mark.cget("text")), "")
         self.assertTrue(str(pic.cget("image")).startswith("pyimage"))
@@ -121,10 +122,11 @@ class SettingsCardsTest(Case):
         self.assertEqual(prefs.motion, "off")
         self.click(sv.bin_buttons[30])
         self.assertEqual(prefs.bin_days, 30)
-        self.click(sv.cursor_buttons["text"])
-        self.assertEqual(prefs.cursor_color, "text")
+        self.click(sv.group_switch)                     # (v1.2.6: from the note menu)
+        self.assertFalse(prefs.group_drag)
         self.assertEqual(set(sv.lang_buttons), {"ko", "en"})
         self.assertIsNone(sv.opened)                    # nothing slid in
+        self.assertNotIn("cursor_buttons", sv.__dict__)  # (on the theme page now, made when opened)
 
     def test_auto_layout_switch(self):
         sv, prefs = self.open(), self.app.prefs
@@ -529,11 +531,23 @@ class ClearCardsTest(Case):
         self.assertNotEqual(str(chosen.cget("bg")), str(other.cget("bg")))
         self.assertNotEqual(str(chosen.cget("highlightbackground")), str(chosen.cget("bg")))   # (its edge)
 
-    def test_memo_actions_are_rows(self):
+    def test_trimmed_list(self):
+        """v1.2.6 (the user's trim): no Memos card (export is on the folder page, the bin in the note
+        menu); the cursor's choice on the theme page; General split, Help and app apart."""
         sv = self.open()
-        self.assertEqual(len(sv.action_rows), 2)
-        (_parts, _glyph, first_danger), (_parts2, _glyph2, second_danger) = sv.action_rows
-        self.assertEqual((first_danger, second_danger), (False, True))
+        self.assertEqual(sv.action_rows, [])
+        self.assertNotIn("set_cursor", sv.list_rows)
+        groups = dict(SETTING_GROUPS)
+        self.assertEqual(groups["grp_help"], ("set_keys", "set_tour", "set_folder", "set_update"))
+        self.assertIn("set_group_drag", groups["grp_place"])
+        sv.open("set_theme_color", animated=False)
+        self.settle(0.2)
+        self.click(sv.cursor_buttons["text"])
+        self.assertEqual(self.app.prefs.cursor_color, "text")
+        sv.close(animated=False)
+        sv.open("set_folder", animated=False)
+        self.settle(0.2)
+        self.assertIn(tr("set_export"), [str(b.cget("text")) for b in sv.flat if b.winfo_exists()])
 
 
 class SettingsPagesTest(Case):

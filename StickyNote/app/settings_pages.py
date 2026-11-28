@@ -296,6 +296,8 @@ class SettingsPages:
             caret.pack(side="left")
             self._card_text(row, tr("cursor_label")).pack(side="left", padx=(px(6), 0))
             parts = (today, caret)
+            cur = self._card(p, tr("set_cursor"))      # (v1.2.6: its own row in the list before)
+            self._choice_seg(cur, "set_cursor").pack(anchor="w")
         else:                               # a small note in that colour
             note = tk.Frame(prev, bd=0, highlightthickness=1)
             note.pack(fill="x")
@@ -314,6 +316,7 @@ class SettingsPages:
             if which == "theme":
                 today, caret = parts
                 k = self._card_colors()
+                self._paint_choices(self.cursor_buttons, self.app.prefs.cursor_color, self._well(self.nw.colors, k))
                 today._photo = dot_photo(self.app, color, readable(self.frame, Colors.of(today, color, solid=True).border,
                                                                    k.rest, MARK_CONTRAST), px(18), 1)
                 today.configure(image=today._photo)
@@ -486,14 +489,14 @@ class SettingsPages:
         inner = self._card(p)
         row = self._on_card(tk.Frame(inner, bd=0))
         row.pack(fill="x")
-        seg = tk.Frame(row, bd=0, padx=px(2), pady=px(2))
+        seg = tk.Frame(row, bd=0)            # (round chips, no square well: item 11)
         seg.pack(side="left")
         self.segs.append(seg)
         self.snap_buttons = {}
-        for gap in (None, *SNAP_GAPS):
+        for i, gap in enumerate((None, *SNAP_GAPS)):
             b = FlatButton(seg, tr("snap_off") if gap is None else f"{gap}", lambda g=gap: self.app.set_snap_gap(g))
             b.configure(padx=px(7), pady=px(1))
-            b.pack(side="left")
+            b.pack(side="left", padx=(px(3) if i else 0, 0))
             self.snap_buttons[gap] = b
             self.flat.append(b)
         self.snap_unit = self._card_text(row, "px", muted=True)
@@ -600,7 +603,10 @@ class SettingsPages:
         open_b.pack(side="left")
         copy_b = FlatButton(row, tr("copy_path"), lambda: self._copy_path(copy_b, folder))
         copy_b.pack(side="left", padx=(px(6), 0))
-        self.flat += [open_b, copy_b]
+        export_b = FlatButton(inner, tr("set_export"), self._export)      # (v1.2.6: the Memos card's row)
+        export_b.pack(anchor="w", pady=(px(6), 0))
+        Tooltip(export_b, tr("tip_backups"))
+        self.flat += [open_b, copy_b, export_b]
         stats = self._card(p)
         cols = []
         for caption in ("stat_memos", "stat_pictures", "stat_backups"):

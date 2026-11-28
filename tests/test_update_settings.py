@@ -75,7 +75,7 @@ class UpdateSettingsTest(unittest.TestCase):
         pump(self.app, timeout=0.1)
 
     def test_update_row_in_general(self):
-        self.assertEqual(dict(ui_views.SETTING_GROUPS)["grp_general"][-1], "set_update")
+        self.assertEqual(dict(ui_views.SETTING_GROUPS)["grp_help"][-1], "set_update")    # (v1.2.6: Help and app)
         self.assertEqual(ui_views.SETTING_HELP["set_update"], "help_update")
         nw = self.start()
         nw.show_settings()

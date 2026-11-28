@@ -130,6 +130,9 @@ class FirstStart:
             y = min(max(y, ay), ay + ah - h)
         top.geometry(f"+{x}+{y}")
         top.deiconify()
+        if winapi.round_corners(top):     # (v1.2.6, item 11: rounded as the notes; DWM draws its edge)
+            top.configure(bg=body.cget("bg"))
+            body.pack_configure(padx=0, pady=0)
         top.lift()
         top.focus_force()
 

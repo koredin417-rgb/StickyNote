@@ -317,7 +317,8 @@ class CalendarPopup:
             return IconButton(head, self.app, glyph, command, tip, height=TOP_BUTTON_H,   # the width five did
                               width=CAL_HEAD_BUTTON_W)
         self.btn_close = top_button(GLYPH["close"], lambda: self.nw.close_calendar(), tr("tip_close_calendar"))
-        self.btn_close.pack(side="right", padx=(0, px(4)))
+        self.btn_close.configure(width=px(CAL_HEAD_BUTTON_W + 4))     # (item 20: to the window's edge)
+        self.btn_close.pack(side="right")
         self.btn_more = top_button(GLYPH["more"], self._more_menu, tr("tip_more"))
         self.btn_more.pack(side="right")
         # small <-> big in one click (picked 2026-11-27, with the head's double-click): its icon and tip
@@ -340,6 +341,11 @@ class CalendarPopup:
             w.bind("<ButtonPress-1>", self._move_start)
             w.bind("<B1-Motion>", self._move_to)
             w.bind("<ButtonRelease-1>", self._move_end)
+        cv = self.head_cv                   # (item 22: a click on the month's number, away: this month)
+        cv.tag_bind("monthnum", "<ButtonPress-1>", lambda e: setattr(self, "_num_press", (e.x_root, e.y_root)), add="+")
+        cv.tag_bind("monthnum", "<ButtonRelease-1>", self._num_release, add="+")
+        cv.tag_bind("monthnum", "<Enter>", lambda e: cv.configure(cursor="hand2" if self._away() else "fleur"))
+        cv.tag_bind("monthnum", "<Leave>", lambda e: cv.configure(cursor="fleur"))
         self._show_state()
 
         self.grid = tk.Canvas(self.frame, width=self.cell_w * 7, height=self.head_h + self.cell_h * 6,
@@ -1409,6 +1415,19 @@ class CalendarPopup:
         y, m = self.month
         self._page_to((y - 1, 12) if m == 1 else (y, m - 1))
 
+    def _away(self) -> bool:
+        today = date.today()
+        return self.month != (today.year, today.month)
+
+    def _num_release(self, event):
+        """The month's number clicked (not dragged): back to this month."""
+        x, y = getattr(self, "_num_press", (None, None))
+        self._num_press = (None, None)
+        if x is None or abs(event.x_root - x) > 3 or abs(event.y_root - y) > 3:
+            return
+        if self._away():
+            self.this_month()
+
     def _today_click(self):
         """The this-month icon: it does nothing while this month shows (it can't be seen then)."""
         today = date.today()
@@ -1416,16 +1435,14 @@ class CalendarPopup:
             self.this_month()
 
     def _more_menu(self, x=None, y=None) -> PopupMenu:
-        """The head's ⋯: this month, detach from / attach to the note, big / small view."""
+        """The head's ⋯: detach from / attach to the note. (v1.2.6, the user's trim: "this month" and
+        big / small view are the head's own buttons, not here as well.)"""
         if x is None:
             b = self.btn_more
             x, y = b.winfo_rootx(), b.winfo_rooty() + b.winfo_height()
         menu = PopupMenu(self.app, self.top)
-        menu.add(tr("menu_this_month"), self.this_month, icon=TODAY_GLYPH)
         menu.add(tr("menu_cal_detach" if self.docked else "menu_cal_attach"), self.toggle_lock,
                  icon=GLYPH["unlock" if self.docked else "lock"])
-        menu.add(tr("menu_cal_small" if self.expanded else "menu_cal_big"), self.toggle_expand,
-                 icon=GLYPH["shrink" if self.expanded else "expand"])
         menu.popup(x, y)
         return menu
 
@@ -1445,7 +1462,8 @@ class CalendarPopup:
         nf, yf = self._num_font, self._year_font
         x = px(6)
         base = round(h / 2 + 0.36 * px(CAL_NUM_PX))         # the digits' ink centred in the row
-        cv.create_text(x, base - nf.metrics("ascent"), anchor="nw", text=num, font=nf, fill=c.fg, tags=("text",))
+        cv.create_text(x, base - nf.metrics("ascent"), anchor="nw", text=num, font=nf, fill=c.fg,
+                       tags=("text", "monthnum"))
         x += nf.measure(num) + px(6)
         cv.create_text(x, base - yf.metrics("ascent"), anchor="nw", text=year, font=yf, fill=c.muted_text, tags=("text",))
         today = date.today()
@@ -1753,7 +1771,9 @@ class CalendarPopup:
                 g.create_rectangle(x0 + px(4), by, x1 - px(4), by + px(PERIOD_BAND_H),
                                    fill=Colors.of(self.top, color).bg, outline=line, tags=("ghost",))
             else:
-                g.create_line(x0 + px(5), by, x1 - px(5), by, width=px(3), fill=line, tags=("ghost",))
+                lh = px(3)
+                g.create_image(x0 + px(5), by - lh // 2, anchor="nw", tags=("ghost",),
+                               image=bar_photo(self.app, max(1, x1 - x0 - 2 * px(5)), lh, line))
         self._count_card(event, a, b)               # how long: a card by the mouse
 
     def new_period(self, start: date, end: date):
@@ -2153,7 +2173,9 @@ class CalendarPopup:
             weeks.append([last + timedelta(days=i) for i in range(1, 8)])
         self._rows = 6
         g.configure(width=cw * 7)
-        if self.expanded:
+        if self.expanded:                   # (item 13: a last row all of next month gives its room to the
+            while len(weeks) > 4 and all(d.month != m for d in weeks[-1]):     # others: the window keeps its size)
+                weeks = weeks[:-1]
             self._draw_big(weeks, today, red)
             return
         by_day = self._memos_by_day(periods=False)
@@ -2200,8 +2222,9 @@ class CalendarPopup:
                 by = y0 + round(px(22) * ky) + lane * px(3)
                 xa = c0 * cw + (px(5) if starts else 0)
                 xb = (c1 + 1) * cw - (px(5) if ends else 0)
-                g.create_line(xa, by, xb, by, width=px(2), capstyle="round" if starts and ends else "butt",
-                              fill=self._mark(note.color), tags=("period",))
+                lh = max(2, px(2))                  # (item 16: a smooth picture, round where it starts / ends)
+                g.create_image(xa, by - lh // 2, anchor="nw", tags=("period",),
+                               image=bar_photo(self.app, max(1, xb - xa), lh, self._mark(note.color), starts, ends))
         g.configure(height=hh + ch * len(weeks))
 
     def _memos_by_day(self, periods=True):
@@ -2322,9 +2345,13 @@ class CalendarPopup:
         return self._tiles[key]
 
     def _draw_big(self, weeks, today, red):
-        """The big month: a grid with each day's number, holiday name and memo titles."""
+        """The big month: a grid with each day's number, holiday name and memo titles. Fewer than six
+        week rows (one all of next month dropped): each row as much taller, the grid as tall. A day
+        with one memo whose title does not fit on a line, and room under it: the chip takes two."""
         c, g, px = self.colors, self.grid, self.app.px
-        cw, ch, hh = self.cell_w, self.cell_h, self.head_h
+        cw, hh = self.cell_w, self.head_h
+        total = self.cell_h * 6
+        rows_y = [hh + round(total * r / len(weeks)) for r in range(len(weeks) + 1)]
         m = self.month[1]
         by_day = self._memos_by_day(periods=False)
         font = (UI_FONT, 9)
@@ -2338,9 +2365,9 @@ class CalendarPopup:
         sw, sh, head = self._big_slot()
         for row, week in enumerate(weeks):
             segs = period_rows[row]
-            lanes = max((s[5] for s in segs), default=-1) + 1
+            ch = rows_y[row + 1] - rows_y[row]
             for col, d in enumerate(week):
-                x0, y0 = col * cw, hh + row * ch
+                x0, y0 = col * cw, rows_y[row]
                 iso, in_month = d.isoformat(), d.month == m
                 self._cells.append((x0, y0, x0 + cw, y0 + ch, d))
                 is_today = d == today
@@ -2357,7 +2384,9 @@ class CalendarPopup:
                         c.sunday if col == 0 or d in red else c.saturday if col == 6 else c.fg
                     g.create_text(nx, ny, text=str(d.day), anchor="center", fill=fg, tags=(f"d{iso}",),
                                   font=(UI_FONT, 9, "normal"))
-                top = y0 + head + lanes * (band_h + gap)        # under this row's period bands
+                here = [s[5] for s in segs if s[1] <= col <= s[2]]  # under the bands across this day only
+                top = y0 + head + ((max(here) + 1) * (band_h + gap) if here else 0)   # (item 13: not under
+                                                                     # a band of another day of the week)
                 notes = by_day.get(iso, []) if in_month else []
                 room = max(0, (ch - (top - y0) - px(2)) // (chip_h + gap))
                 more_w = 0
@@ -2370,21 +2399,31 @@ class CalendarPopup:
                 if names:
                     g.create_text(name_x, ny, text=self._fit(names, x0 + cw - name_x - px(4) - more_w, measure),
                                   anchor="w", fill=c.sunday, font=font)
+                two = (len(notes) == 1 and room >= 2 and measure(memo_title(notes[0])) > cw - px(14))
                 for i, note in enumerate(notes):
                     if i >= room:
                         break
                     nc = Colors.of(self.top, note.color)
-                    box = (x0 + px(4), top, x0 + cw - px(4), top + chip_h)     # its left edge under the slot's
+                    hgt = 2 * chip_h + gap if two else chip_h                   # (item 13: two lines)
+                    box = (x0 + px(4), top, x0 + cw - px(4), top + hgt)        # its left edge under the slot's
                     on = note is self._picked           # clicked (Delete bins it): a shade deeper, bold
                     tags, state = ("chip", f"chip{note.id}"), self._chip_state(note)
                     g.create_rectangle(*box, fill=shade(self.top, nc.bg, 1) if on else nc.bg,
                                        outline=shade(self.top, note.color, 3 if on else 2), tags=tags, state=state)
-                    g.create_text(box[0] + px(4), top + chip_h / 2, anchor="w", fill=nc.fg,
-                                  font=bold_font if on else font, tags=tags, state=state,
-                                  text=self._fit(memo_title(note), cw - px(14), measure))
+                    if two:
+                        first, rest = self._split_line(memo_title(note), cw - px(14), measure)
+                        g.create_text(box[0] + px(4), top + chip_h / 2, anchor="w", fill=nc.fg,
+                                      font=bold_font if on else font, tags=tags, state=state, text=first)
+                        g.create_text(box[0] + px(4), top + chip_h + gap + chip_h / 2, anchor="w", fill=nc.fg,
+                                      font=bold_font if on else font, tags=tags, state=state,
+                                      text=self._fit(rest, cw - px(14), measure))
+                    else:
+                        g.create_text(box[0] + px(4), top + chip_h / 2, anchor="w", fill=nc.fg,
+                                      font=bold_font if on else font, tags=tags, state=state,
+                                      text=self._fit(memo_title(note), cw - px(14), measure))
                     self._chips.append((*box, note))
-                    top += chip_h + gap
-            y0 = hh + row * ch
+                    top += hgt + gap
+            y0 = rows_y[row]
             for note, c0, c1, starts, ends, lane in segs:       # one band per week row it spans
                 yb = y0 + head + lane * (band_h + gap)
                 if yb + band_h > y0 + ch - px(2):
@@ -2400,7 +2439,19 @@ class CalendarPopup:
                               font=band_bold if on else band_font, tags=tags, state=state,
                               text=self._fit(memo_title(note), xb - xa - px(8), band_measure))
                 self._chips.append((xa, yb, xb, yb + band_h, note))
-        g.configure(height=hh + ch * len(weeks))
+        g.configure(height=rows_y[-1])
+
+    @staticmethod
+    def _split_line(text, width, measure):
+        """(the first line of ``text`` that fits ``width``, the rest): at a space when there is one."""
+        text = " ".join(str(text).split())
+        cut = len(text)
+        while cut > 1 and measure(text[:cut]) > width:
+            cut -= 1
+        space = text.rfind(" ", 0, cut + 1)
+        if 0 < space and cut < len(text):
+            cut = space
+        return text[:cut].rstrip(), text[cut:].lstrip()
 
     def _chip_state(self, note):
         """A dropped memo's title is hidden in its new day while its flying copy settles there."""

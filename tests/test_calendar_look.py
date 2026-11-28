@@ -56,12 +56,10 @@ class CalendarLookTest(unittest.TestCase):
     def test_cal_more_menu(self):
         cal = self.cal
         menu = cal._more_menu()
-        self.assertEqual(menu.labels(), [tr("menu_this_month"),
-                                         tr("menu_cal_detach" if cal.docked else "menu_cal_attach"),
-                                         tr("menu_cal_small" if cal.expanded else "menu_cal_big")])
-        PopupMenu.close_current()
+        self.assertEqual(menu.labels(), [tr("menu_cal_detach" if cal.docked else "menu_cal_attach")])
+        PopupMenu.close_current()                  # (v1.2.6: this month and big / small are head buttons)
         was = cal.docked
-        dict((item[0], item[1]) for item in menu.items if item)[menu.labels()[1]]()
+        dict((item[0], item[1]) for item in menu.items if item)[menu.labels()[0]]()
         self.settle()
         self.assertNotEqual(self.nw.calendar.docked, was)
 
