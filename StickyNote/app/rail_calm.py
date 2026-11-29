@@ -826,7 +826,11 @@ class CalmRail:
             if not nw._closing:             # the whole note painted again, now and once laid out, and
                 try:                        # composed anew (its alpha set again, exactly its own): with
                     if nw.pad.alpha < 0.999:        # the canvas gone, Windows kept the old rail's and
+                        nw.win.attributes("-alpha", min(1.0, (round(nw.pad.alpha * 255) + 1.25) / 255))
                         nw.win.attributes("-alpha", nw.pad.alpha)   # date's pixels on a see-through note:
+                                                    # (a byte over, then its own: shown at once, whatever the
+                                                    # last frame left; its own again showed nothing new
+                                                    # till the late repaint, 40 ms: the user's "refresh")
                     if not paint:                   # the next slide's picture had the date twice (the
                         nw.win.update_idletasks()   # user, v1.2.13; v1.2.10's instant swap does the same)
                         winapi.invalidate(nw.win)   # (inside a key or a press: marked only)

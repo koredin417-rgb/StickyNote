@@ -391,6 +391,49 @@ class Review2Test(Case):
         self.assertEqual(set(seen), {own, own + 1}, seen)
         self.assertTrue(all(a != b for a, b in zip(seen, seen[1:])), seen)   # (a new value every frame)
 
+    def test_a_slide_end_always_shows_at_once(self):
+        """v1.2.14 (the user: "as if the note refreshes" as the slide back ends): Windows shows a see-through
+        note anew only when its alpha changes. The end set its own alpha; when the last frame had left it
+        there (every other frame does), nothing changed and an old frame stayed up till the late repaint,
+        40 ms on. The end now always changes it (a byte over, then its own), whatever the last frame."""
+        nw, rc = self.nw, self.rail
+        nw.set_transparency(40)
+        pump(self.app, timeout=0.2)
+        own = round(nw.pad.alpha * 255)
+        for parity in (False, True):
+            self.focus = self.hover = False
+            rc.check()
+            pump(self.app, lambda: rc._cover is not None or rc.hidden, timeout=5)
+            cover = rc._cover
+            if cover is None:
+                self.skipTest("no picture here (no shot of the note)")
+            sets, inside = [], [False]
+            real_attr, real_end = nw.win.attributes, rc._end_cover
+
+            def attributes(*a):
+                if len(a) >= 2 and a[0] == "-alpha" and inside[0]:
+                    sets.append(round(float(a[1]) * 255))
+                return real_attr(*a)
+
+            def end(*a, **k):
+                rc._nudge = parity                  # (the last frame left it over, or at its own)
+                inside[0] = True
+                try:
+                    return real_end(*a, **k)
+                finally:
+                    inside[0] = False
+            nw.win.attributes, rc._end_cover = attributes, end
+            try:
+                pump(self.app, lambda: rc._cover is None, timeout=5)
+            finally:
+                nw.win.attributes, rc._end_cover = real_attr, real_end
+            self.assertGreaterEqual(len(sets), 2, (parity, sets))
+            self.assertEqual(sets[-2:], [own + 1, own], (parity, sets))
+            self.hover = True
+            rc.check()
+            pump(self.app, lambda: not rc.hidden and rc._cover is None, timeout=5)
+            self.settle(0.4)
+
     def test_the_late_repaint_paints_for_real(self):
         """v1.2.13 (the user's screenshot: the date twice, over the rail come back, on a see-through note):
         a mark to repaint left the old pixels; once laid out the note is painted at once (its child
