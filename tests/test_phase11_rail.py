@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from _support import close_app, make_app, pump
+from _support import close_app, make_app, patched, pump
 from ui_common import RAIL_REST_MS, PopupMenu
 
 
@@ -85,7 +85,8 @@ class CalmTest(Case):
         self.leave()
         self.hover = True
         self.rail.check()
-        self.settle(0.3)
+        pump(self.app, lambda: not self.rail.hidden and self.rail._cover is None, timeout=3)   # (v1.2.13: just
+        self.settle(0.3)                                        # after a rest it waits a moment, then slides)
         self.assertFalse(self.rail.hidden)
         self.assertTrue(self.nw.rail.winfo_ismapped())
         self.leave()
@@ -220,12 +221,88 @@ class Review2Test(Case):
         pump(self.app, lambda: self.rail.armed(), timeout=3)
         self.assertTrue(self.rail.armed())
 
-    def test_nearly_solid_note_slides_as_a_solid_one(self):
-        """v1.2.6 (the user's 5 % note only snapped): up to 15 % see-through it slides with the solid
-        note's picture; the note itself stays at its own alpha."""
+    def _watch_slide(self, transparency, back=False):
+        """The rail rests (``back``: then comes back) on a note ``transparency`` % see-through: the
+        note's alpha at every moment its slide shows, and where the slide's picture is drawn."""
+        import time
         from ui_common import _alpha
         nw = self.nw
-        nw.pad.transparency = 5
+        nw.pad.transparency = transparency
+        nw.apply_look()
+        self.settle()
+        if back:
+            self.leave()
+            self.settle(0.5)
+        self.focus, self.hover = False, back
+        self.rail.check()
+        pump(self.app, lambda: self.rail._cover is not None, timeout=5)
+        cover = self.rail._cover
+        if cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        seen, where = [], cover.winfo_toplevel()
+        end = time.perf_counter() + 3
+        while self.rail._cover is not None and time.perf_counter() < end:
+            seen.append(_alpha(nw.win))
+            self.app.root.update()
+            time.sleep(0.004)
+        self.settle()
+        return seen, where
+
+    def test_see_through_note_slides_in_its_own_window(self):
+        """v1.2.13 (the user: the slide showed a 10 % note 0 % see-through, a highlight; a window of its
+        own at the note's alpha, the note hidden under it, showed both at the hand-off, the text twice):
+        the slide is drawn in the note's own window; the note keeps its own alpha the whole time, going
+        and coming back, slightly and clearly see-through."""
+        for transparency in (10, 40):
+            for back in (False, True):
+                seen, where = self._watch_slide(transparency, back)
+                self.assertIs(where, self.nw.win, (transparency, back))         # (no window of its own)
+                self.assertTrue(seen, (transparency, back))
+                for na in seen:
+                    self.assertLessEqual(abs(na - self.nw.pad.alpha), 2.5 / 255, (transparency, back))   # (its nudge)
+                self.assertEqual(self.rail.hidden, not back)
+                if not back:
+                    self.hover = True
+                    self.rail.check()
+                    pump(self.app, lambda: not self.rail.hidden, timeout=5)
+                    self.settle(0.6)
+
+    def test_see_through_slide_frames_reach_the_screen(self):
+        """v1.2.13 (the user's recording: on a see-through note one frame of the slide showed, then its
+        end): Windows composes a layered window anew only when its alpha is set, so after each frame
+        the note's alpha is set again (a hair apart), and exactly its own once the slide is over."""
+        from _support import Spy, patched
+        nw = self.nw
+        nw.pad.transparency = 20
+        nw.apply_look()
+        self.settle()
+        sets = []
+        real = nw.win.attributes
+
+        def attributes(*a):
+            if len(a) == 2 and a[0] == "-alpha" and self.rail._cover is not None:
+                sets.append(a[1])
+            return real(*a)
+        with patched(nw.win, "attributes", attributes):
+            self.focus = self.hover = False
+            self.rail.check()
+            pump(self.app, lambda: self.rail._cover is not None, timeout=5)
+            if self.rail._cover is None:
+                self.skipTest("no picture here (no shot of the note)")
+            pump(self.app, lambda: self.rail._cover is None, timeout=5)
+        self.assertGreaterEqual(len(sets), 5, sets)                     # set again frame after frame
+        as_bytes = {round(float(v) * 255) for v in sets}               # (Windows keeps a byte: a set must
+        self.assertGreater(len(as_bytes), 1, sets)                     # change it, or nothing is composed)
+        self.assertTrue(all(abs(v - nw.pad.alpha) <= 2.5 / 255 for v in sets), sets)
+        self.assertAlmostEqual(float(real("-alpha")), nw.pad.alpha, places=3)   # exactly its own after
+
+    def test_back_right_after_resting_slides_a_moment_later(self):
+        """v1.2.13 (the user's recording at 18 s, the rail log: 'back' 0.02-0.23 s after a rest swapped at
+        once): the pointer back just after the rest slide ended, the rail waits out RAIL_FRESH_S, then
+        slides back; it never pops in."""
+        import rail_calm
+        nw = self.nw
+        nw.pad.transparency = 15
         nw.apply_look()
         self.settle()
         self.focus = self.hover = False
@@ -233,28 +310,173 @@ class Review2Test(Case):
         pump(self.app, lambda: self.rail._cover is not None, timeout=5)
         if self.rail._cover is None:
             self.skipTest("no picture here (no shot of the note)")
-        self.assertAlmostEqual(_alpha(nw.win), nw.pad.alpha, places=2)
-        pump(self.app, lambda: self.rail._cover is None, timeout=5)
+        pump(self.app, lambda: self.rail._cover is None, timeout=5)  # (the rest slide over, laid out just now)
         self.assertTrue(self.rail.hidden)
+        self.hover = True
+        self.rail.check()                                       # (back at once after it)
+        self.assertTrue(self.rail.hidden)                       # not popped in ...
+        pump(self.app, lambda: self.rail._cover is not None, timeout=rail_calm.RAIL_FRESH_S + 1)
+        self.assertIsNotNone(self.rail._cover)                  # ... it slides, a moment later
+        pump(self.app, lambda: self.rail._cover is None, timeout=5)
+        self.assertFalse(self.rail.hidden)
 
-    def test_see_through_note_swaps_without_a_picture(self):
+    def test_a_slide_ending_paints_and_composes_the_note_anew(self):
+        """v1.2.13 (the user: the date twice): with the slide's canvas gone, Windows kept old pixels of
+        a see-through note, and the next slide's picture had them. Ending a slide marks the whole note
+        to be painted, sets its alpha again (a hair off, then its own) once laid out, and counts as a
+        fresh layout (the next picture waits for that paint)."""
+        import time
+        import winapi
+        from _support import Spy, patched
         nw = self.nw
-        nw.pad.transparency = 30
+        nw.pad.transparency = 20
         nw.apply_look()
         self.settle()
-        self.focus = self.hover = False
-        self.rail.check()
-        pump(self.app, lambda: self.rail.hidden, timeout=5)
-        self.assertIsNone(self.rail._cover)
+        painted, sets = Spy(), []
+        real = nw.win.attributes
+
+        def attributes(*a):
+            if len(a) == 2 and a[0] == "-alpha" and self.rail._cover is None:
+                sets.append(round(float(a[1]), 4))
+            return real(*a)
+        with patched(winapi, "paint_now", painted), patched(nw.win, "attributes", attributes):
+            self.focus = self.hover = False
+            self.rail.check()
+            pump(self.app, lambda: self.rail._cover is not None, timeout=5)
+            if self.rail._cover is None:
+                self.skipTest("no picture here (no shot of the note)")
+            pump(self.app, lambda: self.rail._cover is None, timeout=5)
+            ended = time.monotonic()
+            pump(self.app, timeout=0.2)
+        self.assertTrue(any(c[0] and c[0][0] is nw.win for c in painted.calls))   # (painted at once: its own end)
+        import rail_calm
+        a = round(nw.pad.alpha, 4)
+        self.assertIn(round(a - rail_calm.RAIL_NUDGE, 4), sets)
+        self.assertNotEqual(round((a - rail_calm.RAIL_NUDGE) * 255), round(a * 255))   # (another byte)
+        self.assertEqual(sets[-1], a)
+        self.assertLessEqual(abs(self.rail.laid_at - ended), 0.1)
+
+    def test_each_slide_frame_is_handed_to_windows(self):
+        """v1.2.13 (the user's recording at 12-14 s: a solid note's slide reached the screen every ~70 ms,
+        once with parts of an old frame): after each frame Tk draws, GdiFlush hands it over."""
+        import winapi
+        from _support import Spy, patched
+        flushed = Spy()
+        steps = []
+        with patched(winapi, "flush_drawing", flushed):
+            self.focus = self.hover = False
+            self.rail.check()
+            pump(self.app, lambda: self.rail._cover is not None, timeout=5)
+            cover = self.rail._cover
+            if cover is None:
+                self.skipTest("no picture here (no shot of the note)")
+            pump(self.app, lambda: self.rail._cover is None, timeout=5)
+            steps = cover.frames if isinstance(getattr(cover, "frames", None), int) else 0
+        self.assertGreaterEqual(len(flushed.calls), 5)
+        self.assertGreaterEqual(len(flushed.calls), steps - 2, (len(flushed.calls), steps))
+
+    def test_the_late_repaint_paints_for_real(self):
+        """v1.2.13 (the user's screenshot: the date twice, over the rail come back, on a see-through note):
+        a mark to repaint left the old pixels; once laid out the note is painted at once (its child
+        windows too), handed over, and composed anew."""
+        import winapi
+        from _support import Spy, patched
+        nw = self.nw
+        nw.pad.transparency = 20
+        nw.apply_look()
+        self.app.set_motion("off")                  # (the swap at once: its late repaint follows)
+        self.settle()
+        painted, flushed = Spy(), Spy()
+        with patched(winapi, "paint_now", painted), patched(winapi, "flush_drawing", flushed):
+            self.focus = self.hover = False
+            self.rail.check()
+            pump(self.app, lambda: self.rail.hidden, timeout=5)
+            pump(self.app, timeout=0.2)
+        self.assertTrue(any(c[0] and c[0][0] is nw.win for c in painted.calls), painted.calls)
+        self.assertTrue(flushed.calls)
+
+    def test_the_slide_ends_on_the_new_line_breaks(self):
+        """v1.2.13 (the user's recording at 12-14 s: long text snapped to its new line breaks as the slide
+        ended): a picture of the text at the next swap's width is made ahead (a cloaked copy), and the
+        slide blends into it; its last frame is the live note, going and coming back."""
+        from PIL import ImageChops, ImageStat, ImageTk
+        from shots import capture
+        nw = self.nw
+        nw.body.insert("1.0", "sdsd` " + "word " * 30 + chr(10) + "A second line with more words that wrap across.")
+        nw.pad.transparency = 0
+        nw.apply_look()
+        self.settle()
+        pasted = []
+        real = ImageTk.PhotoImage.paste
+
+        def paste(photo, im, *a, **k):
+            pasted.append(im.copy())
+            return real(photo, im, *a, **k)
+        for hover in (False, True):
+            pump(self.app, lambda: getattr(self.rail, "_wrap_pics", None) is not None
+                 and self.rail._wrap_pics[0] == self.rail._wrap_target()[0], timeout=3)
+            pasted.clear()
+            with patched(ImageTk.PhotoImage, "paste", paste):
+                self.focus, self.hover = False, hover
+                self.rail.check()
+                pump(self.app, lambda: self.rail._cover is not None, timeout=5)
+                if self.rail._cover is None:
+                    self.skipTest("no picture here (no shot of the note)")
+                pump(self.app, lambda: self.rail._cover is None, timeout=5)
+            self.settle(0.4)
+            live = capture(nw.win)
+            last = pasted[-1]
+            self.assertEqual(last.size, live.size)
+            diff = ImageStat.Stat(ImageChops.difference(last.convert("L"), live.convert("L"))).mean[0]
+            self.assertLess(diff, 0.5, (hover, diff))
+
+    def test_a_wrong_text_picture_is_never_blended(self):
+        """v1.2.13 (the user's screenshot: a second rail beside the first): a picture made ahead that is
+        not of the text (here: the whole note, its rail at the left) is turned down."""
+        from shots import capture
+        nw = self.nw
+        nw.body.insert("1.0", "sdsd` " + "word " * 30)
+        self.settle()
+        shot = capture(nw.win)
+        if shot is None:
+            self.skipTest("no picture here")
+        wx, wy = nw.win.winfo_rootx(), nw.win.winfo_rooty()
+        bx, by = nw.body.winfo_rootx() - wx, nw.body.winfo_rooty() - wy
+        body = shot.crop((bx, by, shot.width, shot.height))
+        self.assertTrue(self.rail._wrap_pic_matches(body, shot, bx, by))       # (the text itself: taken)
+        self.assertFalse(self.rail._wrap_pic_matches(shot, shot, bx, by))      # (the whole note: turned down)
+
+    def test_a_hopping_word_fades_across(self):
+        """v1.2.13 (the user's pick: live re-flow, words fading across): between two hops the text is exactly
+        one picture; at a hop it is the two blended, half and half where the word stops fitting."""
+        from PIL import Image
+        import rail_calm
+        a, b = Image.new("RGB", (8, 8), (0, 0, 0)), Image.new("RGB", (8, 8), (200, 200, 200))
+        half = self.app.px(rail_calm.RAIL_HOP_PX) / 2
+        reflow = (100, [(100, a), (120, b)], 140)               # (the word hops at width 120)
+        at = lambda w: self.rail._reflowed(reflow, (w - 100) / 40).getpixel((0, 0))[0]
+        self.assertEqual(at(100), 0)                            # its old lines
+        self.assertEqual(at(139.9), 200)                        # its new ones
+        self.assertAlmostEqual(at(120), 100, delta=2)           # half and half at the hop
+        self.assertEqual(at(120 - half - 1), 0)                 # (before the fade: exactly the old)
+        self.assertEqual(at(120 + half + 1), 200)               # (after it: exactly the new)
+        self.assertTrue(0 < at(120 - half / 2) < 100 < at(120 + half / 2) < 200)   # fading across
+
+    def test_solid_note_slides(self):
+        seen, where = self._watch_slide(0)
+        self.assertIs(where, self.nw.win)
+        self.assertTrue(all(abs(na - 1.0) < 0.01 for na in seen))
 
     def test_see_through_swap_paints_the_whole_note(self):
         """v1.2.10, the user: de-railing a see-through note left the day twice in its date row (Windows
-        kept the row's old pixels as it moved by the rail's width; Tk redrew only what it changed)."""
+        kept the row's old pixels as it moved by the rail's width; Tk redrew only what it changed).
+        (v1.2.13: a see-through note slides now; the swap at once is Animations off's, and typing's.)"""
         import winapi
         from _support import Spy, patched
         nw = self.nw
         nw.pad.transparency = 30
         nw.apply_look()
+        self.app.set_motion("off")
         self.settle()
         painted = Spy()
         with patched(winapi, "invalidate", painted):
@@ -323,15 +545,24 @@ class Review2Test(Case):
     def test_back_right_after_resting_takes_no_stale_picture(self):
         """v1.2.10, the user's recording: the pointer back just after the rail went, it slid in with a
         second rail beside it (its picture was of the note not painted again yet). Within RAIL_FRESH_S
-        of the last swap it swaps at once."""
+        of the last swap it takes no picture: v1.2.10 swapped at once (it popped in, the user, v1.2.13);
+        now it waits till then, and slides with a picture taken after."""
         import time as _t
+        import rail_calm
         self.focus = self.hover = False
         self.rail.check()
         pump(self.app, lambda: self.rail.hidden and self.rail._cover is None, timeout=5)
-        self.rail.laid_at = _t.monotonic()              # (laid out just now)
+        laid = self.rail.laid_at = _t.monotonic()       # (laid out just now)
+        shots = []
+        real = self.rail._shot
+        self.rail._shot = lambda: (shots.append(_t.monotonic()), real())[1]
+        self.hover = True
         self.rail.show()
         self.assertIsNone(self.rail._cover)
+        self.assertTrue(self.rail.hidden)                       # (not popped in)
+        pump(self.app, lambda: not self.rail.hidden and self.rail._cover is None, timeout=3)
         self.assertFalse(self.rail.hidden)
+        self.assertTrue(shots and all(t - laid >= rail_calm.RAIL_FRESH_S - 0.01 for t in shots), (shots, laid))
 
     def test_pictures_wait_while_moving_without_spinning(self):
         app, ticks = self.app, []

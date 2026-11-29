@@ -9,13 +9,15 @@ and one fade per swap, nothing at all in between. The text re-wraps for the new 
 fade, so it is never seen jumping."""
 from __future__ import annotations
 
+import os
 import time
 import tkinter as tk
 
-from PIL import Image, ImageDraw, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageTk
 
 import winapi
 import anim
+from shots import capture
 from ui_common import (RAIL_FADE_MS, RAIL_REST_MS, RAIL_W, PopupMenu, animate, animating, fade, fill_corners,
                        stop_animation)
 
@@ -28,12 +30,34 @@ RAIL_FRESH_S = 0.3               # a swap this soon after the last one takes no 
                                  # painted again yet, and a picture of it showed the old rail too (v1.2.10)
 RAIL_BUSY_MAX_MS = 4800          # while a menu, the tour or Settings is up, the rest is looked at again
                                  # less and less often, up to this (v1.2.8: every 0.6 s for every note)
-RAIL_SOLID_FROM = 0.85           # a note at least this solid (transparency up to 15 %) slides as a solid one
+# (v1.2.6-v1.2.13: a see-through note swapped at once, or slid under a solid picture in a window of its own
+# over the note: a highlight, black jagged corners, or nothing drawn; a window of its own at the note's alpha
+# and the note hidden under it showed both on the screen at the hand-off, the text twice. The slide is drawn
+# in the note's own window now: one window, its own alpha, corners and shadow, every note.)
                                  # (v1.2.6: the user's 5 % note only snapped; every see-through cover tried
                                  # failed on screen: black cut corners, an empty card, or nothing drawn)
 RAIL_TYPING_S = 1.5              # keys this recent: the rail swaps without its slide (typing shows at once)
+RAIL_NUDGE = 2 / 255             # a see-through note's alpha set this far off and back to compose it anew: Windows
+                                 # keeps alpha as a byte, and 0.001 off was the same byte (no new frame, v1.2.13)
+RAIL_REFLOW_STEP = 2             # the text re-flows as the rail goes or comes: a picture of it every this many px
+                                 # (at 100 %) of width, made ahead; a word moving to the next line fades across
+RAIL_HOP_PX = 10                 # ... over this much width (the user's pick among four ways, v1.2.13)
+RAIL_WRAP_PAINT_MS = 250         # a cloaked copy of the text this long to be painted before its picture
+RAIL_WRAP_TYPED_MS = 700         # ... made again this long after the last key
 RAIL_ARM_S = 0.25                # back on a hover: its buttons take clicks only after this (they came under
                                  # a pointer on its way to the text)
+
+
+_LOG = os.environ.get("STICKY_RAIL_LOG")     # (a developer's file: each swap's path and frame times)
+
+
+def _log(*parts):
+    if _LOG:
+        try:
+            with open(_LOG, "a", encoding="utf-8") as f:
+                f.write(f"{time.perf_counter():.4f} " + " ".join(str(p) for p in parts) + chr(10))
+        except OSError:
+            pass
 
 
 class CalmRail:
@@ -63,6 +87,7 @@ class CalmRail:
         self._typed_at = time.monotonic()
         if self._cover is not None:
             self._end_cover()
+        self._wrap_soon(RAIL_WRAP_TYPED_MS)     # (the text changed: its other width's picture again)
 
     # -- what the note is doing
     def _mine(self, top) -> bool:
@@ -137,6 +162,7 @@ class CalmRail:
                 self._cancel()              # (a long wait while busy: something happened, the usual rest)
                 self._busy_wait = RAIL_REST_MS
                 self._job = self.nw.win.after(RAIL_REST_MS, self._rested)
+                self._wrap_soon()           # (its text at the resting width, made while it waits to rest)
             return
         self._cancel()
         if self.hidden:
@@ -192,7 +218,8 @@ class CalmRail:
         row and the text glide over by its width; the dot, - and x and the grip stay where they are.
         All of it is pictures moved on a canvas in a click-through window over the note (no layout
         a frame); then that window fades off the live note (RAIL_FADE_MS), which has re-wrapped under
-        it. Reduced: the fade only. Off, or a clearly see-through note (below RAIL_SOLID_FROM: a picture at its alpha over it would
+        it. Reduced: at once too. Off: at once. Every note, see-through ones too (the slide is in the note's own window).
+        (Below: what a picture in a window of its own did. A picture at its alpha over it would
         read more solid): at once."""
         nw = self.nw
         mode = self.app.clock.mode
@@ -203,7 +230,13 @@ class CalmRail:
             self._reverse(old, hidden)      # turned back mid-slide: the same slide runs back, no jump
             return
         self._end_cover()
-        use = (cover and mode != "off" and nw.pad.alpha >= RAIL_SOLID_FROM and not self.app.moving
+        wait = RAIL_FRESH_S - (time.monotonic() - getattr(self, "laid_at", 0.0))
+        if (cover and mode != "off" and wait > 0 and not self.app.moving
+                and not self.app.motion.drives(nw.pad.id) and time.monotonic() - self._typed_at > RAIL_TYPING_S):
+            self._fresh_wait(wait, hidden)  # (just laid out: a picture now would show the old rail; at once
+            return                          # instead, the rail popped in and out, the user's recording, v1.2.13:
+                                            # the slide a moment later, when the note is painted again)
+        use = (cover and mode != "off" and not self.app.moving
                and not self.app.motion.drives(nw.pad.id)    # (moving: its picture would stay behind, the user)
                and time.monotonic() - self._typed_at > RAIL_TYPING_S   # (typing: its picture hid the words)
                and time.monotonic() - getattr(self, "laid_at", 0.0) > RAIL_FRESH_S)   # (just laid out: its
@@ -227,6 +260,10 @@ class CalmRail:
         self.hidden = hidden                # alone; one taken right after laying it out can show the old
                                             # layout, not painted yet: a strip of text sliding in)
         top = self._cover_window(before) if before is not None else None
+        _log("swap", "rest" if hidden else "back", "alpha", round(nw.pad.alpha, 3), "use", use,
+             "shot", before is not None, "geo", geo is not None, "rail_pic", rail_pic is not None,
+             "typed_ago", round(time.monotonic() - self._typed_at, 2),
+             "laid_ago", round(time.monotonic() - getattr(self, "laid_at", 0.0), 2))
         if top is None:
             if not laid:
                 self._relayout(hidden)
@@ -239,6 +276,31 @@ class CalmRail:
             return
         top.relayout = None if laid else hidden  # (done once the slide is over, under the still cover)
         self._slide(top, before, rail_pic, geo, hidden)
+
+    def _fresh_wait(self, wait, hidden):
+        """Once the note has been painted since its last layout (RAIL_FRESH_S), the swap asked for:
+        back, always (were the pointer gone again, it rests again as usual); a rest, if the note is
+        still left alone."""
+        job = getattr(self, "_fresh_job", None)
+        if job is not None:
+            try:
+                self.nw.win.after_cancel(job)
+            except tk.TclError:
+                pass
+
+        def again():
+            self._fresh_job = None
+            if self.nw._closing or hidden == self.hidden:
+                return
+            if hidden and not self.wanted():
+                return
+            self._swap(hidden)
+            if not hidden:
+                self.check()                # (the pointer gone again meanwhile: its rest is timed from now)
+        try:
+            self._fresh_job = self.nw.win.after(max(1, round(wait * 1000)), again)
+        except tk.TclError:
+            self._fresh_job = None
 
     def _relayout(self, hidden):
         """The note laid out for the rail in or out: packs or unpacks it, the date row and the pictures
@@ -272,12 +334,168 @@ class CalmRail:
         nw = self.nw
         if nw._closing:
             return
-        try:
-            winapi.invalidate(nw.win)
-            a = nw.win.attributes("-alpha")
-            if float(a) < 1.0:
+        if self._cover is not None:         # (a slide over it since: it repaints when it ends)
+            return
+        try:                                # painted now, every child window (the rail's new ones too:
+            winapi.paint_now(nw.win)        # only marked, the old date stayed where the rail came back on
+            winapi.flush_drawing()          # a see-through note, the user's screenshot, v1.2.13); a timer,
+            a = nw.pad.alpha                # never an input handler, so handling paint events here is safe
+            if a < 0.999:                   # (a byte off, then its own: the same value again composes
+                nw.win.attributes("-alpha", max(0.0, a - RAIL_NUDGE))   # nothing; a changed one does)
                 nw.win.attributes("-alpha", a)
         except (tk.TclError, ValueError):
+            pass
+
+    # -- the text at the other width, made ahead (its new line breaks blend in during the slide)
+    def _wrap_soon(self, ms=0):
+        job = getattr(self, "_wrap_job", None)
+        try:
+            if job is not None:
+                self.nw.win.after_cancel(job)
+            self._wrap_job = self.nw.win.after(ms, lambda: self.app.clock.quiet(self._warm_wrap))
+        except tk.TclError:
+            self._wrap_job = None
+
+    def _wrap_target(self, hidden=None):
+        """(key, its width): the memo text as it shows, and the width the next swap gives it (wider by
+        the rail as it rests, narrower as it comes back); None where no picture is made: the setting
+        off, a page or folded, or embedded widgets (a copy of the text cannot show them)."""
+        nw = self.nw
+        hidden = self.hidden if hidden is None else hidden     # (the rail as it is before the swap)
+        try:
+            if (not self.app.prefs.rail_hide or nw.view != "home" or nw.pad.collapsed or nw._closing
+                    or not nw.body.winfo_ismapped() or nw.body.window_names() or nw.body.image_names()):
+                return None
+            w, h = nw.body.winfo_width(), nw.body.winfo_height()
+            rw = self.app.px(RAIL_W)
+            target = w + rw if not hidden else w - rw
+            if w < 20 or h < 20 or target < 20:
+                return None
+            b = nw.body                     # (what its picture shows: the text, its look, size and scroll;
+            text = b.get("1.0", "end-1c")   # not the note's look version, which a hover's light bumps too:
+            return ((hash(text), str(b.cget("font")), str(b.cget("fg")), str(b.cget("bg")), w, h, target,
+                     b.index("@0,0"), hidden), target)   # it missed 7 slides of 8, the user's log, v1.2.13)
+        except tk.TclError:
+            return None
+
+    def _warm_wrap(self):
+        """An unseen copy of the memo text (a peer: the same text and tags) at the other width, under the
+        note at 1/255 opacity; once painted, its picture kept for the next slide (if it is of this text:
+        _wrap_pic_matches), and the copy gone."""
+        self._wrap_job = None
+        got = self._wrap_target()
+        if got is None or self._cover is not None or self.app.moving:
+            return
+        key, target = got
+        if (getattr(self, "_wrap_pics", None) or (None,))[0] == key or getattr(self, "_wrap_top", None) is not None:
+            return
+        nw, b = self.nw, self.nw.body
+        w0 = b.winfo_width()
+        step = max(1, self.app.px(RAIL_REFLOW_STEP))   # (every few px from the old width to the new, the new last)
+        sign = 1 if target > w0 else -1
+        widths = list(range(w0 + sign * step, target, sign * step)) + [target]
+        try:
+            h = b.winfo_height()
+            top = tk.Toplevel(nw.win)
+            top.withdraw()
+            top.overrideredirect(True)
+            top.geometry(f"{max(widths)}x{h * len(widths)}+{b.winfo_rootx()}+{b.winfo_rooty()}")
+            for i, width in enumerate(widths):
+                path = top._w + f".wrap{i}"
+                b.peer_create(path)
+                for opt in ("font", "padx", "pady", "spacing1", "spacing2", "spacing3", "wrap", "bg", "fg",
+                            "borderwidth", "highlightthickness", "relief", "tabs"):
+                    top.tk.call(path, "configure", f"-{opt}", b.cget(opt))
+                top.tk.call(path, "configure", "-insertwidth", 0)
+                top.tk.call("place", path, "-x", 0, "-y", i * h, "-width", width, "-height", h)
+                top.tk.call(path, "yview", key[7])
+            top.attributes("-alpha", 1 / 255)   # (drawn as any window, never seen: 0.4 %, under the note; a
+            top.deiconify()                     # cloaked copy gave a picture of the screen there on the
+            top.lower(nw.win)                   # user's, a second rail, v1.2.13)
+            top.update_idletasks()
+        except tk.TclError:
+            return
+        self._wrap_top = top
+
+        def take():
+            self._wrap_top = None
+            try:
+                if self._wrap_target() is not None and self._wrap_target()[0] == key:
+                    img = capture(top)
+                    if img is not None and img.size == (max(widths), h * len(widths)):
+                        pics = [(width, img.crop((0, i * h, width, (i + 1) * h))) for i, width in enumerate(widths)]
+                        self._wrap_pics = (key, pics)
+            finally:
+                try:
+                    top.destroy()
+                except tk.TclError:
+                    pass
+        try:
+            nw.win.after(RAIL_WRAP_PAINT_MS, lambda: self.app.clock.quiet(take))   # (never in a motion's frames)
+        except tk.TclError:
+            self._wrap_top = None
+            top.destroy()
+
+    def _reflowed(self, reflow, k):
+        """Live re-flow: the text as it breaks at this frame's width (pictures made ahead). A word moving to
+        the next line fades across over RAIL_HOP_PX of travel, centred on where it no longer fits."""
+        w0, hops, w1 = reflow
+        sign = 1 if w1 >= w0 else -1
+        w_now = w0 + (w1 - w0) * k
+        i = 0                               # (the last hop reached)
+        for j, (width, _f) in enumerate(hops):
+            if (width - w_now) * sign <= 0:
+                i = j
+        current = hops[i][1]
+        half = self.app.px(RAIL_HOP_PX) / 2
+        if i + 1 < len(hops):               # the next hop close ahead: fading towards it already
+            ahead = (hops[i + 1][0] - w_now) * sign
+            if ahead < half:
+                t = 0.5 * (1 - ahead / half)
+                return Image.blend(current, hops[i + 1][1], t * t * (3 - 2 * t))
+        if i > 0:                           # the last hop just passed: still finishing its fade
+            past = (w_now - hops[i][0]) * sign
+            if past < half:
+                t = 0.5 + 0.5 * past / half
+                return Image.blend(hops[i - 1][1], current, t * t * (3 - 2 * t))
+        return current
+
+    @staticmethod
+    def _wrap_pic_matches(pic, body_img, bx, by) -> bool:
+        """The picture made ahead is of this text: its first line starts as the live text's does (the
+        same characters at any width). A picture of anything else (a second rail beside the first, the
+        user's screenshot, v1.2.13) is never blended in."""
+        cw = min(60, pic.width, body_img.width - bx)
+        lh = min(18, pic.height, body_img.height - by)
+        if cw < 10 or lh < 8 or bx < 0 or by < 0:
+            return False
+        from PIL import ImageChops, ImageStat
+        a = pic.crop((0, 0, cw, lh)).convert("L")
+        b = body_img.crop((bx, by, bx + cw, by + lh)).convert("L")
+        if ImageStat.Stat(a).stddev[0] < 3:         # (blank: nothing drawn in it)
+            return False
+        return ImageStat.Stat(ImageChops.difference(a, b)).mean[0] < 6
+
+    def _present(self):
+        """A slide's frame drawn by Tk: handed to Windows now (GdiFlush), and a see-through note
+        composed anew (_recompose). Unflushed, frames came every ~70 ms, in pieces (the user's
+        recording, v1.2.13)."""
+        winapi.flush_drawing()
+        if self.nw.pad.alpha < 0.999:
+            self._recompose()
+
+    def _recompose(self):
+        """A see-through note's window shown anew on the screen: Windows composes a layered window
+        again only when its alpha is set, not when what is drawn in it changes, so a slide drawn in it
+        showed one frame and then the end (the user's recording, v1.2.13). Its alpha set again, the
+        same, after each frame is drawn."""
+        nw = self.nw
+        if nw._closing:
+            return
+        self._nudge = not getattr(self, "_nudge", False)    # (a byte apart each time: the same value again
+        try:                                                # composes nothing)
+            nw.win.attributes("-alpha", max(0.0, nw.pad.alpha - (RAIL_NUDGE if self._nudge else 0.0)))
+        except tk.TclError:
             pass
 
     def _slid(self, top):
@@ -294,11 +512,6 @@ class CalmRail:
         """A swap the other way while the slide (or its fade) still shows: the layout goes back under
         the cover, and the slide runs back from where it is to where it started."""
         stop_animation(top.cv, "slide")
-        stop_animation(top, "alpha")
-        try:
-            top.attributes("-alpha", min(self.nw.pad.alpha, 0.999))
-        except tk.TclError:
-            return
         if getattr(top, "relayout", None) is not None:
             top.relayout = None             # (the slide had not laid it out yet: it stays as it was)
             self.hidden = hidden
@@ -310,9 +523,9 @@ class CalmRail:
                 lambda: self._fade_off(top), ease=lambda t: t, kind="move")
 
     def _tab_fade(self, before, page):
-        """The colour tab's spot on the cover, fading from the tab to the page (indexed like the rail's
-        ramp: 0 shown, last gone), or (None, None) where the note has no tab."""
-        nw, cv, top = self.nw, None, self._cover
+        """The colour tab's spot, fading from the tab to the page (indexed like the rail's ramp: 0
+        shown, last gone): ((x, y), [RGB pictures]), or (None, None) where the note has no tab."""
+        nw, top = self.nw, self._cover
         b = getattr(self, "_tab_box", None)
         if b is None or top is None:
             return None, None
@@ -339,9 +552,8 @@ class CalmRail:
                 piece = tab.crop((0, shift, tw, th))
                 piece.putalpha(alpha.crop((0, shift, tw, th)).point(lambda a, f=1 - k: round(a * f)))
                 frame.alpha_composite(piece, ((w - tw) // 2, 0))
-            ramp.append(ImageTk.PhotoImage(frame.convert("RGB"), master=top))
-        top.photos.extend(ramp)
-        return top.cv.create_image(x0, y0, anchor="nw", image=ramp[0]), ramp
+            ramp.append(frame.convert("RGB"))
+        return (x0, y0), ramp
 
     def _page_corners(self, shot):
         """``shot`` with its four corners outside the note's rounding (DWM's, black in a capture) in
@@ -351,11 +563,16 @@ class CalmRail:
         return fill_corners(shot.copy(), self.app.px(8) + 1, page)
 
     def _shot(self):
+        """The note as it shows: the shot cache's picture when it is current (taken ahead, when idle,
+        with the pointer away), else one taken now (~13 ms in the swap's first frame: with several
+        notes resting one after another their slides missed frames, the user, v1.2.13)."""
         nw = self.nw
         try:
             if not nw.win.winfo_ismapped() or nw.win.state() != "normal":
                 return None
-            shot = self.app.shots.fresh(nw, keep=False)
+            shot = self.app.shots.peek(nw) if not self._hovered() else None
+            if shot is None:
+                shot = self.app.shots.fresh(nw, keep=bool(self.app.prefs.rail_hide))
         except (tk.TclError, ValueError, OSError):
             return None
         if shot is None:
@@ -381,26 +598,24 @@ class CalmRail:
             return None
 
     def _cover_window(self, shot):
-        """A click-through window over the note showing ``shot``."""
+        """A canvas over the whole note, in the note's own window, showing ``shot`` (the note as it is:
+        nothing changes on the screen as it comes). Drawn in the note's window it is as see-through as
+        the note, its corners and shadow the note's own (DWM's), and there is no second window to hand
+        over to and back (v1.2.13: a window of its own showed both at the hand-off on the screen)."""
         nw = self.nw
         try:
             w, h = shot.size
-            top = tk.Toplevel(nw.win)
-            top.withdraw()
-            top.overrideredirect(True)
-            cv = top.cv = tk.Canvas(top, bd=0, highlightthickness=0, width=w, height=h, bg=nw.colors.bg)
-            cv.pack(fill="both", expand=True)
-            top.photos = [ImageTk.PhotoImage(shot, master=top)]
-            cv.create_image(0, 0, anchor="nw", image=top.photos[0])
-            top.geometry(f"{w}x{h}+{nw.win.winfo_rootx()}+{nw.win.winfo_rooty()}")
-            top.attributes("-topmost", bool(nw.pad.pinned))
-            top.deiconify()                 # a plain window while it slides: a layered one (see-through,
-            if nw.edge == 0:                # click-through) is not shown again as its canvas changes, only
-                winapi.clip_box(top, w, h, self.app.px(8))     # its corners rounded as the note's
-            top.lift(nw.win)                # as its alpha does (seen in a recording: no slide, only the fade)
-            cv.bind("<ButtonPress>", self._cover_press)     # (not click-through while it slides: v1.2.7)
-            top.update_idletasks()
-            return top
+            cv = tk.Canvas(nw.win, bd=0, highlightthickness=0, width=w, height=h, bg=nw.colors.bg)
+            cv.cv = cv                      # (the slide's owner, as before)
+            cv.photos = [ImageTk.PhotoImage(shot, master=cv)]
+            cv.create_image(0, 0, anchor="nw", image=cv.photos[0])
+            cv.place(x=0, y=0, relwidth=1, relheight=1)
+            tk.Misc.tkraise(cv)
+            cv.bind("<ButtonPress>", self._cover_press)     # (a press on it ends the slide: v1.2.7)
+            cv.update_idletasks()
+            winapi.paint_now(nw.win)        # (painted now: a window just shown is white until it is, a pop at
+            winapi.flush_drawing()          # the slide's start; swaps start in timers, never in a handler)
+            return cv
         except (tk.TclError, ValueError, OSError):
             return None
 
@@ -418,7 +633,7 @@ class CalmRail:
         if cover is not None:
             self._cover = cover
             try:
-                cover.attributes("-alpha", 0.0)     # (unseen; it still has the pointer)
+                tk.Misc.lower(cover)                # (under the note's widgets: unseen; it still has the pointer)
             except tk.TclError:
                 pass
             keep, cover.destroy = cover.destroy, (lambda: None)     # (_end_cover: not its window yet)
@@ -473,49 +688,84 @@ class CalmRail:
     def _slide(self, top, before, rail_pic, geo, hidden):
         """The pieces of ``before`` on the cover, moved over RAIL_HIDE_MS or RAIL_SHOW_MS: the rail (``rail_pic``)
         out to the left fading into the page, or in from it; the date row and the text by the rail's
-        width; the right-hand piece and the grip still. Then the cover fades off the live note."""
+        width; the right-hand piece and the grip still. Each frame is one picture, composed whole and
+        pasted into the canvas's one image (pieces moved one by one left parts of old frames on a
+        see-through note's screen: the date twice, the user, v1.2.13). Then the canvas goes."""
         nw, cv = self.nw, top.cv
         e, rw, row, right, grip = geo
         w, h = before.size
-        page = nw.colors.bg
-        cv.delete("all")
-        photos = top.photos = []
-
-        def put(img, x, y):
-            photos.append(ImageTk.PhotoImage(img, master=top))
-            return cv.create_image(x, y, anchor="nw", image=photos[-1])
+        page_rgb = tuple(c // 257 for c in nw.win.winfo_rgb(nw.colors.bg))
         left = e + rw if hidden else e          # where the moving pieces start, in ``before``
         rail = rail_pic                         # (the rail's strip: e, e to e + rw, h - e)
-        solid = Image.new("RGB", rail.size, page)
-        ramp = [ImageTk.PhotoImage(Image.blend(rail, solid, i / (RAIL_STEPS - 1)), master=top)
-                for i in range(RAIL_STEPS)]     # (the rail's fade, worked out once: a frame only picks one)
-        photos.extend(ramp)
-        rail_item = cv.create_image(e, e, anchor="nw", image=ramp[0])
+        solid = Image.new("RGB", rail.size, page_rgb)
+        ramp = {}                               # (blended as the slide reaches each step: none up front)
+
+        def faded(i):
+            if i not in ramp:
+                ramp[i] = Image.blend(rail, solid, i / (RAIL_STEPS - 1))
+            return ramp[i]
         bar_img = before.crop((left, e, right, row))
-        body_img = self._moving_text(before, (left, row, w - e, h - e), grip, page)
-        bar_item = put(bar_img, left, e)
-        body_item = put(body_img, left, row)
-        put(before.crop((right, e, w - e, row)), right, e)        # the tab, -, x stay
-        tab_item, tab_ramp = self._tab_fade(before, page)         # (the tab fades with the rail)
+        body_img = self._moving_text(before, (left, row, w - e, h - e), grip, page_rgb)
+        still = [(before.crop((right, e, w - e, row)), (right, e))]     # the tab, -, x stay
         if grip is not None:
-            put(before.crop(grip), grip[0], grip[1])               # the grip stays
-        if e:                                                      # the window's own edge, kept on top
-            cv.create_rectangle(0, 0, w - 1, h - 1, outline=nw.colors.frame, width=e)
+            still.append((before.crop(grip), (grip[0], grip[1])))       # the grip stays
+        tab_at, tab_ramp = self._tab_fade(before, nw.colors.bg)         # (the tab fades with the rail)
+        frame_rgb = tuple(c // 257 for c in nw.win.winfo_rgb(nw.colors.frame)) if e else None
         sign = -1 if hidden else 1
+        reflow = None                           # (the text re-flowing as its width changes: (w0, hops, w1))
+        got, pics = self._wrap_target(not hidden), getattr(self, "_wrap_pics", None)  # (self.hidden is the new
+        if got is not None and pics is not None and pics[0] == got[0]:              # state by now: the old one)
+            try:
+                bx = nw.body.winfo_rootx() - nw.win.winfo_rootx() - left    # (the text's box in body_img)
+                by = nw.body.winfo_rooty() - nw.win.winfo_rooty() - row
+                bw, bh = nw.body.winfo_width(), nw.body.winfo_height()
+                last = pics[1][-1][1]
+                if not self._wrap_pic_matches(last, body_img, bx, by):
+                    raise ValueError("not a picture of this text")     # (never used: the slide as before)
+                size = (max(body_img.width, bx + max(im.width for _w, im in pics[1])), body_img.height)
+                old = Image.new("RGB", size, page_rgb)
+                old.paste(body_img, (0, 0))
+                blank = old.copy()                  # (the text's box empty, each width's text put in it)
+                ImageDraw.Draw(blank).rectangle((bx, by, size[0] - 1, by + bh - 1), fill=page_rgb)
+                hops = [(bw, old)]                  # (where the text's picture changes: a word hops lines)
+                for width, im in pics[1]:
+                    f = blank.copy()
+                    f.paste(im, (bx, by))
+                    if ImageChops.difference(hops[-1][1], f).getbbox() is not None:
+                        hops.append((width, f))
+                reflow = (bw, hops, pics[1][-1][0])
+            except (tk.TclError, ValueError) as err:
+                _log("reflow refused", err)
+                reflow = None
+        _log("reflow", "used" if reflow is not None else "not used")
+        photo = ImageTk.PhotoImage(before, master=cv)   # (one picture, painted anew whole each frame)
+        top.photos.append(photo)
+        cv.delete("all")
+        cv.create_image(0, 0, anchor="nw", image=photo)
 
         def step(k):
             top.k = k                                              # (where it is: a turn back runs from here)
             top.frames = getattr(top, "frames", 0) + 1
             d = round(sign * rw * k)
-            cv.coords(bar_item, left + d, e)
-            cv.coords(body_item, left + d, row)
             out = k if hidden else 1 - k                           # 0: the rail as it is, 1: gone
-            cv.coords(rail_item, e - round(rw * out), e)           # in from the left, out to the left (the
-            cv.itemconfigure(rail_item, image=ramp[min(RAIL_STEPS - 1, round(out * (RAIL_STEPS - 1)))])
-                                                                   # user's call): beside the text, never over it
-            if tab_item is not None:
+            img = Image.new("RGB", (w, h), page_rgb)
+            img.paste(faded(min(RAIL_STEPS - 1, round(out * (RAIL_STEPS - 1)))), (e - round(rw * out), e))
+            img.paste(bar_img, (left + d, e))                      # in from the left, out to the left (the
+            if reflow is None:                                     # user's call): beside the text, never over it
+                img.paste(body_img, (left + d, row))
+            else:                                                  # its lines as they break at this frame's width
+                body = self._reflowed(reflow, k)
+                img.paste(body.crop((0, 0, min(body.width, w - e - (left + d)), body.height)), (left + d, row))
+            for piece, at in still:
+                img.paste(piece, at)
+            if tab_at is not None:
                 last = len(tab_ramp) - 1           # (up into the top edge with the rail's going, down with it)
-                cv.itemconfigure(tab_item, image=tab_ramp[min(last, round(out * last))])
+                img.paste(tab_ramp[min(last, round(out * last))], tab_at)
+            if frame_rgb is not None:                              # the window's own edge, kept on top
+                ImageDraw.Draw(img).rectangle((0, 0, w - 1, h - 1), outline=frame_rgb, width=e)
+            photo.paste(img)
+            cv.after_idle(self._present)            # (once Tk has drawn this frame: on the screen now)
+            _log("step", round(k, 3))
         top.step = step
         top.frames = 0
         step(0.0)
@@ -523,19 +773,19 @@ class CalmRail:
                 ease=anim.smoothstep, kind="move")
 
     def _fade_off(self, top):
-        """The cover fades off the live note: see-through (layered) and click-through from now on."""
-        if self._cover is not top or self.nw._closing:      # (closing: fade_out fades it with the note)
+        """The slide is over and the note laid out under it: the canvas goes, the live note shows (in
+        one window, one paint: nothing in between)."""
+        _log("end")
+        if self._cover is not top or self.nw._closing:      # (closing: it fades with the note)
             return
-        try:
-            a0 = min(self.nw.pad.alpha, 0.999)
-            top.attributes("-alpha", a0)
-            winapi.set_click_through(top, True)
-        except tk.TclError:
-            self._end_cover()
-            return
-        fade(top, "alpha", a0, 0.0, RAIL_FADE_MS, done=self._end_cover)
+        self._end_cover(paint=True)         # (the slide's own end: a timer, painting now is safe)
 
-    def _end_cover(self):
+    def _end_cover(self, paint=False):
+        """The slide's canvas goes and the live note shows, laid out as the rail now is. ``paint``
+        (a slide's own end, a timer): painted at once, every child window, as the canvas goes: the
+        rail's buttons cannot paint under it, and for a frame the old date showed where the + is (the
+        user, v1.2.13). Else (inside a key or a press: no window events handled there) marked to be
+        painted, and painted for real 40 ms later (_repaint_late)."""
         cover, self._cover = self._cover, None
         if cover is not None:
             stop_animation(cover, "alpha")
@@ -549,10 +799,31 @@ class CalmRail:
             for name in ("photos", "step", "cv"):   # (they point back at it: a cycle the idle collect
                 if hasattr(cover, name):            # frees late; its pictures go now)
                     setattr(cover, name, None)
+            nw = self.nw
+            if paint and not nw._closing:   # (its own end, a timer) the note laid out while the canvas still
+                try:                        # covers it, the canvas put behind it (what is not painted yet
+                    nw.win.update_idletasks()       # still shows the slide's last frame, the note's look:
+                    tk.Misc.lower(cover)            # taken away first, the rail's new buttons showed white
+                    winapi.paint_now(nw.win)        # and the old date for a frame, the user, v1.2.13), the
+                except tk.TclError:                 # note painted, and only then the canvas goes
+                    pass
             try:
                 cover.destroy()
             except tk.TclError:
                 pass
+            if not nw._closing:             # the whole note painted again, now and once laid out, and
+                try:                        # composed anew (its alpha set again, exactly its own): with
+                    if nw.pad.alpha < 0.999:        # the canvas gone, Windows kept the old rail's and
+                        nw.win.attributes("-alpha", nw.pad.alpha)   # date's pixels on a see-through note:
+                    if not paint:                   # the next slide's picture had the date twice (the
+                        nw.win.update_idletasks()   # user, v1.2.13; v1.2.10's instant swap does the same)
+                        winapi.invalidate(nw.win)   # (inside a key or a press: marked only)
+                    winapi.flush_drawing()
+                    nw.win.after(40, self._repaint_late)
+                except tk.TclError:
+                    pass
+                self.laid_at = time.monotonic()     # (the next picture waits for that paint: RAIL_FRESH_S)
+                self._wrap_soon(RAIL_WRAP_PAINT_MS)  # (the text at the next swap's width, made ahead)
 
     def recolor(self):
         """(The note's colours changed: nothing kept here depends on them any more.)"""

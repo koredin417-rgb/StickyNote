@@ -610,6 +610,37 @@ class AnimationCollisionTest(Case):
         self.assertIsNone(fp.popup)
         self.settle(0.4)
 
+    def test_settings_picture_is_shared_by_notes_alike(self):
+        # (v1.2.13) the picture of Settings that stands in while a note grows is the app's: a second
+        # note of the same colour and size shows it at its own first opening (no blank card)
+        import inspect
+        import ui_note
+        a = self.nw
+        a.set_size(self.app.px(260), self.app.px(220))
+        self.settle()
+        a.show_settings()
+        if getattr(a, "_grow_top", None) is None:
+            self.skipTest("no grow card here")
+        pump(self.app, lambda: ui_note._settings_pics(self.app), timeout=2.0)
+        self.assertTrue(ui_note._settings_pics(self.app))         # kept, once it showed still
+        a.show_home()
+        self.settle(0.6)
+        b = self.app.new_window(a)
+        b.set_size(self.app.px(260), self.app.px(220))
+        self.settle(0.6)
+        self.assertIsNone(b._settings_view)
+        taken = []
+        real = self.app.shots.fresh
+        def fresh(nw, *args, **kw):
+            if any(f.function == "_grow_cover" for f in inspect.stack()[1:4]):
+                taken.append(nw)
+            return real(nw, *args, **kw)
+        with patched(self.app.shots, "fresh", fresh):
+            b.show_settings()
+        self.assertIsNotNone(b._grow_top)
+        self.assertEqual(taken, [])                               # its card: the kept picture of Settings
+        self.settle(0.6)
+
     def test_stopping_show_stops_the_fade(self):
         import tkinter as tk
         from ui_common import animating, fade, stop_animation
@@ -637,8 +668,8 @@ class TabRestsTest(Case):
         self.assertTrue(nw.btn_color.resting)
         self.assertFalse(nw.btn_color.find_all())               # (nothing drawn)
         self.assertEqual(nw.btn_color.winfo_width(), width)      # (its place kept)
-        rc.show()
-        pump(self.app, lambda: rc._cover is None, timeout=4)
+        rc.show()                                               # (v1.2.13: just after a rest it waits a
+        pump(self.app, lambda: not rc.hidden and rc._cover is None, timeout=4)   # moment, then slides back)
         self.settle(0.2)
         self.assertFalse(nw.btn_color.resting)
         self.assertTrue(nw.btn_color.find_all())

@@ -93,9 +93,9 @@ class ShotCache:
         entry = self._shots.get(nw.pad.id)
         if entry is not None and (entry[0] is None or entry[0][0] != nw.look_version):
             del self._shots[nw.pad.id]
-        if len(self.app.group_of(nw.pad.id)) < 2:
-            return
-        self._stale.add(nw.pad.id)
+        if len(self.app.group_of(nw.pad.id)) < 2 and not getattr(self.app.prefs, "rail_hide", False):
+            return                          # (the rail resting: any note's slide starts from its picture,
+        self._stale.add(nw.pad.id)          # ~13 ms taken in its first frame otherwise, v1.2.13)
         if not self._armed:
             self._armed = True
             self.app.clock.idle(self._warm)
@@ -114,7 +114,7 @@ class ShotCache:
             self._armed = True              # again a while later (the clock's idle came back at once while
             self.app.root.after(WARM_AGAIN_MS, self._again)    # nothing animated: a busy loop, v1.2.10)
             return
-        taken = 0
+        taken, waiting = 0, False
         for pid in list(self._stale):
             nw = self.app.windows.get(pid)
             if nw is None:
@@ -122,15 +122,26 @@ class ShotCache:
                 continue
             if not self._ready(nw):
                 continue                    # (again when it is: its next look change re-arms)
+            if self._pointed(nw):           # (the pointer on it: a hover's light is in no look version, and
+                waiting = True              # its slide would start from it; once the pointer has gone)
+                continue
             if self.peek(nw) is None:
                 self.shot(nw)
                 taken += 1
             self._stale.discard(pid)
             if taken >= WARM_PER_RUN:
                 break
-        if self._stale and taken:
+        if self._stale and (taken or waiting):
             self._armed = True
             self.app.root.after(WARM_AGAIN_MS, self._again)
+
+    @staticmethod
+    def _pointed(nw) -> bool:
+        try:
+            calm = getattr(nw, "rail_calm", None)
+            return bool(calm is not None and calm._hovered())
+        except Exception:
+            return False
 
     def _again(self) -> None:
         if self.app.moving:                 # (still moving: later again, never at once)
