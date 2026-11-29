@@ -18,10 +18,11 @@ WARM_PER_RUN = 2            # pictures taken per idle run (some 8 ms each: typin
 WARM_AGAIN_MS = 300         # ... then the next ones, if the app is still quiet
 
 
-def capture(win) -> Image.Image | None:
-    """``win`` as it shows now (PrintWindow, that window only), or None."""
+def capture(win, drawn=False) -> Image.Image | None:
+    """``win`` as it shows now (PrintWindow, that window only), or None. ``drawn``: what is drawn in
+    it this moment (winapi.snapshot)."""
     try:
-        shot = winapi.snapshot(win) if win.winfo_ismapped() else None
+        shot = (winapi.snapshot(win, drawn=True) if drawn else winapi.snapshot(win)) if win.winfo_ismapped() else None
     except tk.TclError:
         return None
     if shot is None:

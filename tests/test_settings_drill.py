@@ -94,6 +94,29 @@ class DrillTest(unittest.TestCase):
         self.assertFalse(cover.winfo_exists())
         self.assertEqual(sv.opened, "set_font")
 
+    def test_see_through_new_page_read_from_its_own_drawing(self):
+        """(v1.2.14, the user's screenshot: the colour page's widgets over the old list, grown in) a see-
+        through note's composed copy updates only as its alpha changes: PrintWindow, taken with the
+        drill's canvas lowered, held the old list. The new page is read from the window's own drawing."""
+        import winapi
+        from _support import patched
+        sv, nw = self.see_through(), self.nw
+        during = []
+        real = winapi.snapshot
+
+        def snapshot(*a, **kw):
+            if nw._page_cover is not None:                  # (the drill's own, not the one before it)
+                during.append(kw.get("drawn", False))
+            return real(*a, **kw)
+        with patched(winapi, "snapshot", snapshot):
+            sv.open("set_color")
+            cover = nw._page_cover
+            pump(self.app, lambda: cover._after is not None, timeout=0.6)
+            pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+        self.assertIsNotNone(cover._after)
+        self.assertTrue(during)
+        self.assertTrue(all(during))
+
     def test_see_through_back_drills_out_inside(self):
         sv, nw = self.see_through(), self.nw
         sv.open("set_font", animated=False)

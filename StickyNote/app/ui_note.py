@@ -949,7 +949,8 @@ class NoteWindow:
                 tk.Misc.lower(cv)
                 self.win.update_idletasks()
                 winapi.paint_now(self.win)
-                shot = capture(self.win)
+                winapi.flush_drawing()
+                shot = capture(self.win, drawn=True)   # (its own drawing: the composed copy still the old)
             except tk.TclError:
                 shot = None
             finally:
