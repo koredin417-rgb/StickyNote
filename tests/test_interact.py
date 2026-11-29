@@ -99,9 +99,12 @@ class InteractTest(unittest.TestCase):
             self.frame()
             self.assertEqual(spy.call_count, 1)
         pump(self.app, timeout=0.1)
-        self.assertEqual(nw.win.winfo_width(), w0 + 30)
+        self.assertEqual(nw._clip[2], w0 + 30)          # (v1.2.8: alone, it is its picture, shown through a
+        self.assertEqual(nw.pad.width, w0 + 30)         # region that size; the window has its room to grow)
         nw._drag_end(ev(x + 30, y + 12, ALT))
         self.settle()
+        self.assertEqual(nw.win.winfo_width(), w0 + 30)     # (let go: the window is that size again)
+        self.assertIsNone(nw._cover)
 
     def test_live_plan_matches_per_event(self):
         a, b, c = self.group_of_three()
@@ -381,8 +384,8 @@ class GroupResizeClipTest(unittest.TestCase):
             self.assertNotIn(True, calls)
             a._drag_end(ev(x - 12, y - 12))
             self.settle()
-        self.assertEqual(calls.count(True), len(frozen))
-        self.assertEqual(calls[-1], True)
+        self.assertEqual(calls.count(True), len(frozen) + 1)    # (v1.2.8: the dragged note too: it is shown
+        self.assertEqual(calls[-1], True)                      # through its region, not resized each frame)
 
     def test_thaw_shrinks_before_region_clears(self):     # (review: geometry() waits for idle; the region went at once)
         import ctypes

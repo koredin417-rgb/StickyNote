@@ -24,6 +24,8 @@ RAIL_SHOW_MS = 280               # the rail draws in from the left this long (as
 RAIL_HIDE_MS = 420               # ... and goes, out to the left fading into the page, this long (calm)
 RAIL_STEPS = 16                  # ... fading into the page through this many cached pictures
 RAIL_STAGGER_S = 0.05            # notes resting at once (start, the setting turned on) swap this far apart
+RAIL_BUSY_MAX_MS = 4800          # while a menu, the tour or Settings is up, the rest is looked at again
+                                 # less and less often, up to this (v1.2.8: every 0.6 s for every note)
 RAIL_SOLID_FROM = 0.85           # a note at least this solid (transparency up to 15 %) slides as a solid one
                                  # (v1.2.6: the user's 5 % note only snapped; every see-through cover tried
                                  # failed on screen: black cut corners, an empty card, or nothing drawn)
@@ -129,7 +131,9 @@ class CalmRail:
             self._cancel()
             return
         if self.wanted():
-            if not self.hidden and self._job is None:
+            if not self.hidden and (self._job is None or getattr(self, "_busy_wait", 0) > RAIL_REST_MS):
+                self._cancel()              # (a long wait while busy: something happened, the usual rest)
+                self._busy_wait = RAIL_REST_MS
                 self._job = self.nw.win.after(RAIL_REST_MS, self._rested)
             return
         self._cancel()
@@ -141,8 +145,10 @@ class CalmRail:
         if self.hidden or not self._quiet():
             return
         if self._busy():                    # a notice, a menu, a drag still up: looked at again later
-            self._job = self.nw.win.after(RAIL_REST_MS, self._rested)    # (it ends without an event)
-            return
+            self._busy_wait = min(RAIL_BUSY_MAX_MS, 2 * getattr(self, "_busy_wait", RAIL_REST_MS))
+            self._job = self.nw.win.after(self._busy_wait, self._rested)    # (it ends without an event:
+            return                                                       # each time a little later)
+        self._busy_wait = RAIL_REST_MS
         typing = time.monotonic() - self._typed_at
         if typing < RAIL_TYPING_S:          # keys still coming: it waits for a pause (the user: a lag as it
             wait = round((RAIL_TYPING_S - typing) * 1000) + 50              # went mid-typing, the text

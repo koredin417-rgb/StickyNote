@@ -166,8 +166,11 @@ class CardIconTest(Case):
         nw.show_list()
         self.settle()
         self.assertTrue(nw.list_view.bin_icons)
-        for trash in nw.list_view.bin_icons.values():   # (at rest: the pointer is not on the card)
-            trash.event_generate("<ButtonRelease-1>")
+        for cv, trash in nw.list_view.bin_icons.items():    # (at rest: the pointer is not on the card)
+            self.assertEqual(cv.itemcget(trash, "state"), "hidden")
+            x, y = cv.coords(trash)
+            cv.event_generate("<Motion>", x=int(x) + 2, y=int(y) + 2)
+            cv.event_generate("<ButtonRelease-1>", x=int(x) + 2, y=int(y) + 2)
         self.settle(0.1)
         self.assertIsNone(note.deleted)
 

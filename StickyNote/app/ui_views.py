@@ -11,6 +11,7 @@ import tkinter as tk
 import tkinter.font as tkfont
 import traceback
 import math
+from types import SimpleNamespace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import NamedTuple
@@ -121,78 +122,63 @@ def _card_colors(widget, note_color, page_bg) -> CardColors:
 
 class CardLift:
     """A list card's lift, level 0 (rest) .. CARD_LEVELS (lit): its colour deepens one step, the
-    shadow deepens to four strips, and at CARD_RISE_AT it rises 1 px (a spacer moves from above
-    the card to below it, so the row's height never changes). The pin and trash show while lifted."""
+    shadow deepens to four strips, and at CARD_RISE_AT it rises 1 px (the card moves up into the
+    gap above it, so the row's height never changes). The pin and trash show while lifted.
+    The card is one canvas (v1.2.8: its 15 widgets were 15 windows, ~15 ms each to show while
+    scrolling): ``card`` is the canvas, the rest are its items."""
 
-    def __init__(self, app, card, colors, top_gap, bottom_gap, strips, icons, edge=None, title=None):
+    def __init__(self, app, card, colors, body, ring, strips, icons, edge=None, title=None, rise=1):
         self.app, self.card, self.colors = app, card, colors
-        self.top_gap, self.bottom_gap, self.strips = top_gap, bottom_gap, strips
-        self.icons = icons                  # [(label, glyph, colour, colour under the mouse, always shown)]
-        self.edge, self.title = edge, title
+        self.body, self.ring, self.strips = body, ring, strips
+        self.icons = icons                  # [(item, glyph, colour, colour under the mouse, always shown)]
+        self.edge, self.title, self._rise_px = edge, title, rise
         self.level, self.risen, self.icons_shown = 0, False, None
         self.pointed = set()                # the icons under the mouse (it may reach one before the lift)
-        self._painted = None                # the widgets the card's colour goes on (found at first use)
         self._show_icons(False)
-        for label, *_ in icons:
-            label.bind("<Enter>", lambda e, lb=label: self.point(lb, True), add="+")
-            label.bind("<Leave>", lambda e, lb=label: self.point(lb, False), add="+")
+        for item, *_ in icons:
+            card.tag_bind(item, "<Enter>", lambda e, it=item: self.point(it, True), add="+")
+            card.tag_bind(item, "<Leave>", lambda e, it=item: self.point(it, False), add="+")
 
-    def point(self, label, on):
-        (self.pointed.add if on else self.pointed.discard)(label)
-        self._paint_icon(label)
+    def point(self, item, on):
+        (self.pointed.add if on else self.pointed.discard)(item)
+        self._paint_icon(item)
 
-    def _paint_icon(self, label):
-        for lb, glyph, color, hover, always in self.icons:
-            if lb is not label:
+    def _paint_icon(self, item):
+        for it, glyph, color, hover, always in self.icons:
+            if it != item:
                 continue
-            if self.icons_shown or always:
-                paint_glyph(self.app, lb, glyph, hover if lb in self.pointed else color)
-            elif self.app.icons.available:
-                lb.configure(image=_blank_icon(self.app))
-            else:
-                lb.configure(text=" ")
+            try:
+                if (self.icons_shown or always) and self.app.icons.available:
+                    photo = self.app.icons.photo(glyph, hover if it in self.pointed else color,
+                                                 self.app.px(SMALL_ICON_BOX))
+                    self.card.itemconfigure(it, image=photo, state="normal")
+                else:
+                    self.card.itemconfigure(it, state="hidden")
+            except tk.TclError:
+                pass
 
     def _show_icons(self, on):
         if on == self.icons_shown:
             return
         self.icons_shown = on
-        for label, *_ in self.icons:
-            self._paint_icon(label)
-
-    def _widgets(self):
-        if self._painted is None:
-            out = []
-
-            def walk(w):
-                if w.winfo_class() in ("Frame", "Label") and not getattr(w, "keep_bg", False):
-                    out.append(w)
-                for ch in w.winfo_children():
-                    walk(ch)
-            walk(self.card)
-            self._painted = out
-        return self._painted
+        for item, *_ in self.icons:
+            self._paint_icon(item)
 
     def set(self, level):
         level = max(0, min(CARD_LEVELS, level))
         bg, strips = self.colors.ramp[level]
+        cv = self.card
         try:
-            for w in self._widgets():
-                w.configure(bg=bg)
-            if CARD_HOVER == "D":           # the ring comes in with the lift (the fill stays)
-                ring = _mix(self.card, self.colors.rest, self.colors.edge, level / CARD_LEVELS)
-                self.card.configure(highlightbackground=ring, highlightcolor=ring)
+            cv.itemconfigure(self.body, fill=bg)
+            ring = (_mix(cv, self.colors.rest, self.colors.edge, level / CARD_LEVELS)
+                    if CARD_HOVER == "D" else bg)    # (D: the ring comes in with the lift, the fill stays)
+            cv.itemconfigure(self.ring, fill=ring)
             for s, color in zip(self.strips, strips):
-                s.configure(bg=color)
+                cv.itemconfigure(s, fill=color)
             rise = level >= CARD_RISE_AT
             if rise != self.risen:
                 self.risen = rise
-                gap = self.app.px(CARD_GAP)
-                if rise:
-                    self.top_gap.pack_forget()
-                    self.bottom_gap.configure(height=gap + int(self.top_gap.cget("height")))
-                else:
-                    self.top_gap.pack(fill="x", before=self.card)
-                    self.bottom_gap.configure(height=gap)
+                cv.move("lift", 0, -self._rise_px if rise else self._rise_px)
         except tk.TclError:
             return
         self.level = level
@@ -227,6 +213,33 @@ def _blank_icon(app):
         real = app.icons.photo(GLYPH["trash"], "#000000", size)
         made[size] = tk.PhotoImage(master=app.root, width=real.width(), height=real.height())
     return made[size]
+
+
+class _ItemText:
+    """A canvas text item that answers as a label does (cget / configure text and fg): the bin card's
+    "n days left", which the delete step turns into "click again" (BinView._confirm). ``after``: the
+    text right of it, moved along when it changes width."""
+
+    def __init__(self, cv, item, font, after=None):
+        self.cv, self.item, self.font, self.after = cv, item, font, after
+
+    def cget(self, key):
+        return self.cv.itemcget(self.item, {"fg": "fill"}.get(key, key))
+
+    def configure(self, **kw):
+        if "fg" in kw:
+            kw["fill"] = kw.pop("fg")
+        old = font_of(self.cv, self.font).measure(self.cv.itemcget(self.item, "text"))
+        self.cv.itemconfigure(self.item, **kw)
+        if self.after is not None and "text" in kw:
+            self.cv.move(self.after, font_of(self.cv, self.font).measure(kw["text"]) - old, 0)
+    config = configure
+
+    def winfo_exists(self):
+        try:
+            return bool(self.cv.winfo_exists())
+        except tk.TclError:
+            return False
 
 
 class ListView:
@@ -529,8 +542,9 @@ class ListView:
             elif not near and r.widget is not None:
                 self._drop_row(r)
             y += r.height
-        if made:                            # ... and measured together: one layout pass, not one a row
-            self.area.inner.update_idletasks()
+        if made:                            # ... and measured together: one layout pass, not one a row (a
+            if any(r.kind != "card" for r in made):     # card knows its height as it is drawn: none for it)
+                self.area.inner.update_idletasks()
             for r in made:
                 h = r.widget.winfo_reqheight()
                 more = more or h < r.height     # (shorter than guessed: more rows may come near)
@@ -552,10 +566,14 @@ class ListView:
             self._sync_job = self.frame.after(BUILD_AGAIN_MS, self._sync_later)
 
     def _make_row(self, r, y):
-        box = tk.Frame(self.area.inner, bg=self.nw.colors.bg, bd=0)
-        box.place(x=0, y=y, relwidth=1)
-        r.widget = box
-        r.make(box)
+        if r.kind == "card":                # (the card's canvas is the row: v1.2.8)
+            r.widget = r.make(self.area.inner)
+            r.widget.place(x=0, y=y, relwidth=1)
+        else:
+            box = tk.Frame(self.area.inner, bg=self.nw.colors.bg, bd=0)
+            box.place(x=0, y=y, relwidth=1)
+            r.widget = box
+            r.make(box)
         if r.kind == "card" and r.key == self._picked and r.key in self._painters:
             self._painters[r.key](True)
 
@@ -699,128 +717,232 @@ class ListView:
         self.sort_switch = word
 
     def _card(self, note: Note, parent=None):
-        """A memo card (Phase 9, layout B): the title first, up to 3 lines, a quiet footer. No border
-        or band: it rests on the page with a paper-lift shadow, and lifts under the mouse or when
-        picked with the arrow keys (CardLift). The current memo has an edge in its own colour."""
-        px = self.app.px
+        """A memo card (Phase 9, layout B): the title first, one line, a few lines of the memo and a
+        quiet footer. No border or band: it rests on the page with a paper-lift shadow, and lifts under
+        the mouse or when picked with the arrow keys (CardLift). The current memo has an edge in its
+        own colour. All of it on one canvas (v1.2.8, speed: the card was 15 widgets, each a window
+        Windows took ~1 ms to show; scrolling made ~450 cards for 500 memos); its height is known as it
+        is drawn, so the list measures it without a layout pass. Returns the canvas."""
+        px, app = self.app.px, self.app
         c = Colors.of(self.frame, note.color)
         page = self.nw.colors.bg
         k = card_colors(self.frame, note.color, page)
         current = note is self.nw.note
-        shown_elsewhere = (w := self.app.window_for(note.id)) is not None and w is not self.nw
-        width = max(px(120), (self._width or self.nw.pad.width) - px(24))
+        shown_elsewhere = (w := app.window_for(note.id)) is not None and w is not self.nw
+        W = max(px(150), self._width or self.nw.pad.width)
+        cv = tk.Canvas(parent or self.area.inner, bg=page, bd=0, highlightthickness=0, width=W, height=1,
+                       cursor="hand2", takefocus=0)
+        one, ring = px(1), px(1)
+        x0, x1 = px(10), W - px(10)                       # the card (the page's room either side)
+        y0 = one                                          # (a 1 px gap above: it rises into it)
+        ix = x0 + ring + px(8)                            # the text's left ...
+        rx = x1 - ring - px(6)                            # ... and the row's right
+        tw = max(px(40), x1 - ring - px(8) - ix)          # what a line may take
+        ring_item = cv.create_rectangle(x0, y0, x1, y0 + 1, width=0, fill=k.rest, tags=("lift",))
+        body = cv.create_rectangle(x0 + ring, y0 + ring, x1 - ring, y0 + 2, width=0, fill=k.rest, tags=("lift",))
 
-        outer = tk.Frame(parent or self.area.inner, bg=page, bd=0)
-        outer.pack(fill="x", padx=px(10))
-        top_gap = tk.Frame(outer, bg=page, height=px(1), bd=0)
-        top_gap.pack(fill="x")
-        card = tk.Frame(outer, bg=k.rest, bd=0, highlightthickness=px(1) if CARD_HOVER == "D" else 0,
-                        highlightbackground=k.rest, highlightcolor=k.rest)    # (D: the ring's room, unseen at rest)
-        card.pack(fill="x")
-        strips = []
-        for color in k.rest_strips:
-            s = tk.Frame(outer, bg=color, height=px(1), bd=0)
-            s.pack(fill="x")
-            strips.append(s)
-        bottom_gap = tk.Frame(outer, bg=page, height=px(CARD_GAP), bd=0)
-        bottom_gap.pack(fill="x")
-        self.cards[note.id] = (outer, card)
+        def text(x, y, s, font, fill, **kw):
+            item = cv.create_text(x, y + 1, anchor="nw", text=s, font=font, fill=fill, tags=("lift",), **kw)
+            b = cv.bbox(item)                             # (as a label: 1 px above and below its text; the
+            right = x + font_of(cv, font).measure(s)      # next piece where its text ends, not its box)
+            return item, right, (b[3] - b[1] + 2 if b else font_of(cv, font).metrics("linespace") + 2)
 
-        row = tk.Frame(card, bg=k.rest, bd=0)
-        row.pack(fill="x", padx=(px(8), px(6)), pady=(px(6), 0))
-        headed = note.style == "header" and note.header.strip()
-        font = (note.font_family, 10, "bold")
-        room = width - px(16) - 2 * (px(SMALL_ICON_BOX) + 2 * px(CARD_ICON_PAD)) - px(CARD_ICON_GAP)
-        text = note.header.strip() if headed else memo_title(note)
-        empty = not headed and note.title == EMPTY_TITLE         # "(빈 메모)": in the muted ink, not a title
-        title = tk.Label(row, text=self._fit_line(text, font, room), bg=k.rest, fg=k.muted if empty else k.fg,
-                         anchor="w",
-                         font=font, bd=0, padx=0)
-        if self.selecting:                  # select mode: a round check before the title (its row's height kept)
-            check = tk.Canvas(row, width=px(16), height=px(16), bd=0, highlightthickness=0, bg=k.rest)
-            check.pack(side="left", padx=(0, px(6)))     # (packed first: before the title)
-            check._k = k
-            self.checks[note.id] = check
+        # the title row: [select tick] title ... pin trash
+        icon = px(SMALL_ICON_BOX)
+        top = y0 + ring + px(6)
+        title_font = (note.font_family, 10, "bold")
+        row_h = max(font_of(cv, title_font).metrics("linespace") + 2, icon)
+        tx = ix
+        if self.selecting:                  # select mode: a round tick before the title
+            s = px(16)
+            row_h = max(row_h, s)
+            tick = cv.create_image(ix + s // 2, top + row_h // 2, tags=("lift",))
+            self.checks[note.id] = SimpleNamespace(cv=cv, item=tick, k=k, size=s)
             self._draw_check(note.id)
-        title.pack(side="left", fill="x", expand=True)
-        self.card_preview(card, note, c, width, title=False, bg=k.rest, muted=k.muted)
+            tx = ix + s + px(6)
+        trash_x = rx - icon
+        pin_x = trash_x - px(CARD_ICON_GAP) - icon
+        room = rx - tx - 2 * (icon + 2 * px(CARD_ICON_PAD)) - px(CARD_ICON_GAP) + px(8)
+        headed = note.style == "header" and note.header.strip()
+        label = note.header.strip() if headed else memo_title(note)
+        empty = not headed and note.title == EMPTY_TITLE         # "(빈 메모)": in the muted ink, not a title
+        title, _r, th = text(tx, top + (row_h - (font_of(cv, title_font).metrics("linespace") + 2)) // 2,
+                             self._fit_line(label, title_font, room), title_font, k.muted if empty else k.fg)
+        iy = top + (row_h - icon) // 2
+        trash = cv.create_image(trash_x, iy, anchor="nw", tags=("lift", "trash"))
+        pin = cv.create_image(pin_x, iy, anchor="nw", tags=("lift", "pin"))
+        y = top + row_h
 
-        foot = tk.Frame(card, bg=k.rest, bd=0)
-        foot.pack(fill="x", padx=px(8), pady=(px(3), px(7)))
+        # the memo: its pictures, then its first lines (done to-dos struck), then where a search found it
+        if note.style == "image" and note.images:
+            y = self._card_pictures(cv, note, c, ix, y + px(2), tw)
+        lines = note.preview_lines(4)
+        if lines and not headed:            # no header: the first line is the title
+            lines.pop(0)
+        for i, line in enumerate(lines[:3]):
+            done = line.startswith("☑")
+            font = (note.font_family, 9, "overstrike") if done else (note.font_family, 9)
+            _it, _r, h = text(ix + 1, y + (px(2) if i == 0 else 0), line, font, k.muted if done else c.fg,
+                              width=tw - 1)           # (+1: a label's own 1 px pad, as the lines were)
+            y += (px(2) if i == 0 else 0) + h
+        query = self.search.get().strip()
+        if query:
+            y = self._card_match(cv, note, c, query, ix, y + px(3), tw)
+
+        # the footer: (current / open in another window ·) its day
+        y += px(3)
         small = (UI_FONT, 9)
+        fx = ix
         if current:
-            tk.Label(foot, text=tr("current"), bg=k.rest, fg=k.label, font=(UI_BOLD, 9, "bold"),
-                     bd=0, padx=0).pack(side="left")
-            tk.Label(foot, text=" · ", bg=k.rest, fg=k.muted, font=small, bd=0, padx=0).pack(side="left")
+            _it, fx, fh = text(fx, y, tr("current"), (UI_BOLD, 9, "bold"), k.label)
+            _it, fx, fh = text(fx, y, " · ", small, k.muted)
         elif shown_elsewhere:
-            there = tk.Label(foot, bg=k.rest, bd=0)
-            paint_glyph(self.app, there, GLYPH["open_window"], k.muted)
-            there.pack(side="left", padx=(0, px(3)))
-            tk.Label(foot, text=tr("open_elsewhere"), bg=k.rest, fg=k.muted, font=small,
-                     bd=0, padx=0).pack(side="left")
-            tk.Label(foot, text=" · ", bg=k.rest, fg=k.muted, font=small, bd=0, padx=0).pack(side="left")
-        tk.Label(foot, text=_span_label(note), bg=k.rest, fg=k.muted, font=small, bd=0, padx=0).pack(side="left")
-
+            fh = font_of(cv, small).metrics("linespace") + 2
+            if app.icons.available:
+                cv.create_image(fx, y + (fh - icon) // 2, anchor="nw", tags=("lift",),
+                                image=app.icons.photo(GLYPH["open_window"], k.muted, icon))
+                fx += icon + px(3)
+            _it, fx, fh = text(fx, y, tr("open_elsewhere"), small, k.muted)
+            _it, fx, fh = text(fx, y, " · ", small, k.muted)
+        _it, fx, fh = text(fx, y, _span_label(note), small, k.muted)
+        bottom = y + fh + px(7) + ring                    # the card's bottom
+        cv.coords(ring_item, x0, y0, x1, bottom)
+        cv.coords(body, x0 + ring, y0 + ring, x1 - ring, bottom - ring)
         edge = None
         if current:                         # a mid tone of its own colour, not ink (picked 2026-11-28)
-            edge = tk.Frame(card, bg=k.edge, bd=0)
-            edge.keep_bg = True
-            edge.place(x=0, y=0, width=px(3), relheight=1)
+            edge = cv.create_rectangle(x0 + ring, y0 + ring, x0 + ring + px(3), bottom - ring, width=0,
+                                       fill=k.edge, tags=("lift",))
+            cv.tag_raise(edge, body)
+        strips = [cv.create_rectangle(x0, bottom + i * one, x1, bottom + (i + 1) * one, width=0, fill=color,
+                                      tags=("lift",)) for i, color in enumerate(k.rest_strips)]
+        cv.configure(height=bottom + len(strips) * one + px(CARD_GAP))
+        self.cards[note.id] = (cv, cv)
+        self.bin_icons[cv] = trash
+        self.pin_icons[note.id] = pin
+
+        icons = [(trash, GLYPH["trash"], k.muted, readable(self.frame, c.danger, k.lit, MARK_CONTRAST), False)]
+        if self.app.prefs.pin_limit or note.pinned:
+            icons.append((pin, GLYPH["pinned" if note.pinned else "pin"], k.fg if note.pinned else k.muted,
+                          k.fg, note.pinned))
+        else:
+            cv.itemconfigure(pin, state="hidden")
+        lifts = cv.lifts = CardLift(app, cv, k, body, ring_item, strips, icons, edge=edge, title=title, rise=one)
 
         state = {"hover": False}
 
         def lift(fade=True):
-            card.lifts.to(CARD_LEVELS if state["hover"] or self._picked == note.id else 0, fade)
+            lifts.to(CARD_LEVELS if state["hover"] or self._picked == note.id else 0, fade)
 
         def hover(on):
             state["hover"] = on
             lift()
             if on:
-                self._rest_on(note, outer)
+                self._rest_on(note, cv)
             else:
                 self._left_card()
 
-        def leave(event):
-            under = outer.winfo_containing(event.x_root, event.y_root)
-            if under is None or not str(under).startswith(str(outer)):
-                hover(False)
+        def click(event):
+            item = cv.find_withtag("current")
+            item = item[0] if item else None
+            if item == trash:
+                if lifts.icons_shown:
+                    self.nw.trash_note(note)
+            elif item == pin and (lifts.icons_shown or note.pinned):
+                self.toggle_pin(note)
+            elif item not in (trash, pin):
+                self.card_click(note, shift=bool(event.state & 0x1))
 
-        _bind_tree(outer, "<ButtonRelease-1>", lambda e, n=note: self.card_click(n, shift=bool(e.state & 0x1)))
-        _bind_tree(outer, "<Button-3>", lambda e, n=note: self._card_menu(e, n))
-        _bind_tree(outer, "<Enter>", lambda e: hover(True))
-        _bind_tree(outer, "<Leave>", leave)
-        for w in [outer, *outer.winfo_children()]:
-            w.configure(cursor="hand2")
+        cv.bind("<Enter>", lambda e: hover(True))
+        cv.bind("<Leave>", lambda e: hover(False))
+        cv.bind("<ButtonRelease-1>", click)
+        cv.bind("<Button-3>", lambda e, n=note: self._card_menu(e, n))
+        tip = Tooltip(cv, "")               # (the icons' tips, under each icon: the card has none of its own)
+        for item, key in ((trash, "tip_card_trash"), (pin, "tip_card_unpin" if note.pinned else "tip_card_pin")):
+            def tip_on(e, item=item, key=key):
+                b = cv.bbox(item)
+                if b and cv.itemcget(item, "state") != "hidden":
+                    tip.text = tr(key)
+                    tip.box = lambda b=b: (cv.winfo_rootx() + b[0], cv.winfo_rooty() + b[1], b[2] - b[0], b[3] - b[1])
+                    tip._schedule()
 
-        # made after the card's bindings, so clicking the bin or the pin does not open the memo
-        icons = []
-        trash = tk.Label(row, bg=k.rest, cursor="hand2", padx=px(CARD_ICON_PAD), bd=0)
-        trash.pack(side="right", before=title)
-        danger = readable(self.frame, c.danger, k.lit, MARK_CONTRAST)
-        trash.bind("<ButtonRelease-1>", lambda e, n=note: card.lifts.icons_shown and self.nw.trash_note(n))
-        Tooltip(trash, tr("tip_card_trash"))
-        self.bin_icons[outer] = trash
-        icons.append((trash, GLYPH["trash"], k.muted, danger, False))
-
-        glyph = GLYPH["pinned" if note.pinned else "pin"]
-        pin = tk.Label(row, bg=k.rest, cursor="hand2", padx=px(CARD_ICON_PAD), bd=0)
-        pin_rest = k.fg if note.pinned else k.muted
-        if self.app.prefs.pin_limit or note.pinned:
-            pin.pack(side="right", after=trash, padx=(0, px(CARD_ICON_GAP)))    # (packed after: left of the trash)
-            icons.append((pin, glyph, pin_rest, k.fg, note.pinned))
-        pin.bind("<ButtonRelease-1>", lambda e, n=note: (card.lifts.icons_shown or n.pinned) and self.toggle_pin(n))
-        Tooltip(pin, tr("tip_card_unpin" if note.pinned else "tip_card_pin"))
-        self.pin_icons[note.id] = pin
-
-        card.lifts = CardLift(self.app, card, k, top_gap, bottom_gap, strips, icons, edge=edge, title=title)
+            def tip_off(e):
+                tip.hide()
+                tip.text, tip.box = "", None
+            cv.tag_bind(item, "<Enter>", tip_on, add="+")
+            cv.tag_bind(item, "<Leave>", tip_off, add="+")
 
         def picked(on):                     # picked with the arrow keys: the same lift as the mouse
             if on is None:                  # (None: the list was left and is shown again; at rest)
                 state["hover"] = False
-                card.lifts.to(0, False)
+                lifts.to(0, False)
                 return
             lift()
         self._painters[note.id] = picked
+        return cv
+
+    def _card_pictures(self, cv, note, c, x, y, width):
+        """One picture fills the card's width; several sit side by side, then "+N". Returns the bottom."""
+        px = self.app.px
+        box = (width, px(70)) if len(note.images) == 1 else (px(64), px(52))
+        used, tallest = 0, 0
+        photos = cv.__dict__.setdefault("_photos", [])
+        for i, name in enumerate(note.images):
+            thumb = self._thumb(name, box)
+            if thumb is None:
+                continue
+            if used + thumb.width() > width:
+                more = cv.create_text(x + used + px(2), y + 1, anchor="nw", text=f"+{len(note.images) - i}",
+                                      fill=c.muted_text, font=(UI_BOLD, 9, "bold"), tags=("lift",))
+                b = cv.bbox(more)
+                tallest = max(tallest, (b[3] - b[1] + 2) if b else 0)
+                break
+            photos.append(thumb)            # (held by the canvas: let go of with the card)
+            cv.create_image(x + used, y, anchor="nw", image=thumb, tags=("lift",))
+            used += thumb.width() + px(4)
+            tallest = max(tallest, thumb.height())
+        return y + tallest
+
+    def _card_match(self, cv, note, c, query, x, y, width):
+        """Searching: the line where the words were found, the found part marked like a highlighter,
+        so it is clear why the memo is in the results. Returns the bottom."""
+        px = self.app.px
+        found = next((ln for ln in note.search_text.splitlines() if query.casefold() in ln.casefold()), None)
+        if found is None:
+            return y - px(3)
+        found = found.strip()
+        at = found.casefold().index(query.casefold())
+        before, hit, after = found[:at], found[at:at + len(query)], found[at + len(query):]
+        plain, bold = (note.font_family, 9), (note.font_family, 9, "bold")
+        f, fb = font_of(cv, plain), font_of(cv, bold)
+        room = max(px(40), width - fb.measure(hit) - px(4))
+
+        def cut_left(s, limit):                     # "…end of the text before"
+            if f.measure(s) <= limit:
+                return s
+            while s and f.measure("…" + s) > limit:
+                s = s[1:]
+            return "…" + s
+
+        def cut_right(s, limit):                    # "start of the text after…"
+            if f.measure(s) <= limit:
+                return s
+            while s and f.measure(s + "…") > limit:
+                s = s[:-1]
+            return s + "…"
+        before = cut_left(before, room // 2)
+        after = cut_right(after, room - f.measure(before))
+        h = f.metrics("linespace") + 2
+        mark = _mix(self.frame, Colors.of(self.frame, note.color).bg, "#FFD233", 0.75)   # a yellow highlighter
+        fx = x
+        for s, font, marked in ((before, plain, False), (hit, bold, True), (after, plain, False)):
+            if not s:
+                continue
+            w = font_of(cv, font).measure(s)
+            if marked:
+                cv.create_rectangle(fx, y, fx + w, y + h, width=0, fill=mark, tags=("lift",))
+            cv.create_text(fx, y + 1, anchor="nw", text=s, font=font, fill=c.fg, tags=("lift",))
+            fx += w
+        return y + h
 
     def _fit_line(self, text, font, room):
         """``text`` on one line, cut with "…" to fit ``room`` px."""
@@ -951,91 +1073,6 @@ class ListView:
         self.hide_preview()
         self.area.wheel(event)
 
-    def card_preview(self, card, note, c, width, title=True, bg=None, muted=None):
-        """Header, pictures and the first lines of a memo, inside a card. ``title`` False: the card
-        shows the title itself (the list). Done to-dos are dimmed and struck, as in the note."""
-        px = self.app.px
-        bg, muted = bg or c.bg, muted or c.muted
-        headed = note.style == "header" and note.header.strip()
-        if headed and title:
-            tk.Label(card, text=note.header.strip(), bg=bg, fg=c.fg, anchor="w", justify="left",
-                     wraplength=width, font=(note.font_family, 10, "bold")).pack(fill="x", padx=px(8))
-        if note.style == "image" and note.images:
-            self._pictures(card, note, c, width, bg)
-        lines = note.preview_lines(4)
-        if lines and not headed:            # no header: the first line reads as the title
-            first = lines.pop(0)
-            if title:
-                tk.Label(card, text=first, bg=bg, fg=c.fg, anchor="w", justify="left",
-                         wraplength=width, font=(note.font_family, 10, "bold")).pack(fill="x", padx=px(8))
-        for i, line in enumerate(lines[:4 if headed and title else 3]):    # (the bin: a header and 4 lines)
-            done = line.startswith("☑")
-            tk.Label(card, text=line, bg=bg, fg=muted if done else c.fg, anchor="w", justify="left",
-                     wraplength=width, bd=0,
-                     font=(note.font_family, 9, "overstrike") if done else (note.font_family, 9)
-                     ).pack(fill="x", padx=px(8), pady=(px(2) if i == 0 else 0, 0))
-        query = self.search.get().strip()
-        if query:
-            self._match_line(card, note, c, query, width, bg)
-
-    def _match_line(self, card, note, c, query, width, bg=None):
-        """Searching: the line where the words were found, the found part marked like a
-        highlighter, so it is clear why the memo is in the results."""
-        px = self.app.px
-        bg = bg or c.bg
-        found = next((ln for ln in note.search_text.splitlines() if query.casefold() in ln.casefold()), None)
-        if found is None:
-            return
-        found = found.strip()
-        at = found.casefold().index(query.casefold())
-        before, hit, after = found[:at], found[at:at + len(query)], found[at + len(query):]
-        font = tkfont.Font(self.frame, font=(note.font_family, 9))
-        room = max(px(40), width - font.measure(hit) - px(4))
-        def cut_left(s, limit):                     # "…end of the text before"
-            if font.measure(s) <= limit:
-                return s
-            while s and font.measure("…" + s) > limit:
-                s = s[1:]
-            return "…" + s
-
-        def cut_right(s, limit):                    # "start of the text after…"
-            if font.measure(s) <= limit:
-                return s
-            while s and font.measure(s + "…") > limit:
-                s = s[:-1]
-            return s + "…"
-        before = cut_left(before, room // 2)         # one line: both sides cut with "…" to fit
-        after = cut_right(after, room - font.measure(before))
-        row = tk.Frame(card, bg=bg, bd=0)
-        row.pack(fill="x", padx=px(8), pady=(px(3), 0))
-        mark = _mix(self.frame, bg, "#FFD233", 0.75)      # a yellow highlighter on the memo's color
-        for text, color, weight in ((before, bg, "normal"), (hit, mark, "bold"), (after, bg, "normal")):
-            if text:
-                lbl = tk.Label(row, text=text, bg=color, fg=c.fg, bd=0, padx=0, font=(note.font_family, 9, weight))
-                lbl.pack(side="left")
-                lbl.keep_bg = color is mark            # the highlighter stays when the card is lit
-
-    def _pictures(self, card, note, c, width, bg=None):
-        """One picture fills the card's width; several sit side by side, then "+N"."""
-        px = self.app.px
-        bg = bg or c.bg
-        row = tk.Frame(card, bg=bg)
-        row.pack(fill="x", padx=px(8), pady=(px(2), 0))
-        box = (width, px(70)) if len(note.images) == 1 else (px(64), px(52))
-        used = 0
-        for i, name in enumerate(note.images):
-            thumb = self._thumb(name, box)
-            if thumb is None:
-                continue
-            if used and used + thumb.width() > width:
-                tk.Label(row, text=f"+{len(note.images) - i}", bg=bg, fg=c.muted_text,
-                         font=(UI_BOLD, 9, "bold")).pack(side="left", padx=px(2))
-                break
-            pic = tk.Label(row, image=thumb, bg=bg, bd=0)
-            pic.image = thumb               # (held by its label: let go of with the card)
-            pic.pack(side="left", padx=(0, px(4)))
-            used += thumb.width() + px(4)
-
     def _thumb(self, name, box):
         return self.app.picture(name, box)
 
@@ -1150,17 +1187,16 @@ class ListView:
         self.select_trash.configure(cursor="hand2" if n else "")
 
     def _draw_check(self, note_id):
-        cv = self.checks.get(note_id)
-        if cv is None:
+        tick = self.checks.get(note_id)
+        if tick is None:
             return
         try:
-            k, s = cv._k, int(cv.cget("width"))
-            cv.delete("all")
+            k, s, cv = tick.k, tick.size, tick.cv
             on = note_id in self.ticked
             ring = readable(cv, k.muted, k.rest, MARK_CONTRAST)
-            cv._photo = dot_photo(self.app, k.fg if on else k.rest, k.fg if on else ring, s, self.app.px(1),
-                                  k.rest if on else None)          # (smooth: no jagged oval)
-            cv.create_image(s // 2, s // 2, image=cv._photo)
+            tick.photo = dot_photo(self.app, k.fg if on else k.rest, k.fg if on else ring, s, self.app.px(1),
+                                   k.rest if on else None)          # (smooth: no jagged oval)
+            cv.itemconfigure(tick.item, image=tick.photo)
         except tk.TclError:
             self.checks.pop(note_id, None)
 
@@ -1939,7 +1975,7 @@ class BinView:
         self._disarm_all()
         for child in self.area.inner.winfo_children():
             child.destroy()
-        self.buttons = {}
+        self.buttons, self.cards = {}, {}     # (note id -> its card's canvas)
         notes = self.memos()
         self._order = [n.id for n in notes]
         self.notices = {}
@@ -1964,69 +2000,99 @@ class BinView:
     def _card(self, note):
         """A memo in the bin, drawn as the list's cards are (v1.2.6, item 12): the title first, a few
         lines, then a quiet "n days left · date"; the paper lift, and restore and delete for good as
-        icons that show under the mouse."""
-        px = self.app.px
+        icons that show under the mouse. One canvas, as the list's (v1.2.8)."""
+        px, app = self.app.px, self.app
         c = Colors.of(self.frame, note.color)
         page = self.nw.colors.bg
         k = card_colors(self.frame, note.color, page)
         avail = self.area.canvas.winfo_width()
         if avail <= 1:                  # page not shown yet: use the window's width
             avail = (self.nw.win.winfo_width() if self.nw.win.winfo_width() > 1 else self.nw.pad.width) - 2
-        width = max(px(120), avail - px(24))
-        outer = tk.Frame(self.area.inner, bg=page, bd=0)
-        outer.pack(fill="x", padx=px(10))
-        top_gap = tk.Frame(outer, bg=page, height=px(1), bd=0)
-        top_gap.pack(fill="x")
-        card = tk.Frame(outer, bg=k.rest, bd=0, highlightthickness=px(1) if CARD_HOVER == "D" else 0,
-                        highlightbackground=k.rest, highlightcolor=k.rest)
-        card.pack(fill="x")
-        strips = []
-        for color in k.rest_strips:
-            s = tk.Frame(outer, bg=color, height=px(1), bd=0)
-            s.pack(fill="x")
-            strips.append(s)
-        bottom_gap = tk.Frame(outer, bg=page, height=px(CARD_GAP), bd=0)
-        bottom_gap.pack(fill="x")
-
-        row = tk.Frame(card, bg=k.rest, bd=0)
-        row.pack(fill="x", padx=(px(8), px(6)), pady=(px(6), 0))
-        headed = note.style == "header" and note.header.strip()
-        font = (note.font_family, 10, "bold")
+        W = max(px(150), avail)
         lv = self.nw.list_view
-        room = width - px(16) - 2 * (px(SMALL_ICON_BOX) + 2 * px(CARD_ICON_PAD)) - px(CARD_ICON_GAP)
-        empty = not headed and note.title == EMPTY_TITLE
-        title = tk.Label(row, text=lv._fit_line(note.header.strip() if headed else memo_title(note), font, room),
-                         bg=k.rest, fg=k.muted if empty else k.fg, anchor="w", font=font, bd=0, padx=0)
-        title.pack(side="left", fill="x", expand=True)
-        lv.card_preview(card, note, c, width, title=False, bg=k.rest, muted=k.muted)
-        foot = tk.Frame(card, bg=k.rest, bd=0)
-        foot.pack(fill="x", padx=px(8), pady=(px(3), px(7)))
-        small = (UI_FONT, 9)
-        left = tk.Label(foot, text=self.time_left(note), bg=k.rest, fg=k.muted, font=small, bd=0, padx=0)
-        left.pack(side="left")
-        self.notices[note.id] = left
-        tk.Label(foot, text=" · " + _span_label(note), bg=k.rest, fg=k.muted, font=small, bd=0,
-                 padx=0).pack(side="left")
+        cv = tk.Canvas(self.area.inner, bg=page, bd=0, highlightthickness=0, width=W, height=1, takefocus=0)
+        cv.pack(fill="x")
+        one, ring = px(1), px(1)
+        x0, x1, y0 = px(10), W - px(10), one
+        ix, rx = x0 + ring + px(8), x1 - ring - px(6)
+        tw = max(px(40), x1 - ring - px(8) - ix)
+        ring_item = cv.create_rectangle(x0, y0, x1, y0 + 1, width=0, fill=k.rest, tags=("lift",))
+        body = cv.create_rectangle(x0 + ring, y0 + ring, x1 - ring, y0 + 2, width=0, fill=k.rest, tags=("lift",))
 
-        delete = tk.Label(row, bg=k.rest, cursor="hand2", padx=px(CARD_ICON_PAD), bd=0)
-        delete.pack(side="right", before=title)
-        restore = tk.Label(row, bg=k.rest, cursor="hand2", padx=px(CARD_ICON_PAD), bd=0)
-        restore.pack(side="right", after=delete, padx=(0, px(CARD_ICON_GAP)))
-        delete.bind("<ButtonRelease-1>", lambda e, n=note: self.delete_forever(n))
-        restore.bind("<ButtonRelease-1>", lambda e, n=note: self.restore(n))
-        Tooltip(delete, tr("delete_forever"))
-        Tooltip(restore, tr("restore"))
+        def text(x, y, s, font, fill, **kw):
+            item = cv.create_text(x, y + 1, anchor="nw", text=s, font=font, fill=fill, tags=("lift",), **kw)
+            b = cv.bbox(item)
+            return item, x + font_of(cv, font).measure(s), (b[3] - b[1] + 2 if b else
+                                                             font_of(cv, font).metrics("linespace") + 2)
+        icon = px(SMALL_ICON_BOX)
+        top = y0 + ring + px(6)
+        title_font = (note.font_family, 10, "bold")
+        row_h = max(font_of(cv, title_font).metrics("linespace") + 2, icon)
+        delete_x = rx - icon
+        restore_x = delete_x - px(CARD_ICON_GAP) - icon
+        room = rx - ix - 2 * (icon + 2 * px(CARD_ICON_PAD)) - px(CARD_ICON_GAP) + px(8)
+        headed = note.style == "header" and note.header.strip()
+        empty = not headed and note.title == EMPTY_TITLE
+        title, _r, _h = text(ix, top, lv._fit_line(note.header.strip() if headed else memo_title(note), title_font,
+                                                   room), title_font, k.muted if empty else k.fg)
+        iy = top + (row_h - icon) // 2
+        delete = cv.create_image(delete_x, iy, anchor="nw", tags=("lift",))
+        restore = cv.create_image(restore_x, iy, anchor="nw", tags=("lift",))
+        y = top + row_h
+        if note.style == "image" and note.images:
+            y = lv._card_pictures(cv, note, c, ix, y + px(2), tw)
+        lines = note.preview_lines(4)
+        if lines and not headed:
+            lines.pop(0)
+        for i, line in enumerate(lines[:3]):
+            done = line.startswith("☑")
+            font = (note.font_family, 9, "overstrike") if done else (note.font_family, 9)
+            _it, _r, h = text(ix + 1, y + (px(2) if i == 0 else 0), line, font, k.muted if done else c.fg,
+                              width=tw - 1)
+            y += (px(2) if i == 0 else 0) + h
+        y += px(3)
+        small = (UI_FONT, 9)
+        left, fx, fh = text(ix, y, self.time_left(note), small, k.muted)
+        since, _fx, _fh = text(fx, y, " · " + _span_label(note), small, k.muted)
+        self.notices[note.id] = _ItemText(cv, left, small, after=since)
+        bottom = y + fh + px(7) + ring
+        cv.coords(ring_item, x0, y0, x1, bottom)
+        cv.coords(body, x0 + ring, y0 + ring, x1 - ring, bottom - ring)
+        strips = [cv.create_rectangle(x0, bottom + i * one, x1, bottom + (i + 1) * one, width=0, fill=color,
+                                      tags=("lift",)) for i, color in enumerate(k.rest_strips)]
+        cv.configure(height=bottom + len(strips) * one + px(CARD_GAP))
         danger = readable(self.frame, c.danger, k.lit, MARK_CONTRAST)
         icons = [(delete, GLYPH["trash"], k.muted, danger, False), (restore, GLYPH["restore"], k.muted, k.fg, False)]
-        card.lifts = CardLift(self.app, card, k, top_gap, bottom_gap, strips, icons, title=title)
+        lifts = cv.lifts = CardLift(app, cv, k, body, ring_item, strips, icons, title=title, rise=one)
 
-        def leave(event):
-            under = outer.winfo_containing(event.x_root, event.y_root)
-            if under is None or not str(under).startswith(str(outer)):
-                card.lifts.to(0)
-        _bind_tree(outer, "<Enter>", lambda e: card.lifts.to(CARD_LEVELS))
-        _bind_tree(outer, "<Leave>", leave)
+        def click(event):
+            item = cv.find_withtag("current")
+            item = item[0] if item else None
+            if item == delete and lifts.icons_shown:
+                self.delete_forever(note)
+            elif item == restore and lifts.icons_shown:
+                self.restore(note)
+        cv.bind("<Enter>", lambda e: lifts.to(CARD_LEVELS))
+        cv.bind("<Leave>", lambda e: lifts.to(0))
+        cv.bind("<ButtonRelease-1>", click)
+        tip = Tooltip(cv, "")
+        for item, key in ((delete, "delete_forever"), (restore, "restore")):
+            def tip_on(e, item=item, key=key):
+                b = cv.bbox(item)
+                if b and cv.itemcget(item, "state") != "hidden":
+                    tip.text = tr(key)
+                    tip.box = lambda b=b: (cv.winfo_rootx() + b[0], cv.winfo_rooty() + b[1], b[2] - b[0], b[3] - b[1])
+                    tip._schedule()
+
+            def tip_off(e):
+                tip.hide()
+                tip.text, tip.box = "", None
+            cv.tag_bind(item, "<Enter>", tip_on, add="+")
+            cv.tag_bind(item, "<Leave>", tip_off, add="+")
+            cv.tag_bind(item, "<Enter>", lambda e: cv.configure(cursor="hand2"), add="+")
+            cv.tag_bind(item, "<Leave>", lambda e: cv.configure(cursor=""), add="+")
         self.buttons[note.id] = (restore, delete)
+        self.cards[note.id] = cv
 
     def restore(self, note):
         self.app.restore_note(note.id)

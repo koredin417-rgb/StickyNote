@@ -628,6 +628,7 @@ class Tooltip:
 
     def __init__(self, widget, text):
         self.widget, self.text, self.tip, self.job = widget, text, None, None
+        self.box = None                     # (x, y, w, h) on the screen it stands under, else its widget
         self._photo = None
         widget.bind("<Enter>", self._schedule, add="+")
         widget.bind("<Leave>", self.hide, add="+")
@@ -671,11 +672,12 @@ class Tooltip:
         self._photo = ImageTk.PhotoImage(_rounded_card(width, height, px(7), c.bg, c.border), master=tip)
         cv.configure(width=width, height=height)
         cv.tag_lower(cv.create_image(0, 0, anchor="nw", image=self._photo))
-        x0, y0 = w.winfo_rootx(), w.winfo_rooty()
+        x0, y0, ww, wh = (self.box() if callable(self.box) else
+                          (w.winfo_rootx(), w.winfo_rooty(), w.winfo_width(), w.winfo_height()))
         # a pop-up takes no space but stays on its widget's screen (S1)
-        area = app.area_of((x0, y0, x0 + w.winfo_width(), y0 + w.winfo_height())) if app is not None else None
-        x = x0 + w.winfo_width() // 2 - width // 2
-        y = y0 + w.winfo_height() + px(6)
+        area = app.area_of((x0, y0, x0 + ww, y0 + wh)) if app is not None else None
+        x = x0 + ww // 2 - width // 2
+        y = y0 + wh + px(6)
         if area is not None:
             x = min(max(x, area[0] + 4), area[2] - width - 4)
             if y + height > area[3]:
