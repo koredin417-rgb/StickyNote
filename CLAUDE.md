@@ -15,7 +15,9 @@ tests in `tests/`, tools in `tools/`. Run Python with the bundled runtime:
   `-p "test_x.py"` for one file, `-k name` to filter, `--script path args` for a capture script.
   The suite runs in parallel on `-j N` hidden desktops (default 4): the files wait in a queue,
   longest first by the last run's times (`tools/.test_times.json`), each desktop takes the next
-  when free, and the results merge into one report; `-j 1` is the old single run. Files that use
+  when free, and the results merge into one report; `-j 1` is the old single run. A few files
+  that fail are run once more alone (the report names them: "passed" there means it failed only
+  with several desktops at once; `--no-rerun` to see the first results). Files that use
   something shared by every desktop (the clipboard) run together: add them to `TOGETHER` in the
   runner.
 - The full suite takes ~6 minutes: post a progress bar with an ETA in the chat while it runs

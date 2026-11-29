@@ -8,7 +8,9 @@
   from the last run, and each desktop takes the next one when it is free; the results merge into
   one report (every per-test line, every traceback, the usual `Ran N tests` and `OK` / `FAILED`
   lines). The full suite takes about 5 minutes instead of 20. A failing file does not stop the
-  others; `-j 1` runs it the old way.
+  others. A few files that fail are run once more alone on one desktop (several at once can
+  starve a motion test of a frame), and the report says which passed then and which failed
+  again; `--no-rerun` leaves that out, `-j 1` runs the suite the old way.
 
 ## 1.2.7 — 2026-11-29
 
