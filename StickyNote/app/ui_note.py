@@ -654,7 +654,6 @@ class NoteWindow:
 
     def show_settings(self):
         self.sync_from_widgets()
-        self.settings_view.sync()
         folded = self.pad.collapsed
         grow = not self._wide and (folded or self._settings_box() is not None)
         early = grow and not folded and not self.rolling and not self.app.motion.drives(self.pad.id)
@@ -676,6 +675,8 @@ class NoteWindow:
                     self.win.geometry(f"{w}x{h}+{x}+{y}")   # there, not the place; the place asked again)
                 except tk.TclError:
                     cover = None
+        self.settings_view.sync()           # (made now, the first time: ~200 ms; growing, under the card, which is
+                                            # up first: the note answers the click at once, v1.2.8)
         self._show_view("settings", animate=not grow)      # (growing: no slide over the old size)
         self.settings_view.reset()
         if cover is not None:               # once Settings is laid out and drawn under it (Tk's idle pass, not
@@ -3370,10 +3371,12 @@ class NoteWindow:
             for o, (l, t, r, b) in self._resize_group:  # those in its row or column will change size: their
                 if min(r, a1) - max(l, a0) > 0 or min(b, b1) - max(t, b0) > 0:     # pictures go in now, at
                     o.freeze()              # the press, where nothing moves yet (not at the first frame)
-        elif self.view != "home" and not self.pad.collapsed:
-            self.freeze()                   # a page alone (the list's cards, Settings' rows): its widgets laid
-                                            # out again at every step lagged (the user, v1.2.7); its picture
-                                            # stands in, and it is laid out once, at the release
+        elif not self.pad.collapsed:
+            self.freeze()                   # alone too: Tk laid the note's ~70 widgets out again at every step,
+                                            # a frame's time on its own (measured, v1.2.8: ~28 ms a step); its
+                                            # picture stands in, and it is laid out once, at the release
+            if self._cover is not None and self._resize_solo:
+                self._room_to_grow()
 
     def _resize_move(self, event):
         """The pointer moved: noted, and applied once at the next display frame (_apply_resize)."""
@@ -3403,7 +3406,10 @@ class NoteWindow:
                 w, h = w0 + dw, h0 + dh
             if getattr(self, "_resize_solo", False):
                 w, h = self._follow_live(a0, b0, w, h)
-            self._place(self, a0, b0, w, h)
+            if self._cover is not None:     # (frozen: shown through a region, the window not resized at
+                self.clip_to(a0, b0, w, h)  # every step: no black edge as it grows, B3)
+            else:
+                self._place(self, a0, b0, w, h)
             boxes = [(a0, b0, a0 + w, b0 + h)]
             self._now[self.pad.id] = boxes[0]
             for o, (l, t, r, b) in group:
@@ -3634,6 +3640,19 @@ class NoteWindow:
                  else box(self.btn_close)[0] if self.btn_close.winfo_ismapped() else fw)
         more = box(self.btn_more)[1] if rail else fh
         grip = box(self.grip) if self.grip.winfo_ismapped() else (fw, fh, fw, fh)
+        page_rgb = tuple(v // 257 for v in self.win.winfo_rgb(self.colors.bg))
+        if e == 0:                          # (the shot's corners: black on the screen outside DWM's rounding)
+            r = self.app.px(8) + 1
+            rail_img = fill_corners(img.copy(), r, tuple(v // 257 for v in self.win.winfo_rgb(self.rail.cget("bg"))))
+            img = fill_corners(img.copy(), r, page_rgb)
+        else:
+            rail_img = img
+        if grip[2] > grip[0]:               # (the grip has a piece of its own: not in the text's, where it
+            img = img.copy()                # stayed mid-note as the note grew)
+            grip_pic = img.crop(grip)
+            ImageDraw.Draw(img).rectangle((grip[0], grip[1], grip[2] - 1, grip[3] - 1), fill=page_rgb)
+        else:
+            grip_pic = None
         cover = tk.Canvas(self.win, bd=0, highlightthickness=0, bg=self.colors.bg)
         bars = []
         if rail:
@@ -3641,16 +3660,18 @@ class NoteWindow:
                          lambda W, H: (0, 0, rail, H)))
         photos, pieces = [], []
 
-        def piece(crop, where, tag=()):
+        def piece(crop, where, tag=(), src=None):
             if crop[2] - crop[0] > 0 and crop[3] - crop[1] > 0:
-                photos.append(ImageTk.PhotoImage(img.crop(crop), master=cover))
+                pic = src if src is not None and crop is grip else (src or img).crop(crop)
+                photos.append(ImageTk.PhotoImage(pic, master=cover))
                 pieces.append((cover.create_image(0, 0, anchor="nw", image=photos[-1], tags=tag), where))
         piece((rail, row, fw, fh), lambda W, H: (rail, row))                        # the text
         piece((rail, 0, close, row), lambda W, H: (rail, 0))                        # the date
         piece((close, 0, fw, row), lambda W, H: (W - (fw - close), 0), ("close",))  # ×
-        piece((0, 0, rail, more), lambda W, H: (0, 0))                              # the rail's buttons
-        piece((0, more, rail, fh), lambda W, H: (0, H - (fh - more)))               # ... and its ⋯
-        piece(grip, lambda W, H: (W - (fw - grip[0]), H - (fh - grip[1])))         # the resize grip
+        piece((0, 0, rail, more), lambda W, H: (0, 0), src=rail_img)                # the rail's buttons
+        piece((0, more, rail, fh), lambda W, H: (0, H - (fh - more)), src=rail_img)  # ... and its ⋯
+        if grip_pic is not None:                                                     # the resize grip
+            piece(grip, lambda W, H: (W - (fw - grip[0]), H - (fh - grip[1])), src=grip_pic)
 
         def lay(W, H):
             for item, where in bars + pieces:
@@ -3678,14 +3699,30 @@ class NoteWindow:
         if w > real[0] or h > real[1]:
             slack = self.app.px(GroupRing.RING_SLACK)
             real = (max(real[0], w + slack), max(real[1], h + slack))
-            clock.move(self.win, x, y, real[0], real[1])
+            clock._moves.pop(id(self.win), None)       # (a move still due this frame: this one wins)
+            self._size_now(x, y, real[0], real[1])     # (now, before the region below: at the next frame,
+            try:                                        # painted at once: a window just made bigger shows
+                self.win.update_idletasks()             # black until it is (its picture only: cheap)
+                winapi.paint_now(self.win)
+            except tk.TclError:
+                pass
+                                                        # the region was wider than the window for one frame
+                                                        # and the growing edge lagged, v1.2.8)
         else:
             clock.move(self.win, x, y)
         self._clip_real = real
         if self._clip is None:                  # the cover stays as big as the window (nothing in it is
             cover.unbind("<Configure>")         # laid out again): only its pieces move, to the size shown
         if self._clip is None or tuple(self._clip[2:]) != (w, h):
-            winapi.clip_box(self.win, w, h, self.app.px(8))     # (the region first: never more shows)
+            grew = self._clip is None or w > self._clip[2] or h > self._clip[3]
+            winapi.clip_box(self.win, w, h, self.app.px(8),     # (the region first: never more shows)
+                            redraw=grew)    # (grown: what it shows now was outside it, never painted: black
+            if grew:                        # at the growing edge, v1.2.8; the picture is cheap to paint, so
+                try:                        # now, not at the next turn of the event loop)
+                    winapi.paint_now(self.win)
+                    self.win.update_idletasks()
+                except tk.TclError:
+                    pass
             e = self.edge
             cover.lay(w - 2 * e, h - 2 * e)
             self._sized_late = True             # (laid out for its size when thawed)
@@ -3697,6 +3734,24 @@ class NoteWindow:
         self.app.space_changed()
         if self.calendar is not None and self.calendar.docked:
             self.calendar.place()
+
+    def _room_to_grow(self):
+        """A lone note resized as its picture: its window made as big as it may get (to its screen's
+        edge) now, at the press, shown through a region of its size; the drag then only moves the
+        region's edge. Growing the window mid-drag showed a black strip until it was painted (v1.2.8)."""
+        try:
+            x, y, w, h = (self.win.winfo_rootx(), self.win.winfo_rooty(),
+                          self.win.winfo_width(), self.win.winfo_height())
+            area = getattr(self, "_resize_area", None) or self.app.area_of((x, y, x + w, y + h))
+            big = (max(w, area[2] - x), max(h, area[3] - y))
+            self._cover.unbind("<Configure>")           # (its pieces are laid for the size shown)
+            winapi.clip_box(self.win, w, h, self.app.px(8))     # (the region first: never more shows)
+            self._clip, self._clip_real = (x, y, w, h), big
+            self._size_now(x, y, *big)
+            self.win.update_idletasks()
+            winapi.paint_now(self.win)
+        except tk.TclError:
+            pass
 
     def thaw(self):
         if self._cover is None:

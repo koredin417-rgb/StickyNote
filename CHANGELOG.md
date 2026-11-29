@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased
+## 1.2.8 — 2026-11-29
+
+Speed, from a measured diagnosis of every animation and page.
+
+### Faster
+- **The memo list scrolls 2.5× faster:** each memo card is drawn on one canvas instead of 15 small
+  windows (Windows took about a millisecond to show each). Scrolling 500 memos takes about 4.7 s
+  instead of 11, a scroll step about 120 ms instead of 320, and the list opens about a third faster.
+  The cards look exactly as before; the bin's cards too.
+- **Resizing a note on its own is smooth:** a picture of the note stands in while you drag (as for
+  a group, and for the list and Settings), and the text re-flows once when you let go. A step of the
+  drag costs 1–3 ms instead of about 28.
+- **Opening Settings answers at once:** the note grows under its card first, and Settings is made
+  under it (the click waited about 0.2 s before anything moved).
+- **Less waking up while busy:** while a menu, the tour or Settings is up, each note looks at
+  whether its rail may rest less and less often (it did every 0.6 s).
 
 ### Tools
 - **The test suite runs in parallel:** `tools/hidden_tests.py` runs the test files on `-j N`
