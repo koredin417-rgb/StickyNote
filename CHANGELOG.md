@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.8 — 2026-11-29
 
 Speed, from a measured diagnosis of every animation and page.
 
@@ -16,6 +16,16 @@ Speed, from a measured diagnosis of every animation and page.
   under it (the click waited about 0.2 s before anything moved).
 - **Less waking up while busy:** while a menu, the tour or Settings is up, each note looks at
   whether its rail may rest less and less often (it did every 0.6 s).
+
+### Tools
+- **The test suite runs in parallel:** `tools/hidden_tests.py` runs the test files on `-j N`
+  hidden desktops at once (default 4). The files wait in a queue, the longest first by their times
+  from the last run, and each desktop takes the next one when it is free; the results merge into
+  one report (every per-test line, every traceback, the usual `Ran N tests` and `OK` / `FAILED`
+  lines). The full suite takes about 3.5 minutes instead of 20. A failing file does not stop the
+  others; `--rerun` runs a few failing files once more alone on one desktop, to tell a test that
+  fails only beside others from a real failure; `-j 1` runs the suite the old way. The runner has
+  tests of its own (`tests/test_hidden_tests.py`).
 
 ## 1.2.7 — 2026-11-29
 
