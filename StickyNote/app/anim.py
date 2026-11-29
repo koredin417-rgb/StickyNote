@@ -101,12 +101,13 @@ def _no_step(_k) -> None:
 
 class _Anim:
     __slots__ = ("owner", "key", "t0", "ms", "ease", "step", "done", "tween", "v0", "v1", "m", "scalar",
-                 "write")
+                 "write", "ambient")
 
     def __init__(self, owner, key, t0, ms, ease, done):
         self.owner, self.key, self.t0, self.ms, self.ease, self.done = owner, key, t0, ms, ease, done
         self.step = self.v0 = self.v1 = self.m = self.write = None
         self.tween, self.scalar = False, False
+        self.ambient = False            # (it runs on and on, as the caret breathes: the app is still quiet)
 
     def progress(self, now: float) -> float:
         """0..1. Before its first frame (t0 None) it has not started: 0."""
@@ -154,11 +155,14 @@ class FrameClock:
         self._idle_job = None
         self._idle_since = time.perf_counter()
         self._gc_at = 0.0
+        self._was_busy = False                      # (something but an ambient run ran: quiet when it ends)
 
     # ---- asking ----------------------------------------------------------------------------
     @property
     def busy(self) -> bool:
-        return bool(self._anims or self._requests or self._moves)
+        """Something moves: a frame is asked, a window moves, or an animation runs that is not ambient
+        (the caret's breath goes on and on: the app is still quiet under it, v1.2.14)."""
+        return bool(self._requests or self._moves) or any(not a.ambient for a in self._anims.values())
 
     @property
     def fine_timer_held(self) -> bool:
@@ -186,7 +190,8 @@ class FrameClock:
         and keeps fades (opacity and colour changes)."""
         return self.mode == "off" or (self.mode == "reduced" and kind != "fade")
 
-    def animate(self, owner, key: str, ms: int, step, done=None, ease=ease_out, kind: str = "move") -> None:
+    def animate(self, owner, key: str, ms: int, step, done=None, ease=ease_out, kind: str = "move",
+                ambient: bool = False) -> None:
         """``step(ease(t))`` once a frame for ``ms``, t from 0 to 1, then ``done()``. The same
         (owner, key) again replaces the running one (its done is not called). A TclError from
         step (the widget is gone) ends it quietly. It takes its first step at once. ``kind``:
@@ -199,6 +204,7 @@ class FrameClock:
             ms = SKIP_MS
         a = _Anim(owner, key, None, ms, ease, done)       # (its clock starts at its first frame: _tick)
         a.step = step
+        a.ambient = ambient                     # (``ambient``: it holds no idle work off, nor is the clock busy)
         try:
             step(ease(1.0 if instant else a.progress(0.0)))
         except tk.TclError:
@@ -210,7 +216,7 @@ class FrameClock:
                 done()
             return
         self._anims[k] = a
-        self._wake()
+        self._wake(ambient)
 
     def tween(self, owner, channel: str, to, ms: int, *, read, write, ease=ease_out, frm=None,
               done=None, kind: str | None = None, velocity: tuple | None = None) -> None:
@@ -309,13 +315,15 @@ class FrameClock:
             self._fine = False
 
     # ---- the loop ----------------------------------------------------------------------------
-    def _wake(self) -> None:
-        if self._job is None:
-            if not self._fine:                      # the first frame's after() is on time too
-                self._fine = bool(winapi.fine_timer(True))
+    def _wake(self, ambient: bool = False) -> None:
+        if not ambient:                             # something moves: idle work waits until quiet again
+            self._was_busy = True
             if self._idle_job is not None:
                 self.root.after_cancel(self._idle_job)
                 self._idle_job = None
+        if self._job is None:
+            if not self._fine:                      # the first frame's after() is on time too
+                self._fine = bool(winapi.fine_timer(True))
             if self._grid0 is None:
                 self._grid0 = time.perf_counter()
             self._schedule()
@@ -417,9 +425,11 @@ class FrameClock:
                     a.done()
                 except Exception:
                     self._report()
-        if self.busy:
+        if self.busy or self._anims:                # (an ambient run alone: frames go on, the app is quiet)
             if self._job is None:
                 self._schedule()
+            if self._was_busy and not self.busy:
+                self._quiet_now()
         else:
             self._went_idle()
 
@@ -497,6 +507,18 @@ class FrameClock:
     def _went_idle(self) -> None:
         self._grid0 = None
         self._work, self._half = [], False          # the next motion starts at full rate (B2)
+        try:
+            self._fine_job = self.root.after(int(FINE_RELEASE_S * 1000), self._release_fine)
+        except tk.TclError:
+            pass
+        if self._was_busy:
+            self._quiet_now()
+
+    def _quiet_now(self) -> None:
+        """Nothing moves any more (an ambient run may go on): quiet() work now, idle work in a while."""
+        self._was_busy = False
+        self._work, self._half = [], False          # the next motion starts at full rate (B2), the caret
+                                                    # breathing on or not
         fns, self._quiet_fns = self._quiet_fns, []
         for fn in fns:
             try:
@@ -504,10 +526,6 @@ class FrameClock:
             except Exception:
                 self._report()
         self._idle_since = time.perf_counter()
-        try:
-            self._fine_job = self.root.after(int(FINE_RELEASE_S * 1000), self._release_fine)
-        except tk.TclError:
-            pass
         self._arm_idle()
 
     def _release_fine(self) -> None:

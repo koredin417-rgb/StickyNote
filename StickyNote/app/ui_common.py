@@ -374,12 +374,12 @@ def _ease_out(t):
     return 1 - (1 - t) ** 3
 
 
-def animate(widget, key, ms, step, done=None, ease=_ease_out, kind="move"):
+def animate(widget, key, ms, step, done=None, ease=_ease_out, kind="move", ambient=False):
     """Call ``step(k)`` once a frame for ``ms`` milliseconds, k easing (``ease``, out by
     default) from 0 to 1, then ``done()``: on the app's one frame clock (anim.FrameClock),
     paced to the display. The same key on the same widget replaces the running one. Stops
     quietly when the widget is gone. ``kind``: "move" or "fade" (Animations: Reduced keeps fades)."""
-    anim.clock_of(widget).animate(widget, key, ms, step, done, ease, kind)
+    anim.clock_of(widget).animate(widget, key, ms, step, done, ease, kind, ambient)
 
 
 def font_of(widget, spec):

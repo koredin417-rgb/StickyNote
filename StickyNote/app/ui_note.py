@@ -376,6 +376,7 @@ class NoteWindow:
         self.header_entry.bind("<Return>", lambda e: (self.body.focus_set(), "break")[1])
         self.body.bind("<<Modified>>", self._on_body_modified)
         self.body.bind("<<Selection>>", lambda e: self._update_format_buttons())
+        self.body.bind("<<Selection>>", lambda e: self._light_selection(), add="+")
         self.body.bind("<Return>", self.newline)
         self.body.bind("<BackSpace>", self.backspace)
         for key, kind in (("b", "b"), ("i", "i"), ("u", "u"), ("t", "s")):     # Windows Sticky Notes keys
@@ -2401,9 +2402,10 @@ class NoteWindow:
         self.header_hint.update()           # ("Title" in the new colours and font)
         self.header_sep.configure(bg=c.bg)  # space only under the title, no rule (picked 2026-11-28)
         self.viewer.recolor(c)
-        self.body.configure(bg=c.bg, fg=c.fg, insertbackground=cursor,
-                            selectbackground=c.select, selectforeground=c.fg,
-                            inactiveselectbackground=c.select, font=(n.font_family, n.font_size))
+        self.body.configure(bg=c.bg, fg=c.fg, insertbackground=cursor,   # (the selection: lit by "selshow",
+                            selectbackground=c.bg, selectforeground=c.fg,       # under the text only; Tk's own lit
+                            inactiveselectbackground=c.bg, font=(n.font_family, n.font_size))   # whole lines)
+        self.body.tag_configure("selshow", background=c.select, foreground=c.fg)
         self.caret.recolor(cursor, c.bg)
         self.caret.follow_soon(jump=True)   # (a new font: a new height)
         self.body_scroll.recolor(c.bg)
@@ -3130,6 +3132,27 @@ class NoteWindow:
         self._edit(lambda: b.delete(f"{row}.0", f"{row}.2"))
         self._after_edit()
         return "break"
+
+    def _light_selection(self):
+        """The selection lit under the written text only (v1.2.14, the user: Ctrl+A lit whole lines to
+        the note's edge): Tk paints a selected line break to the right margin, so its own selection is
+        in the page's colour and "selshow" lights the selected characters, line by line, not the breaks."""
+        b = self.body
+        try:
+            b.tag_remove("selshow", "1.0", "end")
+            r = b.tag_ranges("sel")
+            for first, last in zip(r[::2], r[1::2]):
+                line = int(str(first).split(".")[0])
+                end_line = int(str(last).split(".")[0])
+                while line <= end_line:
+                    a = str(first) if line == int(str(first).split(".")[0]) else f"{line}.0"
+                    z = str(last) if line == end_line else f"{line}.0 lineend"
+                    if b.compare(a, "<", z):
+                        b.tag_add("selshow", a, z)
+                    line += 1
+            b.tag_raise("selshow")
+        except tk.TclError:
+            pass
 
     def _update_format_buttons(self):
         self.caret.follow_soon()            # (the insert point moved: a key, a click, code)
