@@ -106,7 +106,7 @@ class SettingsCardsTest(Case):
     def test_rows_on_cards_with_icons(self):
         sv, nw = self.open(), self.nw
         k = sv._card_colors()                           # (clear cards: Settings' own lift)
-        cv = sv.list_area.canvas                        # (v1.2.14: rows drawn on the list's canvas)
+        cv = sv.list.cv                        # (v1.2.14: rows drawn on the list's canvas)
         self.assertEqual(len(sv.list.groups), 5)        # the five groups, a card each
         for _cap, _edge, card, _strips, keys in sv.list.groups:
             cx0, cy0, cx1, cy1 = cv.coords(card)
@@ -154,7 +154,7 @@ class SettingsCardsTest(Case):
 
     def test_page_rows_still_open(self):
         sv = self.open()
-        cv, r = sv.list_area.canvas, sv.list_rows["set_font"]
+        cv, r = sv.list.cv, sv.list_rows["set_font"]
         x0, y0, x1, y1 = cv.bbox(r.name)                # (a release on its name, on the list's canvas)
         cv.event_generate("<ButtonRelease-1>", x=int((x0 + x1) / 2 - cv.canvasx(0)),
                           y=int((y0 + y1) / 2 - cv.canvasy(0)))
@@ -164,7 +164,7 @@ class SettingsCardsTest(Case):
     def test_narrow_note_puts_the_choice_under_the_name(self):
         nw, px = self.nw, self.app.px
         sv = self.open()
-        cv, r = sv.list_area.canvas, sv.list_rows["set_language"]
+        cv, r = sv.list.cv, sv.list_rows["set_language"]
         seg = sv.lang_buttons["ko"].master
 
         def name_mid():                                 # (the name's middle on the screen: an item now)
@@ -538,7 +538,7 @@ class ClearCardsTest(Case):
             self.nw.set_color(color)
             sv = self.open()
             k = sv._card_colors()
-            cv = sv.list_area.canvas
+            cv = sv.list.cv
             _cap, edge, card, _strips, _keys = sv.list.groups[0]     # (a 1 px edge round each card)
             self.assertEqual(cv.coords(card)[0] - cv.coords(edge)[0], self.app.px(1))
             self.assertEqual(cv.itemcget(edge, "fill").upper(), k.edge.upper())

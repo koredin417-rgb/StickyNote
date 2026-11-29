@@ -1428,7 +1428,7 @@ class SettingsView(SettingsPages):
         self._syncing = False
         self.frame = tk.Frame(nw.views, bd=0)
         # two pages over each other: the list of settings, and one setting opened from it
-        self.list_area = ScrollArea(self.frame, self.app, items=True)    # (the list: drawn on its canvas)
+        self.list_area = ScrollArea(self.frame, self.app)
         self.list_area.canvas.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.detail_area = ScrollArea(self.frame, self.app)
         self.area = self.list_area
@@ -1619,7 +1619,7 @@ class SettingsView(SettingsPages):
         lst.place_forget()                                     # the ~150 widgets of the list (the user: it
         if animated and before is not None:                    # was very jittery; frames of 70-270 ms)
             self.nw._end_page_change()
-            self.nw._page_change(before, True)
+            self.nw._drill(before, True)       # (drill-in: the user's pick, v1.2.14)
 
     def _slide_page(self, to, done):
         """The page's place, ``u`` from 0 (the list) to 1 (a setting): one tween, so a click the
@@ -1649,7 +1649,7 @@ class SettingsView(SettingsPages):
         det.place_forget()
         if before is not None:
             self.nw._end_page_change()
-            self.nw._page_change(before, False)
+            self.nw._drill(before, False)       # (drill-in: the user's pick, v1.2.14)
         return True
 
     def reset(self):

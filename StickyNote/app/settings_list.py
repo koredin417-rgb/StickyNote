@@ -33,7 +33,11 @@ class SettingsList:
     def __init__(self, sv, area, groups, quick, colors, icons, help_keys, make_control, name_of):
         from ui_common import ScrollArea  # noqa: F401  (the area: ScrollArea(items=True))
         self.sv, self.app, self.area = sv, sv.app, area
-        cv = self.cv = area.canvas
+        # its own canvas, as tall as the list, in the scroll area's frame: scrolling moves that frame as
+        # one window, only the strip coming in drawn (the area's canvas scrolling these items redrew them
+        # all, 4-7 ms a frame against ~1, measured, v1.2.14)
+        cv = self.cv = tk.Canvas(area.inner, bd=0, highlightthickness=0, height=1)
+        cv.pack(fill="x")
         self.rows: dict[str, Row] = {}
         self.groups: list = []              # (caption, edge, card, strips, keys)
         self.height, self.width = 0, 0
@@ -105,7 +109,7 @@ class SettingsList:
     def show(self, key):
         """Scroll just enough that ``key``'s row is fully seen (its control is shown only then: Tk
         keeps a canvas's windows out of sight while they are)."""
-        r, cv = self.rows[key], self.cv
+        r, cv = self.rows[key], self.area.canvas
         self.area.stop_glide()
         view, first = cv.winfo_height(), cv.canvasy(0)
         total = max(1, self.height)
@@ -172,7 +176,9 @@ class SettingsList:
                     value_w = self.measure(self.text(r.value)) + 2 * LABEL_PAD
                     room = rw - icon_w - px(8) - value_w - chev_w - px(12) - px(20)
                     if r.dot is not None:
-                        cv.coords(r.dot, value_x1 - value_w - px(5) - dot_w / 2, cy)
+                        dot_x = int(value_x1 - value_w - px(5) - dot_w)    # (where the widget list's
+                        dot_y = int(y + (line_h - dot_w) // 2)                # dot canvas sat: its picture
+                        cv.coords(r.dot, dot_x + dot_w // 2, dot_y + dot_w // 2)   # at its middle, to the pixel)
                         room -= dot_w + px(5)
                     shown = fit_text(r.full, room, self.measure, self.measure(".")) if room > 0 else "…"
                     r.cut = shown != r.full
@@ -188,7 +194,8 @@ class SettingsList:
                 y += 1
         y += pad                                        # (room under the last card)
         self.height = y
-        self.area.set_height(y)
+        if int(cv.cget("height")) != y:
+            cv.configure(height=y)
         return y
 
     # ---- colours and values
@@ -197,6 +204,7 @@ class SettingsList:
         ``words`` the values'."""
         cv, px = self.cv, self.app.px
         self._ink = ink
+        cv.configure(bg=c.bg)
         for cap, edge, card, strips, _keys in self.groups:
             cv.itemconfigure(cap, fill=c.muted_text)
             cv.itemconfigure(edge, fill=k.edge)

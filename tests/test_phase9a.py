@@ -184,7 +184,7 @@ class TitleAndSwatchTest(Case):
         self.settle()
         sv = self.nw.settings_view
         card = sv._card_colors().rest                   # (clear cards: the dot sits on its card)
-        cv = sv.list_area.canvas                        # (v1.2.14: the list's rows drawn on one canvas)
+        cv = sv.list.cv                        # (v1.2.14: the list's rows drawn on one canvas)
         dots = [r for r in sv.list_rows.values() if r.dot is not None]
         self.assertTrue(dots)
         for r in dots:

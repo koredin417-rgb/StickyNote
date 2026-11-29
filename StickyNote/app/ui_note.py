@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox
 
-from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab, ImageTk
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab, ImageTk
 
 import geom
 import holidays
@@ -716,11 +716,129 @@ class NoteWindow:
             fade(top, "show", alpha, 0.0, PAGE_MS, done=self._end_page_change, ease=anim.smoothstep)
         self.win.after_idle(lambda: self.win.after(0, start))
 
+    def _drill(self, before, forward):
+        """Settings' list <-> a setting's page, drilled (the user's pick C among five previews, v1.2.14):
+        the page shown grows a little (shrinks, going back) and fades into the page's colour, then the
+        new one comes up from 94 % (from 104 %, back) and grows to its place. One picture a frame in a
+        click-through window over the page area, handed to Windows in its own tick (an idle callback
+        waited while the mouse moved). The new page's picture comes from the note itself once it is laid
+        out under it; none in time (or not new yet): the live page shows as the drill ends. A see-through
+        note is hidden under it (nothing shows twice), back at its own level when it goes."""
+        old, box = before
+        c, clock = self.colors, self.app.clock
+        moves = not clock._instant("move")
+        w, h = old.size
+        try:
+            x0, y0 = self.win.winfo_rootx() + box[0], self.win.winfo_rooty() + box[1]
+            top = tk.Toplevel(self.win)
+            top.withdraw()
+            top.overrideredirect(True)
+            top.configure(bg=c.bg)
+            cv = tk.Canvas(top, bd=0, highlightthickness=0, bg=c.bg, width=w, height=h)
+            cv.pack(fill="both", expand=True)
+            photo = ImageTk.PhotoImage(old, master=top)
+            cv.create_image(0, 0, anchor="nw", image=photo)
+            top._photo, top._kind, top._before, top._after, top._box = photo, "drill", old, None, box
+            top.geometry(f"{w}x{h}+{x0}+{y0}")
+            alpha = self.pad.alpha
+            top._see = alpha if alpha < 0.999 else None
+            top._alpha = alpha if top._see is not None else 0.999     # (click-through: below 1.0)
+            top.attributes("-alpha", top._alpha)
+            top.attributes("-topmost", bool(self.pad.pinned))
+            top.deiconify()
+            winapi.set_click_through(top, True)          # (clicks reach the new page under it)
+            self.win.update_idletasks()
+            holes = [(a - box[0], b - box[1], a2 - box[0], b2 - box[1]) for a, b, a2, b2 in self._page_overlays()]
+            if self.edge == 0 or holes:                 # its corners rounded as the note's, the Undo bar through
+                winapi.clip_box(top, w, h, self.app.px(8) if self.edge == 0 else 0, holes=holes)
+            top.lift(self.win)
+            top.update_idletasks()
+            winapi.paint_now(top)
+            winapi.flush_drawing()
+            if top._see is not None:                    # (up and painted first: the note never shows twice)
+                stop_animation(self.win, "fade")
+                self.win.attributes("-alpha", 0.0)
+        except tk.TclError:
+            return
+        self._page_cover = top
+        page = tuple(v // 257 for v in self.win.winfo_rgb(c.bg))
+        blank = Image.new("RGB", (w, h), page)
+        own = round(top._alpha * 255)
+        state = {"nudge": False, "tries": 0, "frame": 0}
+
+        def scaled(img, s):
+            if abs(s - 1.0) < 1e-3:
+                return img
+            sw, sh = max(1, round(w * s)), max(1, round(h * s))
+            out = blank.copy()
+            out.paste(img.resize((sw, sh), Image.BILINEAR), ((w - sw) // 2, (h - sh) // 2))
+            return out
+
+        def take():                         # the new page's picture, from the note (laid out under the cover)
+            if top._after is not None:
+                return
+            state["tries"] += 1
+            try:
+                self.win.update_idletasks()
+                shot = capture(self.win)
+            except tk.TclError:
+                return
+            if shot is None:
+                return
+            pic = shot.convert("RGB").crop((box[0], box[1], box[0] + w, box[1] + h))
+            if pic.size != (w, h) or ImageChops.difference(pic, old).getbbox() is None:
+                return                      # (not drawn anew yet: the old page still)
+            top._after = pic
+
+        def step(k):
+            if self._page_cover is not top:
+                return
+            ms = k * DRILL_MS
+            state["frame"] += 1
+            if top._after is None and state["tries"] < 6 and state["frame"] % 2 == 0:
+                take()
+            out = anim.ease_out(min(1.0, ms / DRILL_OUT_MS))
+            g = (1 + DRILL_GROW * out if forward else 1 - (1 - DRILL_FROM) * out) if moves else 1.0
+            img = Image.blend(scaled(old, g), blank, out)
+            if top._after is not None and ms >= DRILL_IN_AT_MS:
+                t = anim.ease_out((ms - DRILL_IN_AT_MS) / (DRILL_MS - DRILL_IN_AT_MS))
+                s = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
+                img = Image.blend(img, scaled(top._after, s), t)
+            photo.paste(img)
+            try:                            # (on the screen in this tick: drawn, handed over, composed anew)
+                cv.update_idletasks()
+                winapi.flush_drawing()
+                state["nudge"] = not state["nudge"]
+                top.attributes("-alpha", max(0.0, (own - (DRILL_NUDGE if state["nudge"] else 0) + 0.25) / 255))
+            except tk.TclError:
+                pass
+
+        def start():                        # the new page laid out and painted under it first
+            if self._page_cover is not top:
+                return
+            try:
+                self.win.update_idletasks()
+                winapi.paint_now(self.win)
+            except tk.TclError:
+                return
+            if self._page_cover is not top:
+                return
+            take()
+            animate(top, "drill", DRILL_MS, step, self._end_page_change, ease=lambda t: t, kind="fade")
+        self.win.after(1, start)            # (a timer: an idle callback waits while the mouse moves)
+
     def _end_page_change(self):
         cover, self._page_cover = getattr(self, "_page_cover", None), None
         if cover is not None:
             stop_animation(cover, "page")
             stop_animation(cover, "alpha")
+            stop_animation(cover, "drill")
+            if getattr(cover, "_kind", None) == "drill" and getattr(cover, "_see", None) is not None:
+                try:                        # (the note back at its own level first, then the picture goes)
+                    self._apply_alpha()
+                    winapi.flush_drawing()
+                except tk.TclError:
+                    pass
             try:
                 cover.destroy()
             except tk.TclError:

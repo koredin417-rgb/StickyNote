@@ -155,6 +155,12 @@ CAL_SLIDE = 8                    # ... this far (px at 100 %)
 HOVER_FADE_MS = anim.FAST        # the calendar turns solid under the mouse
 PAGE_MS = anim.BASE              # moving between the memo, list, settings and bin pages: the new one fades in
 PAGE_SHIFT = 12                  # ... sliding this far (px at 100 %): forward from the right, back from the left
+DRILL_MS = 330                   # Settings' list <-> a page: drill-in (the user's pick C, v1.2.14), this long in all
+DRILL_OUT_MS = 120               # ... the page shown leaves (grows a little, fades into the page's colour) this fast
+DRILL_IN_AT_MS = 80              # ... and the new one comes up from here on (from 94 %), overlapping a little
+DRILL_GROW, DRILL_FROM = 0.04, 0.94   # ... how much the leaving page grows, what the coming one grows from
+DRILL_NUDGE = 2                  # its window's alpha this many bytes under and back each frame: Windows shows a
+                                 # layered window anew only then (see rail_calm.RAIL_NUDGE)
 PAGE_DEPTH = {"home": 0, "list": 1, "settings": 1, "bin": 2}   # deeper (or level) is forward: the bin is in the list
 CAL_HEAD_BUTTON_W = 20           # the calendar head's buttons (px at 100 %): six of them fill what five of 24 did
 CAL_HOVER_IN_MS, CAL_HOVER_OUT_MS = anim.FAST, anim.BASE   # a day under the mouse fades in, the one left out ...
@@ -2136,20 +2142,14 @@ class WheelGlide:
 
 
 class ScrollArea:
-    """A vertically scrolling frame (mouse wheel; a thin theme-colored thumb while it moves).
-    ``items``: no frame inside; its owner draws on the canvas itself (items tagged "content", the
-    bounce moves them) and says how tall that is (set_height): one canvas, not a widget a row."""
+    """A vertically scrolling frame (mouse wheel; a thin theme-colored thumb while it moves)."""
 
-    def __init__(self, master, app, items=False):
+    def __init__(self, master, app):
         self.canvas = tk.Canvas(master, bd=0, highlightthickness=0, yscrollincrement=1)   # (to the pixel: it glides)
-        self._height, self._bounced = 0, 0
-        if items:
-            self.inner = self._item = None
-        else:
-            self.inner = tk.Frame(self.canvas, bd=0)
-            self._item = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
-            self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=(0, 0, e.width, e.height)))   # (its own size: a bounce moving it never shifts the view)
-            self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._item, width=e.width))
+        self.inner = tk.Frame(self.canvas, bd=0)
+        self._item = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+        self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=(0, 0, e.width, e.height)))   # (its own size: a bounce moving it never shifts the view)
+        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._item, width=e.width))
         self.scroll = OverlayScroll(self.canvas, app)
         self._listeners: list = []
         self.step = app.px(24)              # px a wheel notch scrolls (see fine_steps)
@@ -2158,14 +2158,7 @@ class ScrollArea:
 
     def offset(self) -> int:
         """How far a bounce has moved the content from its place now (0 at rest)."""
-        if self._item is not None:
-            return int(self.canvas.coords(self._item)[1])
-        return self._bounced
-
-    def set_height(self, height):
-        """Items mode: the content is ``height`` px tall (its scroll room)."""
-        self._height = int(height)
-        self.canvas.configure(scrollregion=(0, 0, max(1, self.canvas.winfo_width()), self._height))
+        return int(self.canvas.coords(self._item)[1])
 
     def fine_steps(self, notch):
         """Scroll to the pixel (the view can be put anywhere), ``notch`` px a wheel notch."""
@@ -2205,16 +2198,10 @@ class ScrollArea:
             return
         c, item, depth = self.canvas, self._item, -sign * self.scroll.app.px(SCROLL_BOUNCE)
 
-        def place(dy):
-            if item is not None:
-                c.coords(item, 0, dy)
-            else:                               # (items mode: they move by what changed)
-                c.move("content", 0, dy - self._bounced)
-                self._bounced = dy
-
         def step(k):
-            place(round(depth * math.sin(math.pi * k)))
-        animate(c, "bounce", 2 * SCROLL_SMOOTH_MS, step, lambda: place(0), ease=lambda t: t, kind="move")
+            c.coords(item, 0, round(depth * math.sin(math.pi * k)))
+        animate(c, "bounce", 2 * SCROLL_SMOOTH_MS, step, lambda: c.coords(item, 0, 0), ease=lambda t: t,
+                kind="move")
 
     def to_top(self):
         self.stop_glide()
@@ -2236,8 +2223,7 @@ class ScrollArea:
 
     def recolor(self, bg):
         self.canvas.configure(bg=bg)
-        if self.inner is not None:
-            self.inner.configure(bg=bg)
+        self.inner.configure(bg=bg)
         self.scroll.recolor(bg)
 
 
