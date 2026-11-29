@@ -73,7 +73,9 @@ class MagnetMixin:
         def pull(size, near, shared):
             """Line-up reach: touching this shape on the other axis and sharing at least half of
             its own side with it, the edges line up from further (SNAP_ALIGN_PULL)."""
-            return max(reach, round(size * SNAP_ALIGN_PULL)) if near and shared >= size / 2 else reach
+            if not (near and shared >= size / 2):
+                return reach
+            return max(reach, min(round(size * SNAP_ALIGN_PULL), self.px(SNAP_ALIGN_MAX)))
         for s in shapes:
             if s.kind == "held":            # (room a minimized note keeps: in the way, not snapped to)
                 continue

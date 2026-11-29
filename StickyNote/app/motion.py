@@ -557,6 +557,7 @@ class Outlines:
         if not self._through:                   # after its first map (it has a frame window then)
             self.top.update_idletasks()
             winapi.set_click_through(self.top, True)
+            winapi.no_shadow(self.top)          # (only the lines show: no shadow round the window, v1.2.11)
             self._through = bool(winapi.hwnd_of(self.top))
 
     def hide(self) -> None:

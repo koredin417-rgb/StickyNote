@@ -354,6 +354,23 @@ class BorderTest(Case):
             self.assertEqual(winapi._BORDER_RGB.get(winapi.hwnd_of(cal.top)), rgb(cal.colors.frame))
 
 
+class RegionShadowTest(Case):
+    """v1.2.11, the user's recording: resizing see-through notes showed faint larger copies round them,
+    DWM's shadow drawn round each window's real size while a region showed only the note. Off while a
+    region is set, back with the window's own style when it goes."""
+
+    def test_shadow_off_while_a_region_is_set(self):
+        import winapi
+        from _support import Spy, patched
+        nw = self.nw
+        frame = Spy()
+        with patched(winapi, "_dwm_frame", frame):
+            winapi.clip_box(nw.win, 200, 150, 8)
+            winapi.clip_box(nw.win, 220, 160, 8)            # (still set: no second call)
+            winapi.clip_height(nw.win)
+        self.assertEqual([c[0][1] for c in frame.calls], [False, True])
+
+
 class MorphCornersTest(Case):
     """v1.2.7: the calendar's zoom paints its pictures' corners in the card's paper (on the screen they
     come out black outside DWM's rounding; scaled up as it grew they showed: the user)."""
