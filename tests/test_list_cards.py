@@ -97,89 +97,93 @@ class ListCase(unittest.TestCase):
         nw.sync_from_widgets()
 
     def card(self, note):
+        """(its canvas, its canvas): a card is one canvas (v1.2.8); .lifts is its lift."""
         return self.lv.cards[note.id]
 
-    def labels(self, widget):
-        out = []
-        for w in widget.winfo_children():
-            if w.winfo_class() == "Label":
-                out.append(w)
-            out.extend(self.labels(w))
-        return out
+    @staticmethod
+    def texts(cv):
+        return [it for it in cv.find_all() if cv.type(it) == "text"]
+
+    @staticmethod
+    def item_fill(cv, item):
+        return cv.itemcget(item, "fill")
 
 
 class CardLookTest(ListCase):
-    def test_no_border_or_band(self):
-        outer, card = self.card(self.others[0])
-        page = self.nw.colors.bg
-        self.assertEqual(outer.cget("bg"), page)
-        rest = card.lifts.colors.rest
+    def test_one_canvas_a_card(self):                           # (v1.2.8: 15 windows a card before)
+        cv, card = self.card(self.others[0])
+        self.assertIs(cv, card)
+        self.assertEqual(cv.winfo_class(), "Canvas")
+        self.assertEqual(cv.winfo_children(), [])
 
-        def frames(w):
-            for ch in w.winfo_children():
-                if ch.winfo_class() == "Frame":
-                    yield ch
-                    yield from frames(ch)
-        for f in frames(card):
-            if f is not card.lifts.edge:
-                self.assertEqual(f.cget("bg"), rest)
+    def test_no_border_or_band(self):
+        cv, _ = self.card(self.others[0])
+        lifts = cv.lifts
+        self.assertEqual(cv.cget("bg"), self.nw.colors.bg)
+        self.assertEqual(self.item_fill(cv, lifts.body), lifts.colors.rest)
+        self.assertEqual(self.item_fill(cv, lifts.ring), lifts.colors.rest)      # (its ring unseen at rest)
+        shapes = [it for it in cv.find_all() if cv.type(it) == "rectangle"]
+        self.assertEqual(set(shapes), {lifts.body, lifts.ring, *lifts.strips})   # no other band or line
 
     def test_current_has_own_tone_edge(self):
-        _, cur = self.card(self.nw.note)
-        self.assertIsNotNone(cur.lifts.edge)
-        self.assertEqual(cur.lifts.edge.cget("bg"), cur.lifts.colors.edge)
-        self.assertIsNone(self.card(self.others[0])[1].lifts.edge)
+        cv, _ = self.card(self.nw.note)
+        self.assertIsNotNone(cv.lifts.edge)
+        self.assertEqual(self.item_fill(cv, cv.lifts.edge), cv.lifts.colors.edge)
+        self.assertIsNone(self.card(self.others[0])[0].lifts.edge)
 
     def test_four_shadow_strips(self):
-        _, card = self.card(self.others[0])
-        self.assertEqual(len(card.lifts.strips), 4)
-        self.assertEqual(tuple(s.cget("bg") for s in card.lifts.strips), card.lifts.colors.rest_strips)
+        cv, _ = self.card(self.others[0])
+        self.assertEqual(len(cv.lifts.strips), 4)
+        self.assertEqual(tuple(self.item_fill(cv, s) for s in cv.lifts.strips), cv.lifts.colors.rest_strips)
 
     def test_lift_keeps_height(self):
-        outer, card = self.card(self.others[0])
-        self.app.root.update_idletasks()
-        h0 = outer.winfo_reqheight()
-        card.lifts.set(5)
-        self.app.root.update_idletasks()
-        self.assertEqual(outer.winfo_reqheight(), h0)
-        card.lifts.set(0)
-        self.app.root.update_idletasks()
-        self.assertEqual(outer.winfo_reqheight(), h0)
+        cv, _ = self.card(self.others[0])
+        h0 = cv.winfo_reqheight()
+        y0 = cv.coords(cv.lifts.body)[1]
+        cv.lifts.set(5)
+        self.assertEqual(cv.winfo_reqheight(), h0)
+        self.assertEqual(cv.coords(cv.lifts.body)[1], y0 - self.app.px(1))     # (it rises 1 px)
+        cv.lifts.set(0)
+        self.assertEqual(cv.winfo_reqheight(), h0)
+        self.assertEqual(cv.coords(cv.lifts.body)[1], y0)
 
     def test_done_todo_is_struck(self):
-        _, card = self.card(self.others[0])
-        done = [w for w in self.labels(card) if "장보기" in str(w.cget("text"))]
+        cv, _ = self.card(self.others[0])
+        done = [it for it in self.texts(cv) if "장보기" in cv.itemcget(it, "text")]
         self.assertTrue(done)
-        font = tk.font.Font(font=done[0].cget("font"))
+        font = tk.font.Font(font=cv.itemcget(done[0], "font"))
         self.assertTrue(font.actual("overstrike"))
-        self.assertEqual(done[0].cget("fg"), card.lifts.colors.muted)
+        self.assertEqual(self.item_fill(cv, done[0]), cv.lifts.colors.muted)
 
     def test_title_one_line(self):
         long = self.app.add_note(Note(header="긴 제목 " * 40, body="x", style="header"))
         self.lv.refresh()
         self.settle()
-        _, card = self.card(long)
-        title = card.lifts.title
-        self.assertTrue(str(title.cget("text")).endswith("…"))
-        self.assertNotIn("\n", str(title.cget("text")))
-        self.assertLess(title.winfo_reqheight(), 2 * tk.font.Font(font=title.cget("font")).metrics("linespace"))
+        cv, _ = self.card(long)
+        title = cv.lifts.title
+        text = cv.itemcget(title, "text")
+        self.assertTrue(text.endswith("…"))
+        self.assertNotIn("\n", text)
+        b = cv.bbox(title)
+        self.assertLess(b[3] - b[1], 2 * tk.font.Font(font=cv.itemcget(title, "font")).metrics("linespace"))
+        self.assertLess(b[2], cv.coords(self.lv.pin_icons[long.id])[0])         # (clear of the icons)
 
     def test_pin_sits_left_of_the_trash(self):
         self.app.prefs.pin_limit = self.app.prefs.pin_limit or 5
         self.lv.refresh()
         self.settle()
-        outer, card = self.card(self.others[0])
-        card.lifts.set(5)
-        self.app.root.update_idletasks()
-        pin, trash = self.lv.pin_icons[self.others[0].id], self.lv.bin_icons[outer]
-        self.assertLess(pin.winfo_x(), trash.winfo_x())
+        cv, _ = self.card(self.others[0])
+        cv.lifts.set(5)
+        pin, trash = self.lv.pin_icons[self.others[0].id], self.lv.bin_icons[cv]
+        self.assertLess(cv.coords(pin)[0], cv.coords(trash)[0])
+        self.assertEqual(cv.itemcget(trash, "state"), "normal")
 
     def test_new_note_colour_repaints_the_cards(self):
         self.nw.set_color("#2E2E2E")
         self.settle()
-        outer, card = self.card(self.others[0])
-        self.assertEqual(outer.cget("bg").upper(), self.nw.colors.bg.upper())
-        _, cur = self.card(self.nw.note)
+        cv, _ = self.card(self.others[0])
+        self.assertEqual(cv.cget("bg").upper(), self.nw.colors.bg.upper())
+        cur, _ = self.card(self.nw.note)
         self.assertEqual(cur.lifts.colors.rest, card_colors(self.app.root, "#2E2E2E", self.nw.colors.bg).rest)
 
     def test_open_elsewhere_wording(self):
@@ -196,14 +200,18 @@ class CardLookTest(ListCase):
 
     def test_trash_is_red_when_reached_first(self):              # (review: the lift painted it grey)
         from ui_common import GLYPH, SMALL_ICON_BOX
-        outer, card = self.card(self.others[0])
-        trash = self.lv.bin_icons[outer]
-        card.event_generate("<Enter>")
-        trash.event_generate("<Enter>")
+        cv, _ = self.card(self.others[0])
+        trash = self.lv.bin_icons[cv]
+        x, y = cv.coords(trash)                                   # (hidden at rest: no box yet)
+        half = self.app.px(SMALL_ICON_BOX) // 2
+        mx, my = int(x) + half, int(y) + half
+        cv.event_generate("<Enter>", x=mx, y=my)
         self.settle()
-        hover = [h for lb, _g, _c, h, _a in card.lifts.icons if lb is trash][0]
+        cv.event_generate("<Motion>", x=mx, y=my)                 # (the pointer on the icon: its item Enter)
+        self.settle()
+        hover = [h for it, _g, _c, h, _a in cv.lifts.icons if it == trash][0]
         want = self.app.icons.photo(GLYPH["trash"], hover, self.app.px(SMALL_ICON_BOX))
-        self.assertEqual(str(trash.cget("image")), str(want))
+        self.assertEqual(cv.itemcget(trash, "image"), str(want))
 
     def test_open_elsewhere_words(self):
         other = self.app.new_window(from_window=self.nw)
@@ -211,8 +219,9 @@ class CardLookTest(ListCase):
         self.fill(other, "다른 창", "본문")
         self.lv.refresh()
         self.settle()
-        _, card = self.card(other.note)
-        self.assertIn(tr("open_elsewhere"), [str(w.cget("text")) for w in self.labels(card)])
+        cv, _ = self.card(other.note)
+        self.assertIn(tr("open_elsewhere"), [cv.itemcget(it, "text") for it in self.texts(cv)])
+
 
 
 class CardMotionTest(ListCase):
@@ -239,7 +248,7 @@ class CardMotionTest(ListCase):
         self.assertIn(card.lifts.level, range(1, 5))
         self.settle()
         self.assertEqual(card.lifts.level, 5)
-        self.assertEqual(card.cget("bg"), card.lifts.colors.lit)
+        self.assertEqual(card.itemcget(card.lifts.body, "fill"), card.lifts.colors.lit)
         self.assertTrue(card.lifts.icons_shown)
 
     def test_leave_returns_to_rest(self):
@@ -250,7 +259,7 @@ class CardMotionTest(ListCase):
         self.leave(note)
         self.settle()
         self.assertEqual(card.lifts.level, 0)
-        self.assertEqual(card.cget("bg"), card.lifts.colors.rest)
+        self.assertEqual(card.itemcget(card.lifts.body, "fill"), card.lifts.colors.rest)
         self.assertFalse(card.lifts.icons_shown)
 
     def test_quick_in_and_out_reverses(self):

@@ -263,11 +263,10 @@ class EmptyTitleTest(Case):
         self.settle()
         k = card_colors(nw.frame, empty.color, nw.colors.bg)
 
-        def title_fg(note):
-            _outer, card = nw.list_view.cards[note.id]
-            row = card.winfo_children()[0]
-            label = next(w for w in row.winfo_children() if w.winfo_class() == "Label" and str(w.cget("text")).strip())
-            return str(label.cget("fg")).upper(), str(label.cget("text"))
+        def title_fg(note):                 # (v1.2.8: a card is one canvas; its title an item on it)
+            cv, _ = nw.list_view.cards[note.id]
+            title = cv.lifts.title
+            return str(cv.itemcget(title, "fill")).upper(), str(cv.itemcget(title, "text"))
         fg, text = title_fg(empty)
         self.assertEqual(text, tr("untitled"))
         self.assertEqual(fg, k.muted.upper())

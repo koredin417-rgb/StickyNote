@@ -60,9 +60,11 @@ class BinCardTest(Case):
         self.settle()
         bv = nw.bin_view
         restore, delete = bv.buttons[note.id]
-        card = restore.master.master
+        card = bv.cards[note.id]
+        self.assertEqual(card.winfo_class(), "Canvas")              # (one canvas, as the list's cards)
         self.assertTrue(hasattr(card, "lifts"))
         self.assertFalse(card.lifts.icons_shown)                    # at rest: no icons
+        self.assertEqual(card.itemcget(delete, "state"), "hidden")
         self.assertEqual(bv.notices[note.id].cget("text"), bv.time_left(note))
         bv.delete_forever(note)                                       # first click: it asks again
         self.assertEqual(bv.notices[note.id].cget("text"), tr("confirm_delete"))
