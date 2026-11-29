@@ -24,6 +24,8 @@ RAIL_SHOW_MS = 280               # the rail draws in from the left this long (as
 RAIL_HIDE_MS = 420               # ... and goes, out to the left fading into the page, this long (calm)
 RAIL_STEPS = 16                  # ... fading into the page through this many cached pictures
 RAIL_STAGGER_S = 0.05            # notes resting at once (start, the setting turned on) swap this far apart
+RAIL_FRESH_S = 0.3               # a swap this soon after the last one takes no picture: the note is not
+                                 # painted again yet, and a picture of it showed the old rail too (v1.2.10)
 RAIL_BUSY_MAX_MS = 4800          # while a menu, the tour or Settings is up, the rest is looked at again
                                  # less and less often, up to this (v1.2.8: every 0.6 s for every note)
 RAIL_SOLID_FROM = 0.85           # a note at least this solid (transparency up to 15 %) slides as a solid one
@@ -203,7 +205,9 @@ class CalmRail:
         self._end_cover()
         use = (cover and mode != "off" and nw.pad.alpha >= RAIL_SOLID_FROM and not self.app.moving
                and not self.app.motion.drives(nw.pad.id)    # (moving: its picture would stay behind, the user)
-               and time.monotonic() - self._typed_at > RAIL_TYPING_S)  # (typing: its picture hid the words)
+               and time.monotonic() - self._typed_at > RAIL_TYPING_S   # (typing: its picture hid the words)
+               and time.monotonic() - getattr(self, "laid_at", 0.0) > RAIL_FRESH_S)   # (just laid out: its
+                                                    # picture held the old rail, two rails sliding: the user)
         before = self._shot() if use else None
         if before is not None and nw.edge == 0:     # the shot's corners outside the note's rounding are
             before = self._page_corners(before)     # black: its pieces slide, and carried them along
@@ -241,18 +245,40 @@ class CalmRail:
         for the new width (pictures now, not 120 ms later)."""
         nw = self.nw
         self.hidden = hidden
+        self.laid_at = time.monotonic()     # (a resize starting now takes no picture: not painted yet)
         try:
             nw.btn_color.rest(hidden)           # (the colour tab rests with the rail: the user's pick)
             nw._sized(nw.win.winfo_width(), nw.win.winfo_height())
         except tk.TclError:
             return False
         nw.bump_look()                      # (its cached shot shows the other rail now)
+        if self._cover is None:             # no picture over it (a see-through note swaps at once): all of it
+            winapi.invalidate(nw.win)       # painted again (now, and once its layout has settled: on the screen
+            nw.win.after(40, self._repaint_late)    # the rail's strip kept the old text, v1.2.10). Its date row
+                                            # moved by the rail's width and Windows
+                                            # kept the old pixels, Tk redrawing only what it changed: the day
+                                            # showed twice (the user, v1.2.10). Marked only: this runs inside
+                                            # input handlers too (a resize's press ends a slide)
         for key, redo in (("image", nw.viewer.render), ("inline", getattr(nw, "_rescale_inline", None))):
             job = nw._jobs.pop(key, None)
             if job is not None and redo is not None:
                 nw.win.after_cancel(job)
                 redo()
         return True
+
+    def _repaint_late(self):
+        """After an instant swap, once laid out: the whole note painted again, and its see-through
+        level set again so Windows composes it anew (a timer: never inside an input handler)."""
+        nw = self.nw
+        if nw._closing:
+            return
+        try:
+            winapi.invalidate(nw.win)
+            a = nw.win.attributes("-alpha")
+            if float(a) < 1.0:
+                nw.win.attributes("-alpha", a)
+        except (tk.TclError, ValueError):
+            pass
 
     def _slid(self, top):
         """The slide is over: the note is laid out under the cover (holding still at its last frame,
@@ -379,17 +405,56 @@ class CalmRail:
             return None
 
     def _cover_press(self, event):
-        """A click on the sliding picture (it is not click-through while it slides): the slide ends, the
-        note laid out as the rail now is, and the press goes to what is under it (it was lost)."""
+        """A press on the sliding picture (it is not click-through while it slides): the slide ends, the
+        note laid out as the rail now is, and the press goes to what is under it. The picture's window
+        stays, unseen, till the button is let go: Windows sends the rest of the gesture (its moves and
+        its release) to the window pressed, and with it gone a resize or a drag begun here never ended,
+        the note left as its picture (the user, v1.2.10). It passes them on."""
         x, y, num = event.x_root, event.y_root, event.num
-        self._end_cover()
+        cover = self._cover
+        cv = getattr(cover, "cv", None) if cover is not None else None   # (before _end_cover lets go of it)
+        self._cover = None                  # (ended below, its window kept to carry the gesture)
         nw = self.nw
+        if cover is not None:
+            self._cover = cover
+            try:
+                cover.attributes("-alpha", 0.0)     # (unseen; it still has the pointer)
+            except tk.TclError:
+                pass
+            keep, cover.destroy = cover.destroy, (lambda: None)     # (_end_cover: not its window yet)
+            self._end_cover()
+            cover.destroy = keep
+        under = None
         try:
             nw.win.update_idletasks()
             under = nw.win.winfo_containing(x, y)
-            if under is not None and self._mine(under.winfo_toplevel()):
+            if under is not None and not self._mine(under.winfo_toplevel()):
+                under = None
+            if under is not None:
                 under.event_generate(f"<ButtonPress-{num}>", x=x - under.winfo_rootx(),
-                                     y=y - under.winfo_rooty(), rootx=x, rooty=y, when="tail")
+                                     y=y - under.winfo_rooty(), rootx=x, rooty=y, when="now")
+        except tk.TclError:
+            under = None
+        if cover is None or cv is None:
+            return
+
+        def send(seq, e):
+            try:
+                if under is not None and under.winfo_exists():
+                    under.event_generate(seq, x=e.x_root - under.winfo_rootx(), y=e.y_root - under.winfo_rooty(),
+                                         rootx=e.x_root, rooty=e.y_root, state=e.state, when="now")
+            except tk.TclError:
+                pass
+
+        def release(e):
+            send(f"<ButtonRelease-{num}>", e)
+            try:
+                cover.destroy()
+            except tk.TclError:
+                pass
+        try:
+            cv.bind(f"<B{num}-Motion>", lambda e: send(f"<B{num}-Motion>", e))
+            cv.bind(f"<ButtonRelease-{num}>", release)
         except tk.TclError:
             pass
 

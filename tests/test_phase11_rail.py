@@ -247,6 +247,105 @@ class Review2Test(Case):
         pump(self.app, lambda: self.rail.hidden, timeout=5)
         self.assertIsNone(self.rail._cover)
 
+    def test_see_through_swap_paints_the_whole_note(self):
+        """v1.2.10, the user: de-railing a see-through note left the day twice in its date row (Windows
+        kept the row's old pixels as it moved by the rail's width; Tk redrew only what it changed)."""
+        import winapi
+        from _support import Spy, patched
+        nw = self.nw
+        nw.pad.transparency = 30
+        nw.apply_look()
+        self.settle()
+        painted = Spy()
+        with patched(winapi, "invalidate", painted):
+            self.focus = self.hover = False
+            self.rail.check()
+            pump(self.app, lambda: self.rail.hidden, timeout=5)
+            self.assertTrue(any(c[0] and c[0][0] is nw.win for c in painted.calls), painted.calls)
+            painted.calls.clear()
+            self.hover = True
+            self.rail.check()                       # (back: painted whole again)
+            pump(self.app, lambda: not self.rail.hidden, timeout=5)
+            self.assertTrue(any(c[0] and c[0][0] is nw.win for c in painted.calls), painted.calls)
+
+    def test_a_resize_started_mid_slide_ends(self):
+        """v1.2.10, the user: a resize grabbed while the rail slid froze the app. Its press ended the
+        slide, whose repaint handled the queued release there, inside the press: the resize ended
+        before it had started, and the app thought it still ran (moving: a busy loop)."""
+        from types import SimpleNamespace
+        nw = self.nw
+        self.focus = self.hover = False
+        self.rail.check()
+        pump(self.app, lambda: self.rail._cover is not None or self.rail.hidden, timeout=5)
+        g = nw.grip
+        x, y = g.winfo_rootx() + 4, g.winfo_rooty() + 4
+        nw.grip.event_generate("<ButtonRelease-1>", x=4, y=4, rootx=x + 20, rooty=y + 10, when="tail")
+        nw._resize_start(SimpleNamespace(x_root=x, y_root=y, state=0))      # (the release already queued)
+        pump(self.app, timeout=0.5)
+        self.assertFalse(self.app.moving)
+        self.assertIsNone(nw._cover)                    # (not left as its picture)
+        ticks = []
+        orig = self.app.shots._warm
+        self.app.shots._warm = lambda: (ticks.append(1), orig())
+        pump(self.app, timeout=0.5)
+        self.assertLess(len(ticks), 5)                  # (no busy loop)
+
+    def test_a_resize_grabbed_on_the_sliding_picture_follows_and_ends(self):
+        """v1.2.10, the user: grabbing the corner while the rail slid, the note stuck mid frame. The press
+        landed on the slide's picture, which went at once, and the drag's moves and release (Windows
+        sends them to the window pressed) went nowhere. The picture now carries them to the grip."""
+        nw = self.nw
+        self.focus = self.hover = False
+        self.rail.check()
+        pump(self.app, lambda: self.rail._cover is not None or self.rail.hidden, timeout=5)
+        cover = self.rail._cover
+        if cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        w0 = nw.pad.width
+        g = nw.grip
+        gx, gy = g.winfo_rootx() + 4, g.winfo_rooty() + 4
+        cv = cover.cv
+        cx, cy = gx - cover.winfo_rootx(), gy - cover.winfo_rooty()
+        cv.event_generate("<ButtonPress-1>", x=cx, y=cy, rootx=gx, rooty=gy, when="now")
+        self.assertTrue(self.app.moving)                # (the resize began, from the picture's press)
+        for i in range(1, 6):                           # (far out of the note: the picture carries it)
+            cv.event_generate("<B1-Motion>", x=cx + 30 * i, y=cy + 10 * i, rootx=gx + 30 * i, rooty=gy + 10 * i,
+                              state=0x100, when="now")
+            pump(self.app, timeout=0.03)
+        cv.event_generate("<ButtonRelease-1>", x=cx + 150, y=cy + 50, rootx=gx + 150, rooty=gy + 50,
+                          state=0x100, when="now")
+        pump(self.app, timeout=0.6)
+        self.assertFalse(self.app.moving)
+        self.assertIsNone(nw._cover)
+        self.assertFalse(cover.winfo_exists())
+        self.assertGreater(nw.pad.width, w0 + 100)
+
+    def test_back_right_after_resting_takes_no_stale_picture(self):
+        """v1.2.10, the user's recording: the pointer back just after the rail went, it slid in with a
+        second rail beside it (its picture was of the note not painted again yet). Within RAIL_FRESH_S
+        of the last swap it swaps at once."""
+        import time as _t
+        self.focus = self.hover = False
+        self.rail.check()
+        pump(self.app, lambda: self.rail.hidden and self.rail._cover is None, timeout=5)
+        self.rail.laid_at = _t.monotonic()              # (laid out just now)
+        self.rail.show()
+        self.assertIsNone(self.rail._cover)
+        self.assertFalse(self.rail.hidden)
+
+    def test_pictures_wait_while_moving_without_spinning(self):
+        app, ticks = self.app, []
+        orig = app.shots._warm
+        app.shots._warm = lambda: (ticks.append(1), orig())
+        app.moving = True
+        try:
+            app.shots._stale.add(self.nw.pad.id)
+            app.shots._warm()
+            pump(app, timeout=0.7)
+            self.assertLess(len(ticks), 5, len(ticks))  # (it was hundreds: the clock's idle at once)
+        finally:
+            app.moving = False
+
     def test_a_swap_mid_fade_keeps_its_picture(self):
         self.focus = self.hover = False
         self.rail.check()

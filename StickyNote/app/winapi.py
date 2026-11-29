@@ -184,6 +184,18 @@ def clip_rect(win, x0, y0, x1, y1, radius=0) -> bool:
     return True
 
 
+def invalidate(win) -> None:
+    """All of ``win`` (its child windows too) marked to be painted again, at the event loop's next
+    turn: nothing is handled here (paint_now handles window events at once, which must never run
+    inside an input handler: a mouse release handled there left a resize half-started, v1.2.10)."""
+    try:
+        hwnd = hwnd_of(win) if IS_WINDOWS else 0
+        if hwnd:
+            user32.RedrawWindow(ctypes.c_void_p(hwnd), None, None, 0x0001 | 0x0004 | 0x0080)  # INVALIDATE|ERASE|ALLCHILDREN
+    except Exception:
+        pass
+
+
 def paint_now(win):
     """Paint ``win`` now (it just grew): Windows' paint request reaches Tk as window events,
     which are handled here, and Tk draws at once (idle tasks) instead of a frame later, so the
