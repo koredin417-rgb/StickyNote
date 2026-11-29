@@ -3,11 +3,12 @@
 ## Unreleased
 
 ### Tools
-- **The test suite runs in parallel:** `tools/hidden_tests.py` splits the test files into `-j N`
-  groups (default 4), each on a hidden desktop of its own, balanced by the files' times from the
-  last run, and merges them into one report (every per-test line, every traceback, the usual
-  `Ran N tests` and `OK` / `FAILED` lines). The full suite takes about 6 minutes instead of 20.
-  A failing group does not stop the others; `-j 1` runs it the old way.
+- **The test suite runs in parallel:** `tools/hidden_tests.py` runs the test files on `-j N`
+  hidden desktops at once (default 4). The files wait in a queue, the longest first by their times
+  from the last run, and each desktop takes the next one when it is free; the results merge into
+  one report (every per-test line, every traceback, the usual `Ran N tests` and `OK` / `FAILED`
+  lines). The full suite takes about 5 minutes instead of 20. A failing file does not stop the
+  others; `-j 1` runs it the old way.
 
 ## 1.2.7 — 2026-11-29
 

@@ -9,10 +9,10 @@ desktop of their own that is never shown, so the user's desktop stays as it is.
 
 With no ``--script``, the arguments go to ``unittest`` (``-v``, ``-k``, ``-p``, ``-f``, ``-b``,
 ``--locals``, ``--durations``). The test files that ``-p`` picks (all of them by default) are
-split into ``-j N`` groups (default 4), balanced by how long each file took last time
-(``tools/.test_times.json``, git-ignored; file size where there is no history), and each group
-runs at the same time on a hidden desktop of its own. The groups' results are merged into one
-report: the per-test lines, every failure's traceback, and the usual ``Ran N tests`` and
+run on ``-j N`` hidden desktops at once (default 4). They wait in a queue, the longest first by
+how long each took last time (``tools/.test_times.json``, git-ignored; file size where there is
+no history), and each desktop takes the next file whenever it is free. The results are merged
+into one report: the per-test lines, every failure's traceback, and the usual ``Ran N tests`` and
 ``OK`` / ``FAILED (...)`` lines. A failing group never stops the others. ``-j 1``, a single
 file, or arguments the split does not know (``-s``, ``-t``, test names) run as one
 ``unittest discover -s tests`` the way it always has. The output is printed when the run ends,
@@ -21,10 +21,10 @@ and the exit code is non-zero when any group failed. While it runs, each group's
 """
 import ctypes
 import fnmatch
-import heapq
 import json
 import msvcrt
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -183,10 +183,9 @@ def _save_times(new: dict[str, float]) -> None:
         pass
 
 
-def plan_groups(files: list[str], jobs: int, times: dict[str, float],
-                sizes: dict[str, int]) -> list[list[str]]:
-    """Split ``files`` into at most ``jobs`` groups of about the same run time: longest first, each
-    into the group with the least so far. A file with no past time is guessed from its size."""
+def plan_queue(files: list[str], times: dict[str, float], sizes: dict[str, int]) -> list[list[str]]:
+    """The work queue: ``files`` in bundles (one file, or the files of a ``TOGETHER`` set), the
+    longest first by last run's times. A file with no past time is guessed from its size."""
     known = [f for f in files if f in times]
     per_byte = (sum(times[f] for f in known) / max(1, sum(sizes[f] for f in known))) if known else 1.0
     weight = {f: times[f] if f in times else sizes[f] * per_byte for f in files}
@@ -198,26 +197,57 @@ def plan_groups(files: list[str], jobs: int, times: dict[str, float],
         seen.update(bundle)
         items.append((sum(weight[g] for g in bundle), bundle))
     items.sort(key=lambda it: (-it[0], it[1]))
-    heap = [(0.0, i) for i in range(max(1, min(jobs, len(items))))]
-    groups: list[list[str]] = [[] for _ in heap]
-    for w, bundle in items:
-        load, i = heapq.heappop(heap)
-        groups[i] += bundle
-        heapq.heappush(heap, (load + w, i))
-    return [sorted(g) for g in groups if g]
+    return [bundle for _, bundle in items]
+
+
+def _claim(queue: Path, group: int) -> list[str] | None:
+    """Take the next bundle from the queue: its modules. A bundle is taken by making its mark in
+    ``claimed`` with O_EXCL, which only one group can do (a rename is not enough: on Windows two
+    processes renaming the same file can both succeed)."""
+    claimed = queue.parent / "claimed"
+    for name in sorted(os.listdir(queue)):
+        if (claimed / name).exists():
+            continue
+        try:
+            fd = os.open(claimed / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except OSError:                         # (another group was first)
+            continue
+        os.write(fd, str(group).encode())
+        os.close(fd)
+        return name.split("_", 1)[1][:-5].split("+")
+    return None
+
+
+def _claims(work: Path) -> dict[str, int]:
+    """{bundle as "a, b": the group that took it}."""
+    out = {}
+    for p in (work / "claimed").iterdir():
+        try:
+            out[p.name.split("_", 1)[1][:-5].replace("+", ", ")] = int(p.read_text() or -1)
+        except (OSError, ValueError):
+            pass
+    return out
 
 
 def run_parallel(files: list[str], jobs: int, rest: list[str]) -> int:
+    """Run ``files`` on ``jobs`` hidden desktops at once and print one merged report. The files
+    wait in a queue, longest first; each desktop takes the next one whenever it is free, so a
+    file that runs slower than last time does not hold the others back."""
     times = _load_times()
     sizes = {f: (TESTS / f).stat().st_size for f in files}
-    groups = plan_groups(files, jobs, times, sizes)
-    results_dir = Path(tempfile.mkdtemp(prefix="sticky-results-"))
-    outcomes: list = [None] * len(groups)
+    bundles = plan_queue(files, times, sizes)
+    work = Path(tempfile.mkdtemp(prefix="sticky-results-"))
+    (work / "queue").mkdir()
+    (work / "claimed").mkdir()
+    for k, bundle in enumerate(bundles):
+        (work / "queue" / f"{k:04d}_{'+'.join(f[:-3] for f in bundle)}.todo").touch()
+    n = max(1, min(jobs, len(bundles)))
+    outcomes: list = [None] * n
 
     def run_one(i: int) -> None:
-        report = results_dir / f"group{i}.json"
-        args = [sys.executable, str(Path(__file__).resolve()), "--_group", str(report), *rest,
-                *(f[:-3] for f in groups[i])]
+        report = work / f"group{i}.json"
+        args = [sys.executable, str(Path(__file__).resolve()), "--_group", str(report),
+                str(work / "queue"), str(i), *rest]
         t0 = time.perf_counter()
         try:
             code, output = run_hidden(args)
@@ -230,25 +260,25 @@ def run_parallel(files: list[str], jobs: int, rest: list[str]) -> int:
         outcomes[i] = (code, output, data, time.perf_counter() - t0)
 
     start = time.perf_counter()
-    threads = [threading.Thread(target=run_one, args=(i,)) for i in range(len(groups))]
+    threads = [threading.Thread(target=run_one, args=(i,)) for i in range(n)]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
     wall = time.perf_counter() - start
-    try:
-        for p in results_dir.iterdir():
-            p.unlink()
-        results_dir.rmdir()
-    except OSError:
-        pass
+    taken = _claims(work)
+    claimed = {i: sorted(b for b, g in taken.items() if g == i) for i in range(n)}
+    left = sorted(b for b in (p.name.split("_", 1)[1][:-5].replace("+", ", ")
+                              for p in (work / "queue").iterdir()) if b not in taken)
+    shutil.rmtree(work, ignore_errors=True)
 
     run = skipped = xfail = 0
     errors, failures, unexpected, durations, new_times = [], [], [], [], {}
     for i, (code, output, data, took) in enumerate(outcomes):
         _write(output if not output or output.endswith("\n") else output + "\n")
+        label = f"group {i + 1} of {n} ({', '.join(claimed[i]) or 'no files'})"
         if data is None:
-            errors.append(("ERROR", f"group {i + 1} of {len(groups)}: {', '.join(groups[i])}",
+            errors.append(("ERROR", label,
                            f"The group ended with exit code {code} and no report; its output is above."))
             continue
         run += data["run"]
@@ -258,12 +288,13 @@ def run_parallel(files: list[str], jobs: int, rest: list[str]) -> int:
         failures += [tuple(e) for e in data["failures"]]
         unexpected += data["unexpected_successes"]
         durations += data["durations"]
-        new_times.update({f"{m}.py": t for m, t in data["times"].items()})
+        new_times.update({f"{m}.py": t for m, t in data["times"].items() if f"{m}.py" in sizes})
         if code != 0 and not (data["errors"] or data["failures"] or data["unexpected_successes"]):
-            errors.append(("ERROR", f"group {i + 1} of {len(groups)}: {', '.join(groups[i])}",
-                           f"The group ended with exit code {code}; its output is above."))
-    if not any(a == "-k" or a.startswith("-k") for a in rest) and \
-            not any(a in ("-f", "--failfast") for a in rest):
+            errors.append(("ERROR", label, f"The group ended with exit code {code}; its output is above."))
+    stopped = any(a in ("-f", "--failfast") for a in rest)
+    if left and not stopped:
+        errors.append(("ERROR", "files no group ran", ", ".join(left)))
+    if not any(a == "-k" or a.startswith("-k") for a in rest) and not stopped:
         _save_times(new_times)                  # (only whole files: a filtered run is no measure)
 
     lines = [""]
@@ -281,8 +312,8 @@ def run_parallel(files: list[str], jobs: int, rest: list[str]) -> int:
             top = top[:int(durations_arg)]
         lines += ["Slowest test durations", SEP2]
         lines += ["%-10s %s" % ("%.3fs" % t, name) for name, t in top] + [""]
-    took = " / ".join(f"{o[3]:.0f}s" for o in outcomes)
-    lines += [f"{len(groups)} groups in parallel on hidden desktops, they took {took}", SEP2,
+    took = " / ".join(f"{o[3]:.0f}s ({len(claimed[i])} files)" for i, o in enumerate(outcomes))
+    lines += [f"{n} hidden desktops in parallel: {took}", SEP2,
               "Ran %d test%s in %.3fs" % (run, "s" if run != 1 else "", wall), ""]
     infos = []
     ok = not (errors or failures or unexpected)
@@ -302,12 +333,15 @@ def run_parallel(files: list[str], jobs: int, rest: list[str]) -> int:
     return 0 if ok and all(o[0] == 0 for o in outcomes) else 1
 
 
-def run_group(report: str, args: list[str]) -> int:
-    """Inside a group's hidden desktop: run the named test modules with ``unittest``'s own
-    options, print the per-test lines, and leave the results in ``report`` (JSON) for the merge."""
+def run_group(report: str, queue: str, group: int, args: list[str]) -> int:
+    """Inside a group's hidden desktop: take test files from the queue one after another and run
+    them with ``unittest``'s own options into one result, print the per-test lines, and leave the
+    results in ``report`` (JSON) for the merge."""
     import unittest
     import warnings
     sys.path.insert(0, str(TESTS))
+    queue_dir = Path(queue)
+    loader = unittest.TestLoader()
 
     class GroupResult(unittest.TextTestResult):
         def startTestRun(self):
@@ -333,25 +367,38 @@ def run_group(report: str, args: list[str]) -> int:
                     warnings.simplefilter(self.warnings)
                 result.startTestRun()
                 try:
-                    test(result)
+                    while test is not None and not result.shouldStop:
+                        test(result)
+                        mods = _claim(queue_dir, group)
+                        test = loader.loadTestsFromNames(mods) if mods else None
                 finally:
                     result.stopTestRun()
             if result.dots:
                 self.stream.writeln()
             self.stream.flush()
-            d = result.getDescription
-            data = {"run": result.testsRun, "skipped": len(result.skipped),
-                    "expected_failures": len(result.expectedFailures),
-                    "unexpected_successes": [d(t) for t in result.unexpectedSuccesses],
-                    "errors": [("ERROR", d(t), err) for t, err in result.errors],
-                    "failures": [("FAIL", d(t), err) for t, err in result.failures],
-                    "durations": [(str(t), s) for t, s in getattr(result, "collectedDurations", [])],
-                    "times": result.times}
-            Path(report).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            _report(report, result)
             return result
 
-    prog = unittest.main(module=None, argv=["python -m unittest", *args], testRunner=GroupRunner, exit=False)
+    first = _claim(queue_dir, group)
+    if not first:                               # (the other groups took every file)
+        _report(report, None)
+        return 0
+    prog = unittest.main(module=None, argv=["python -m unittest", *args, *first], testRunner=GroupRunner,
+                         testLoader=loader, exit=False)
     return 0 if prog.result.wasSuccessful() else 1
+
+
+def _report(path: str, result) -> None:
+    d = result.getDescription if result else str
+    r = result or type("Empty", (), {"testsRun": 0, "skipped": [], "expectedFailures": [], "times": {},
+                                     "unexpectedSuccesses": [], "errors": [], "failures": []})()
+    data = {"run": r.testsRun, "skipped": len(r.skipped), "expected_failures": len(r.expectedFailures),
+            "unexpected_successes": [d(t) for t in r.unexpectedSuccesses],
+            "errors": [("ERROR", d(t), err) for t, err in r.errors],
+            "failures": [("FAIL", d(t), err) for t, err in r.failures],
+            "durations": [(str(t), s) for t, s in getattr(r, "collectedDurations", [])],
+            "times": r.times}
+    Path(path).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
 
 def main(argv: list[str]) -> int:
@@ -359,7 +406,7 @@ def main(argv: list[str]) -> int:
     if argv[:1] == ["--script"]:
         args = [python, *argv[1:]]
     elif argv[:1] == ["--_group"]:
-        return run_group(argv[1], argv[2:])
+        return run_group(argv[1], argv[2], int(argv[3]), argv[4:])
     else:
         jobs, pattern, rest, plain, every = _split_args(argv)
         files = sorted(f.name for f in TESTS.glob("*.py") if fnmatch.fnmatch(f.name, pattern))

@@ -13,10 +13,11 @@ tests in `tests/`, tools in `tools/`. Run Python with the bundled runtime:
 - GUI tests and captures run on a hidden desktop only, never on the user's screen:
   `.\StickyNote\runtime\python.exe tools\hidden_tests.py` (whole suite, `-v` for names),
   `-p "test_x.py"` for one file, `-k name` to filter, `--script path args` for a capture script.
-  The suite runs in parallel: `-j N` groups of files (default 4), each on its own hidden desktop,
-  balanced by the last run's per-file times (`tools/.test_times.json`), merged into one report;
-  `-j 1` is the old single run. Files that use something shared by every desktop (the clipboard)
-  stay in one group: add them to `TOGETHER` in the runner.
+  The suite runs in parallel on `-j N` hidden desktops (default 4): the files wait in a queue,
+  longest first by the last run's times (`tools/.test_times.json`), each desktop takes the next
+  when free, and the results merge into one report; `-j 1` is the old single run. Files that use
+  something shared by every desktop (the clipboard) run together: add them to `TOGETHER` in the
+  runner.
 - The full suite takes ~6 minutes: post a progress bar with an ETA in the chat while it runs
   (count finished tests across every group's live log, `%TEMP%\sticky-hidden-*\out.txt`), and
   do the work that doesn't depend on its result meanwhile.
