@@ -1744,7 +1744,41 @@ class SettingsView(SettingsPages):
                 self._draw_empty(cv, add=i == len(colors))
         self._sync_warning(which)
 
+    def make_ahead(self):
+        """The list showing and the app quiet: its pages made, one at a time (a page made at its first
+        opening was 23 ms of the 95 before the drill's first frame, timed on the user's desktop,
+        v1.2.14). Unseen: made, not packed. They go with the view (_free_settings)."""
+        if getattr(self, "_ahead_asked", False):
+            return
+        self._ahead_asked = True
+        import weakref
+        ref = weakref.ref(self)             # (not holding a closed note's view till the app is quiet)
+        self.app.clock.idle(lambda: ref() is not None and ref()._make_next())
+
+    def _make_next(self):
+        self._ahead_asked = False
+        if self.nw._settings_view is not self or self.nw.view != "settings" or self.nw._closing:
+            return
+        made = dict(self.pages)
+        for key in self.list.rows:
+            if key not in made and self.has_page(key):
+                try:
+                    self.pages[key]
+                except (KeyError, tk.TclError):
+                    return
+                import weakref              # (the next soon: 80 ms on if nothing moves, else when quiet)
+                ref = weakref.ref(self)
+                self.app.root.after(80, lambda: ref() is not None and ref()._next_soon())
+                return
+
+    def _next_soon(self):
+        if self.app.clock.busy:
+            self.make_ahead()
+        else:
+            self._make_next()
+
     def sync(self):
+        self.make_ahead()
         self._syncing = True
         try:
             c = self.nw.colors

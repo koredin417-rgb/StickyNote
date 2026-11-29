@@ -592,7 +592,6 @@ class SettingsPagesTest(Case):
     def test_every_page_has_its_icon_title_and_a_card(self):
         import settings_pages
         sv = self.open()
-        cards = len(sv.cards)
         for key in settings_pages.PAGE_KEYS:
             sv.open(key, animated=False)
             self.settle(0.05)
@@ -600,8 +599,8 @@ class SettingsPagesTest(Case):
             self.assertTrue(str(icon.cget("image")), key)
             self.assertTrue(title.cget("text").startswith(tr(key)), key)
             self.assertTrue(words.cget("text"), key)
-            self.assertGreater(len(sv.cards), cards, key)
-            cards = len(sv.cards)
+            page = str(sv.pages[key])                   # (a card of its own: v1.2.14 pages are made ahead,
+            self.assertTrue(any(str(card).startswith(page + ".") for card, _s in sv.cards), key)   # not at opening)
             sv.close(animated=False)
         self.assertFalse(sv.has_page("set_pin_limit"))           # (no page: a stepper in its row)
 

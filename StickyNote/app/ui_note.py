@@ -666,7 +666,7 @@ class NoteWindow:
         if getattr(run, "_last", None) is not None and getattr(run, "_box", None) == box:
             self._full_shot = run._last_full    # (a drill running: its frame showing now, where the next
             return run._last.copy(), box        # one starts; the note under it is already the new page)
-        shot = (self.app.shots.peek(self) if self.view == "home" else None) or self.app.shots.fresh(self, keep=False)
+        shot = (self.app.shots.peek(self) if self.view == "home" else None) or self.app.shots.fresh(self, keep=False, drawn=True)
         if shot is None:                    # (the memo's picture kept if still current: v1.2.14)
             return None
         self._full_shot = shot             # (the whole note: the drill's rail and top bar, v1.2.14)
@@ -884,13 +884,15 @@ class NoteWindow:
             out = anim.ease_out(min(1.0, ms / DRILL_OUT_MS))
             g = (1 + DRILL_GROW * out if forward else 1 - (1 - DRILL_FROM) * out) if moves else 1.0
             img = Image.blend(scaled(old, g), blank, out)
+            t = 0.0
             if top._after is not None and ms >= DRILL_IN_AT_MS:
                 t = anim.ease_out((ms - DRILL_IN_AT_MS) / (DRILL_MS - DRILL_IN_AT_MS))
                 s = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
                 img = Image.blend(img, scaled(top._after, s), t)
             top._last, top._last_full = img, None
-            if top._chrome is not None:     # (the whole note: its rail and top bar round the page area)
-                frame = top._chrome.copy()
+            if top._chrome is not None:     # (the whole note: its rail and top bar round the page area; the
+                frame = (full.copy() if t <= 0 or top._chrome is full   # list's title till the page comes,
+                         else Image.blend(full, top._chrome, t))       # then the page's with it, v1.2.14)
                 frame.paste(img, (ox, oy))
                 img = top._last_full = frame
             photo.paste(img)
@@ -1017,13 +1019,15 @@ class NoteWindow:
             out = anim.ease_out(min(1.0, ms / DRILL_OUT_MS))
             g = (1 + DRILL_GROW * out if forward else 1 - (1 - DRILL_FROM) * out) if moves else 1.0
             img = Image.blend(scaled(old, g), blank, out)
+            t = 0.0
             if cv._after is not None and ms >= DRILL_IN_AT_MS:
                 t = anim.ease_out((ms - DRILL_IN_AT_MS) / (DRILL_MS - DRILL_IN_AT_MS))
                 z = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
                 img = Image.blend(img, scaled(cv._after, z), t)
             cv._last, cv._last_full = img, None
-            if cv._chrome is not None:
-                frame = cv._chrome.copy()
+            if cv._chrome is not None:      # (the list's title till the page comes, then the page's with it:
+                frame = (full.copy() if t <= 0 or cv._chrome is full    # the list under the new title read
+                         else Image.blend(full, cv._chrome, t))        # as Settings again, v1.2.14)
                 frame.paste(img, (ox, oy))
                 for a, b, a2, b2 in holes:
                     frame.paste(full.crop((a, b, a2, b2)), (a, b))

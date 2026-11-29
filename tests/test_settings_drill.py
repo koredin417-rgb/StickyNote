@@ -144,6 +144,62 @@ class DrillTest(unittest.TestCase):
         live = capture(nw.win, drawn=True).convert("RGB").crop((b[0], b[1], b[0] + after.width, b[1] + after.height))
         self.assertIsNone(ImageChops.difference(after, live).getbbox())     # (the page as it shows after)
 
+    def test_top_bar_changes_with_the_page_not_before(self):
+        """(v1.2.14, the user's screen, grabbed: the list at full strength under the new page's title for
+        the drill's first frames, "it shows the settings page, then the page") the top bar keeps the
+        list's title while the list goes, and comes with the new page."""
+        sv, nw = self.see_through(), self.nw
+        tops = []
+        real = nw.win.attributes
+
+        def attributes(*a):
+            c = nw._page_cover
+            if len(a) >= 2 and a[0] == "-alpha" and c is not None and getattr(c, "_last_full", None) is not None:
+                tops.append((c._after is not None, c._last_full.crop((0, 0, c._last_full.width, c._box[1])).copy()))
+            return real(*a)
+        nw.win.attributes = attributes
+        try:
+            sv.open("set_color")
+            pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+        finally:
+            nw.win.attributes = real
+        old_top = tops[0][1]
+        taken = [t for has, t in tops if has]
+        self.assertTrue(taken)
+        self.assertIsNone(ImageChops.difference(taken[0], old_top).getbbox())      # (still the list's)
+        self.assertIsNotNone(ImageChops.difference(taken[-1], old_top).getbbox())  # (the page's by the end)
+
+    def test_list_picture_read_from_its_own_drawing(self):
+        """(v1.2.14, timed on the user's desktop: the picture at the click took 12-21 ms by PrintWindow,
+        ~1 ms copied from the note's own drawing; the same picture, logged on their screen)"""
+        import winapi
+        from _support import patched
+        sv, nw = self.see_through(), self.nw
+        calls = []
+        real = winapi.snapshot
+
+        def snapshot(*a, **kw):
+            calls.append((nw._page_cover is None, kw.get("drawn", False)))
+            return real(*a, **kw)
+        with patched(winapi, "snapshot", snapshot):
+            sv.open("set_color")
+            pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+        before = [drawn for no_cover, drawn in calls if no_cover]
+        self.assertTrue(before)
+        self.assertTrue(all(before))
+
+    def test_pages_made_ahead_while_the_list_shows(self):
+        """(v1.2.14, timed on the user's desktop: a page made at its first opening, 23 ms of the 95 before
+        the drill's first frame) the list showing and the app quiet, its pages are made, one at a time,
+        unseen."""
+        sv = self.open_settings()
+        pump(self.app, lambda: "set_color" in dict(sv.pages), timeout=4.0)
+        self.assertIn("set_color", dict(sv.pages))
+        self.assertFalse(dict(sv.pages)["set_color"].winfo_ismapped())
+        self.assertIsNone(sv.opened)
+        pump(self.app, lambda: all(k in dict(sv.pages) for k in sv.list.rows if sv.has_page(k)), timeout=3.0)
+        self.assertEqual([k for k in sv.list.rows if sv.has_page(k) and k not in dict(sv.pages)], [])   # (all soon)
+
     def test_see_through_back_mid_drill_never_shows_the_live_note(self):
         """(v1.2.14, the user: going in and out quickly, the list showed once more before the page) a
         drill started while one runs ended it first: the note as it is (the new page already under it)
