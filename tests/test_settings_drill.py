@@ -66,7 +66,9 @@ class DrillTest(unittest.TestCase):
         sv = self.open_settings()
         sv.open("set_font")
         cover = nw._page_cover
-        self.assertAlmostEqual(float(nw.win.attributes("-alpha")), 0.0, places=3)   # (the note: hidden under)
+        hidden = float(nw.win.attributes("-alpha"))     # (the note: hidden under it, at 1/255: still hit by
+        self.assertGreater(hidden, 0.0)                 # the pointer, a click never falls to the app behind)
+        self.assertLessEqual(hidden, 1.5 / 255)
         self.assertAlmostEqual(float(cover.attributes("-alpha")), nw.pad.alpha, places=2)   # (at its level)
         pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
         self.assertAlmostEqual(float(nw.win.attributes("-alpha")), nw.pad.alpha, places=3)  # (back, exactly)
@@ -105,6 +107,49 @@ class DrillTest(unittest.TestCase):
             self.app.root.dooneevent(4 | 16 | 2)            # (window and timer events, no idle)
         self.assertGreaterEqual(len(sets), 8)
         self.assertGreater(len(set(round(v * 255) for v in sets)), 1)    # (a new byte, frame to frame)
+
+    def test_its_window_shows_its_picture(self):
+        """(v1.2.14, the user's recording: on a see-through note the note vanished for the drill and the
+        page just appeared.) A click-through layered window's picture never reached the screen (and
+        photographs black): the drill's window is not click-through."""
+        from PIL import ImageStat
+        from shots import capture
+        sv, nw = self.open_settings(), self.nw
+        sv.open("set_font")
+        cover = nw._page_cover
+        pump(self.app, timeout=0.05)
+        shot = capture(cover)
+        self.assertIsNotNone(shot)
+        self.assertGreater(sum(ImageStat.Stat(shot.convert("RGB")).mean) / 3, 30)    # (its picture, not black)
+        pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+
+    def test_a_press_during_it_ends_it_and_reaches_the_page(self):
+        sv, nw = self.open_settings(), self.nw
+        sv.open("set_font")
+        pump(self.app, lambda: self.app.clock.active(nw._page_cover, "drill"), timeout=0.5)
+        cover = nw._page_cover
+        target = sv.font_picker.label
+        got = []
+        target.bind("<ButtonPress-1>", lambda e: got.append(1), add="+")
+        x, y = target.winfo_rootx() + 5, target.winfo_rooty() + 5
+        cv = cover.winfo_children()[0]
+        cv.event_generate("<ButtonPress-1>", x=x - cover.winfo_rootx(), y=y - cover.winfo_rooty(),
+                          rootx=x, rooty=y, when="tail")
+        pump(self.app, timeout=0.2)
+        self.assertIsNone(nw._page_cover)
+        self.assertFalse(cover.winfo_exists())
+        self.assertEqual(got, [1])
+
+    def test_it_covers_the_whole_note(self):
+        """(v1.2.14, the user's recording: the rail and top bar vanished for the drill, the note hidden
+        under a page-sized picture) its window is the note's size, the rail and top bar in its picture."""
+        sv, nw = self.open_settings(), self.nw
+        sv.open("set_font")
+        cover = nw._page_cover
+        pump(self.app, timeout=0.05)
+        self.assertEqual((cover.winfo_width(), cover.winfo_height()), (nw.win.winfo_width(), nw.win.winfo_height()))
+        self.assertIsNotNone(cover._chrome)
+        pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
 
     def test_motion_off_no_cover(self):
         self.app.set_motion("off")

@@ -92,7 +92,9 @@ class SettingsList:
         cv.bind("<Configure>", lambda e: self.layout(e.width), add="+")
         cv.bind("<Motion>", self._motion, add="+")
         cv.bind("<Leave>", self._leave, add="+")
+        cv.bind("<ButtonPress-1>", self._press, add="+")
         cv.bind("<ButtonRelease-1>", self._release, add="+")
+        self._pressed: Row | None = None
 
     # ---- asking
     def text(self, item) -> str:
@@ -271,10 +273,14 @@ class SettingsList:
             self._hover = None
         self._tip_for(None, 0, 0)
 
+    def _press(self, e):
+        self._pressed = self.row_at(self.cv.canvasx(e.x), self.cv.canvasy(e.y))
+
     def _release(self, e):
         r = self.row_at(self.cv.canvasx(e.x), self.cv.canvasy(e.y))
-        if r is not None and not r.quick:
-            self.sv.open(r.key)
+        pressed, self._pressed = self._pressed, None
+        if r is not None and not r.quick and r is pressed:     # (the row pressed: a press on one and a
+            self.sv.open(r.key)                                 # release on another opened that one)
 
     # ---- tips: a quick row's help on its name and icon, a cut name's whole text on it
     def _tip_for(self, r, x, y):

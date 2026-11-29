@@ -156,8 +156,9 @@ class SettingsCardsTest(Case):
         sv = self.open()
         cv, r = sv.list.cv, sv.list_rows["set_font"]
         x0, y0, x1, y1 = cv.bbox(r.name)                # (a release on its name, on the list's canvas)
-        cv.event_generate("<ButtonRelease-1>", x=int((x0 + x1) / 2 - cv.canvasx(0)),
-                          y=int((y0 + y1) / 2 - cv.canvasy(0)))
+        x, y = int((x0 + x1) / 2 - cv.canvasx(0)), int((y0 + y1) / 2 - cv.canvasy(0))
+        cv.event_generate("<ButtonPress-1>", x=x, y=y)  # (a click: press and release on the row)
+        cv.event_generate("<ButtonRelease-1>", x=x, y=y)
         self.settle(0.1)
         self.assertEqual(sv.opened, "set_font")
 

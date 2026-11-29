@@ -111,6 +111,15 @@ class SettingsListTest(unittest.TestCase):
         pump(self.app, timeout=0.5)
         self.assertEqual(sv.opened, "set_font")
 
+    def test_a_release_opens_only_the_row_pressed(self):
+        """(v1.2.14 review) a press on one row and a release on another opened the other."""
+        sv = self.open_at(260, 260)
+        lst, cv = sv.list, sv.list.cv
+        self.send(cv, "<ButtonPress-1>", *_center(cv, lst.rows["set_color"].bg))
+        self.send(cv, "<ButtonRelease-1>", *_center(cv, lst.rows["set_font"].bg))
+        pump(self.app, timeout=0.3)
+        self.assertIsNone(sv.opened)
+
     def test_quick_control_stacks_when_narrow(self):
         sv = self.open_at(600, 700)
         lst = sv.list
