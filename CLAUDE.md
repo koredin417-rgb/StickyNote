@@ -15,14 +15,15 @@ tests in `tests/`, tools in `tools/`. Run Python with the bundled runtime:
   `-p "test_x.py"` for one file, `-k name` to filter, `--script path args` for a capture script.
   The suite runs in parallel on `-j N` hidden desktops (default 4): the files wait in a queue,
   longest first by the last run's times (`tools/.test_times.json`), each desktop takes the next
-  when free, and the results merge into one report; `-j 1` is the old single run. A few files
-  that fail are run once more alone (the report names them: "passed" there means it failed only
-  with several desktops at once; `--no-rerun` to see the first results). Files that use
+  when free, and the results merge into one report; `-j 1` is the old single run. Files that use
   something shared by every desktop (the clipboard) run together: add them to `TOGETHER` in the
-  runner.
-- The full suite takes ~6 minutes: post a progress bar with an ETA in the chat while it runs
-  (count finished tests across every group's live log, `%TEMP%\sticky-hidden-*\out.txt`), and
-  do the work that doesn't depend on its result meanwhile.
+  runner. A test that fails only in the parallel run is a real isolation bug until shown
+  otherwise; `--rerun` runs a few failing files once more alone to tell. The runner's own tests
+  are `tests/test_hidden_tests.py`.
+- The full suite takes ~3.5 minutes: post a progress bar with an ETA in the chat while it runs
+  (count finished tests across every desktop's live log, `%TEMP%\sticky-hidden-*\out.txt`; a
+  desktop's log goes when it finishes), and do the work that doesn't depend on its result
+  meanwhile.
 - A test about input must send real events through Tk's queue (`event_generate(..., when="tail")`
   on a timer), not call handlers directly: a key the text binds itself hides from `<KeyPress>`.
 

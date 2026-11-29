@@ -13,10 +13,10 @@ run on ``-j N`` hidden desktops at once (default 4). They wait in a queue, the l
 how long each took last time (``tools/.test_times.json``, git-ignored; file size where there is
 no history), and each desktop takes the next file whenever it is free. The results are merged
 into one report: the per-test lines, every failure's traceback, and the usual ``Ran N tests`` and
-``OK`` / ``FAILED (...)`` lines. A failing file never stops the others. Up to ``RERUN_MAX``
-files that failed are then run once more, alone on one desktop, as the old single run had them
-(several desktops at once can starve a motion test of a frame); their second results count, and
-the report names each with "passed" or "failed again" (``--no-rerun``: no second run). ``-j 1``,
+``OK`` / ``FAILED (...)`` lines. A failing file never stops the others. ``--rerun`` runs up to
+``RERUN_MAX`` files that failed once more, alone on one desktop, as the old single run had them
+(to tell a test that only fails beside others from a real failure); their second results count,
+and the report names each with "passed" or "failed again". ``-j 1``,
 a single file, or arguments the split does not know (``-s``, ``-t``, test names) run as one
 ``unittest discover -s tests`` the way it always has. The output is printed when the run ends,
 and the exit code is non-zero when anything failed. While it runs, each desktop's live log is a
@@ -126,7 +126,7 @@ _FLAGS = {"-v", "--verbose", "-q", "--quiet", "-f", "--failfast", "-c", "--catch
           "--locals"}
 _VALUED = {"-k", "--durations"}
 SEP1, SEP2 = "=" * 70, "-" * 70
-RERUN_MAX = 6                   # more files failing than this is no starved frame: no second run
+RERUN_MAX = 6                   # --rerun: more files failing than this is a real break, no second run
 
 
 def _write(text: str) -> None:
@@ -328,12 +328,12 @@ class _Merged:
         return sum(c[key] for c in self.mods.values())
 
 
-def run_parallel(files: list[str], jobs: int, rest: list[str], rerun: bool = True) -> int:
+def run_parallel(files: list[str], jobs: int, rest: list[str], rerun: bool = False) -> int:
     """Run ``files`` on ``jobs`` hidden desktops at once and print one merged report. The files
     wait in a queue, longest first; each desktop takes the next one whenever it is free, so a
-    file that runs slower than last time does not hold the others back. A few files that fail
-    there are run once more, alone on one desktop (as the old single run had them): several
-    desktops at once can starve a motion test of a frame or two. The report names them."""
+    file that runs slower than last time does not hold the others back. With ``rerun``, a few
+    files that fail are run once more, alone on one desktop (as the old single run had them),
+    and the report names them."""
     times = _load_times()
     sizes = {f: (TESTS / f).stat().st_size for f in files}
     start = time.perf_counter()
@@ -442,7 +442,14 @@ def run_group(report: str, queue: str, group: int, args: list[str]) -> int:
             super().stopTest(test)
             now = time.perf_counter()           # (the time since the last test: set-ups count too)
             self.mod(test)["time"] += now - self.mark
-            self.mark = now
+            self.mark, self.last = now, test
+
+        def file_done(self):
+            """A file's run has ended: its tear-downs since its last test are its own time."""
+            now = time.perf_counter()
+            if getattr(self, "last", None) is not None:
+                self.mod(self.last)["time"] += now - self.mark
+            self.mark, self.last = now, None
 
         def addSkip(self, test, reason):
             super().addSkip(test, reason)
@@ -471,6 +478,7 @@ def run_group(report: str, queue: str, group: int, args: list[str]) -> int:
                         # this the next file's first test would tear that class and its module
                         # down once more (a tearDownClass that destroys its Tk root then fails).
                         result._previousTestClass = None
+                        result.file_done()
                         mods = _claim(queue_dir, group)
                         test = loader.loadTestsFromNames(mods) if mods else None
                 finally:
@@ -515,8 +523,8 @@ def main(argv: list[str]) -> int:
     elif argv[:1] == ["--_group"]:
         return run_group(argv[1], argv[2], int(argv[3]), argv[4:])
     else:
-        rerun = "--no-rerun" not in argv
-        argv = [a for a in argv if a != "--no-rerun"]
+        rerun = "--rerun" in argv
+        argv = [a for a in argv if a != "--rerun"]
         jobs, pattern, rest, plain, every = _split_args(argv)
         files = sorted(f.name for f in TESTS.glob("*.py") if fnmatch.fnmatch(f.name, pattern))
         if plain is None and jobs > 1 and len(files) > 1:
