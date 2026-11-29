@@ -350,9 +350,9 @@ class Review2Test(Case):
             pump(self.app, timeout=0.2)
         self.assertTrue(any(c[0] and c[0][0] is nw.win for c in painted.calls))   # (painted at once: its own end)
         a = round(nw.pad.alpha, 4)
-        own = round(nw.pad.alpha * 255)                 # (v1.2.14: a byte over, never under: no darker flash)
-        self.assertIn(own + 1, [round(v * 255) for v in sets])          # (another byte: composed anew)
-        self.assertTrue(all(round(v * 255) >= own for v in sets), sets)
+        import rail_calm
+        own = round(nw.pad.alpha * 255)
+        self.assertIn(own - rail_calm.RAIL_NUDGE, [round(v * 255) for v in sets])     # (another byte: shown anew)
         self.assertEqual(sets[-1], a)
         self.assertLessEqual(abs(self.rail.laid_at - ended), 0.1)
 
@@ -375,11 +375,11 @@ class Review2Test(Case):
         self.assertGreaterEqual(len(flushed.calls), 5)
         self.assertGreaterEqual(len(flushed.calls), steps - 2, (len(flushed.calls), steps))
 
-    def test_a_slide_never_dims_a_see_through_note(self):
-        """v1.2.14 (the user's recording: a blink coming back mid-fade): each frame of a slide composes a
-        see-through note anew by setting its alpha a byte off; 2/255 under its own every other frame made
-        the whole note shimmer darker during a slide and snap back as it ended. Now one byte over, then
-        its own: never under, never more than a byte."""
+    def test_each_frame_nudges_the_alpha_under_and_back(self):
+        """Each frame of a slide has Windows show a see-through note anew by setting its alpha a whole
+        byte off and back. Two bytes UNDER: v1.2.14 tried a byte over, and on the user's screen the rail's
+        going never showed (their recordings: the rail there, then all but gone, frame to frame)."""
+        import rail_calm
         nw = self.nw
         nw.set_transparency(40)
         pump(self.app, timeout=0.2)
@@ -388,14 +388,15 @@ class Review2Test(Case):
         for _ in range(6):
             self.rail._recompose()
             seen.append(round(float(nw.win.attributes("-alpha")) * 255))
-        self.assertEqual(set(seen), {own, own + 1}, seen)
+        self.assertEqual(set(seen), {own, own - rail_calm.RAIL_NUDGE}, seen)
         self.assertTrue(all(a != b for a, b in zip(seen, seen[1:])), seen)   # (a new value every frame)
 
     def test_a_slide_end_always_shows_at_once(self):
         """v1.2.14 (the user: "as if the note refreshes" as the slide back ends): Windows shows a see-through
         note anew only when its alpha changes. The end set its own alpha; when the last frame had left it
         there (every other frame does), nothing changed and an old frame stayed up till the late repaint,
-        40 ms on. The end now always changes it (a byte over, then its own), whatever the last frame."""
+        40 ms on. The end now always changes it (bytes under, then its own), whatever the last frame."""
+        import rail_calm
         nw, rc = self.nw, self.rail
         nw.set_transparency(40)
         pump(self.app, timeout=0.2)
@@ -428,7 +429,7 @@ class Review2Test(Case):
             finally:
                 nw.win.attributes, rc._end_cover = real_attr, real_end
             self.assertGreaterEqual(len(sets), 2, (parity, sets))
-            self.assertEqual(sets[-2:], [own + 1, own], (parity, sets))
+            self.assertEqual(sets[-2:], [own - rail_calm.RAIL_NUDGE, own], (parity, sets))
             self.hover = True
             rc.check()
             pump(self.app, lambda: not rc.hidden and rc._cover is None, timeout=5)
