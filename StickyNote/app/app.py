@@ -32,6 +32,8 @@ import sys
 import time
 import tkinter as tk
 import tkinter.font as tkfont
+import tk_names
+tk_names.install()                  # (before any Tk: Tcl command names never given twice)
 import traceback
 import math
 from datetime import date, datetime, timedelta
