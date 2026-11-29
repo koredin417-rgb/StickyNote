@@ -485,6 +485,37 @@ class Review2Test(Case):
             self.app.root.dooneevent(4 | 16 | 2)
         self.assertFalse(rc.hidden)                     # (turned back while the mouse still moved)
 
+    def test_the_pointer_back_while_a_rest_starts_never_runs_two_slides(self):
+        """v1.2.14 (the user's screenshot: two rails side by side; then the app died, RecursionError): putting
+        up a rest's picture handles waiting window events; the pointer back ran a whole slide back in there,
+        and then the rest's slide ran over it, with a picture of the rail still in: two slides, two rails.
+        Nested again and again, the stack ran out. A swap is never started inside another."""
+        nw, rc = self.nw, self.rail
+        alive, most = [], [0]
+        real = rc._cover_window
+
+        def cover_window(shot):
+            top = real(shot)
+            if top is not None:
+                alive.append(top)
+                most[0] = max(most[0], sum(1 for t in alive if t.winfo_exists()))
+                if len(alive) == 1:             # (the rest's: the pointer back, as paint_now handles it)
+                    self.hover = True
+                    rc.check()
+                    most[0] = max(most[0], sum(1 for t in alive if t.winfo_exists()))
+            return top
+        rc._cover_window = cover_window
+        self.focus = self.hover = False
+        rc.check()
+        pump(self.app, lambda: rc._cover is not None or rc.hidden, timeout=5)
+        if not alive:
+            self.skipTest("no picture here (no shot of the note)")
+        pump(self.app, lambda: rc._cover is None and not rc.hidden, timeout=3)
+        pump(self.app, timeout=0.3)
+        self.assertEqual(most[0], 1)                    # (never two slides at once)
+        self.assertFalse(rc.hidden)
+        self.assertTrue(nw.rail.winfo_ismapped())
+
     def test_the_late_repaint_paints_for_real(self):
         """v1.2.13 (the user's screenshot: the date twice, over the rail come back, on a see-through note):
         a mark to repaint left the old pixels; once laid out the note is painted at once (its child

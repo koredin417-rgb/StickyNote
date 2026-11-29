@@ -165,6 +165,11 @@ class CalmRail:
         """Back at once when wanted; resting RAIL_REST_MS after nothing wants it (checked again then).
         Closing or folded: left as it is (no rail coming back as the note fades out)."""
         nw = self.nw
+        if getattr(self, "_in_swap", 0) or winapi.painting():
+            self._check_later()             # (inside a swap being set up or a frame: putting up a picture
+            return                          # handles waiting events, and the pointer back ran a whole slide in
+                                            # there, then the first ran over it: two rails; nested again and
+                                            # again, the stack ran out, the user, v1.2.14). Just after instead.
         if nw._closing or nw.pad.collapsed or nw.rolling or nw.minimized:
             self._cancel()
             return
@@ -178,6 +183,17 @@ class CalmRail:
         self._cancel()
         if self.hidden:
             self.show()
+
+    def _check_later(self):
+        if getattr(self, "_later_check", None) is None:
+            try:
+                self._later_check = self.nw.win.after(1, self._run_later_check)
+            except tk.TclError:
+                pass
+
+    def _run_later_check(self):
+        self._later_check = None
+        self.check()
 
     def _rested(self):
         self._job = None
@@ -224,6 +240,13 @@ class CalmRail:
         return time.monotonic() - self._shown_at >= RAIL_ARM_S
 
     def _swap(self, hidden, cover=True):
+        self._in_swap = getattr(self, "_in_swap", 0) + 1     # (a check meanwhile: just after, never inside)
+        try:
+            self._swap_now(hidden, cover)
+        finally:
+            self._in_swap -= 1
+
+    def _swap_now(self, hidden, cover=True):
         """The rail out of the layout (the memo takes its room) or back. Smooth first (the user's
         call): the rail slides out to the side fading into the page (or in from it) while the date
         row and the text glide over by its width; the dot, - and x and the grip stay where they are.
@@ -785,10 +808,13 @@ class CalmRail:
             if frame_rgb is not None:                              # the window's own edge, kept on top
                 ImageDraw.Draw(img).rectangle((0, 0, w - 1, h - 1), outline=frame_rgb, width=e)
             photo.paste(img)
+            self._in_swap = getattr(self, "_in_swap", 0) + 1     # (a check in the idle work below: just after)
             try:                                    # drawn and on the screen in this tick: an idle callback
                 cv.update_idletasks()               # waited while the mouse moved (events all the time), and
             except tk.TclError:                     # coming back mid-fade the slide stood still, then the rail
                 return                              # was just there (the user, v1.2.14)
+            finally:
+                self._in_swap -= 1
             self._present()
             _log("step", round(k, 3))
         top.step = step
