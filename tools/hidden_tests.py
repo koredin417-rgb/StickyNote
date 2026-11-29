@@ -138,15 +138,20 @@ def _split_args(argv: list[str]):
     """(jobs, pattern, unittest args for a group, plain, every): ``every`` is ``argv`` without
     ``-j``, for one ``discover`` run; ``plain`` is the same when only that run can take them (an
     argument the split does not know), else ``None``."""
+    def desktops(text: str) -> int:
+        if not text.isdigit() or int(text) < 1:
+            raise SystemExit(f"hidden_tests: -j wants how many desktops, 1 or more (not {text!r})")
+        return int(text)
+
     jobs, pattern, rest, plain, unknown = DEFAULT_JOBS, "test*.py", [], [], False
     i = 0
     while i < len(argv):
         a = argv[i]
         if a in ("-j", "--jobs") and i + 1 < len(argv):
-            jobs, i = int(argv[i + 1]), i + 2
+            jobs, i = desktops(argv[i + 1]), i + 2
             continue
-        if a.startswith("--jobs=") or (a.startswith("-j") and a[2:].isdigit()):
-            jobs, i = int(a.split("=", 1)[1] if "=" in a else a[2:]), i + 1
+        if a.startswith("--jobs=") or (a.startswith("-j") and len(a) > 2):
+            jobs, i = desktops(a.split("=", 1)[1] if "=" in a else a[2:]), i + 1
             continue
         plain.append(a)
         if a in ("-p", "--pattern") and i + 1 < len(argv):
@@ -461,6 +466,11 @@ def run_group(report: str, queue: str, group: int, args: list[str]) -> int:
                 try:
                     while test is not None and not result.shouldStop:
                         test(result)
+                        # Each file is a run of its own (its class and module tear-downs ran at
+                        # its end), but unittest keeps its last class on the result: without
+                        # this the next file's first test would tear that class and its module
+                        # down once more (a tearDownClass that destroys its Tk root then fails).
+                        result._previousTestClass = None
                         mods = _claim(queue_dir, group)
                         test = loader.loadTestsFromNames(mods) if mods else None
                 finally:
