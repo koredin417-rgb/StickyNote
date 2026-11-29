@@ -158,6 +158,16 @@ class ClockTest(unittest.TestCase):
         self.run_for(anim.IDLE_S)
         self.assertEqual(ran, [1])
 
+    def test_idle_work_asked_after_an_idle_run_comes_soon(self):
+        """(v1.2.14) once quiet a while, idle work runs, then the clock looks again only IDLE_REPEAT_S on:
+        work asked meanwhile (a note's Settings made ahead, a picture to take) waited up to 10 s."""
+        self.clock.animate(self.root, "x", 50, lambda k: None)     # (something moved, then all quiet:
+        self.run_for(anim.IDLE_S + 0.4)                 # the first idle run is done)
+        n = []
+        self.clock.idle(lambda: n.append(1))
+        self.run_for(0.3)
+        self.assertEqual(n, [1])
+
     def test_close_cancels_everything(self):
         self.clock.animate(self.root, "x", 500, lambda k: None)
         self.run_for(0.05)

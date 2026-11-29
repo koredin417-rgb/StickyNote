@@ -281,6 +281,12 @@ class FrameClock:
         """Run ``fn`` once the clock has been quiet for IDLE_S."""
         self._idle_fns.append(fn)
         if not self.busy:
+            if self._idle_job is not None:          # (a look again IDLE_REPEAT_S on, after an idle run: work
+                try:                                # asked meanwhile waited up to 10 s, v1.2.14; now when
+                    self.root.after_cancel(self._idle_job)      # IDLE_S of quiet is up)
+                except tk.TclError:
+                    pass
+                self._idle_job = None
             self._arm_idle()
 
     # ---- stopping ----------------------------------------------------------------------------

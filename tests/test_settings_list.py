@@ -152,5 +152,38 @@ class SettingsListTest(unittest.TestCase):
         self.assertEqual(en, tr("set_font").split(" (")[0])
 
 
+class MadeAheadTest(unittest.TestCase):
+    """Task 3: a note's Settings is made while the app is idle, so its first opening only shows it;
+    a view with only its list (a dozen widgets) is kept; one with pages opened is freed a while after."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.app = make_app(Path(self.tmp.name))
+        pump(self.app, lambda: len(self.app.windows) == 1)
+        self.nw = next(iter(self.app.windows.values()))
+
+    def tearDown(self):
+        close_app(self.app)
+        self.tmp.cleanup()
+
+    def test_settings_made_ahead_when_idle(self):
+        import ui_note
+        self.assertGreaterEqual(ui_note.SETTINGS_AHEAD_MS, 1500)     # (not in a first second's work)
+        pump(self.app, lambda: self.nw._settings_view is not None, timeout=ui_note.SETTINGS_AHEAD_MS / 1000 + 4)
+        self.assertIsNotNone(self.nw._settings_view)
+
+    def test_list_only_view_is_kept(self):
+        import ui_note
+        from _support import patched
+        nw = self.nw
+        with patched(ui_note, "SETTINGS_KEEP_MS", 200):
+            nw.show_settings()
+            pump(self.app, timeout=0.6)
+            sv = nw._settings_view
+            nw.go_back()
+            pump(self.app, timeout=0.8)
+        self.assertIs(nw._settings_view, sv)
+
+
 if __name__ == "__main__":
     unittest.main()

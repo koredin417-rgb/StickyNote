@@ -487,6 +487,7 @@ class NoteWindow:
         if note.style == "image" and 0 < tab < len(note.images):    # the picture it was showing
             self.switch_tab(tab)
         self._built = True              # (App.open_calendars / set_language open the calendar, once every window is there)
+        self._later("ready_settings", SETTINGS_AHEAD_MS, lambda: self.app.clock.idle(self._ready_settings))
         if self.pad.collapsed:              # it was folded up when the app closed
             self._apply_collapsed()
         if fade_in:
@@ -548,10 +549,32 @@ class NoteWindow:
             self.settings_view              # (made: the property)
             self._later("free_settings", SETTINGS_KEEP_MS, self._free_settings)
 
+    def _ready_settings(self):
+        """Made ahead, the app quiet (SETTINGS_AHEAD_MS after the note shows): its first opening only shows
+        it. Shown notes only; one note at a time (several at the app's start: a little apart)."""
+        if (self._settings_view is not None or self.view == "settings" or self._closing or self.minimized
+                or self.pad.collapsed or self.app.moving):
+            return
+        try:
+            if not self.win.winfo_ismapped():
+                return
+        except tk.TclError:
+            return
+        now = time.monotonic()
+        if now - getattr(self.app, "_settings_made_at", 0.0) < 0.3:    # (another note's just now: a little later)
+            self._later("ready_settings", 300, lambda: self.app.clock.idle(self._ready_settings))
+            return
+        self.app._settings_made_at = now
+        self.settings_view                  # (made: the property)
+
     def _free_settings(self):
-        """Settings left a while ago (SETTINGS_KEEP_MS): its page goes (made again when opened)."""
+        """Settings left a while ago (SETTINGS_KEEP_MS): a view whose pages were opened goes (some 2-3 MB of
+        widgets; the list made again ahead, SETTINGS_AHEAD_MS). The list alone (a dozen widgets: v1.2.14)
+        is kept, so the next opening only shows it."""
         sv = self._settings_view
         if sv is None or self.view == "settings" or self._closing:
+            return
+        if not dict(sv.pages):
             return
         self._settings_view = None
         sv.release()
@@ -560,6 +583,7 @@ class NoteWindow:
         except tk.TclError:
             pass
         self.app.clock.idle(gc.collect)     # (widgets in cycles: freed now the app is quiet)
+        self._later("ready_settings", SETTINGS_AHEAD_MS, lambda: self.app.clock.idle(self._ready_settings))
 
     @property
     def bin_view(self) -> BinView:
