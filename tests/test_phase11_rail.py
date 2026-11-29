@@ -349,10 +349,10 @@ class Review2Test(Case):
             ended = time.monotonic()
             pump(self.app, timeout=0.2)
         self.assertTrue(any(c[0] and c[0][0] is nw.win for c in painted.calls))   # (painted at once: its own end)
-        import rail_calm
         a = round(nw.pad.alpha, 4)
-        self.assertIn(round(a - rail_calm.RAIL_NUDGE, 4), sets)
-        self.assertNotEqual(round((a - rail_calm.RAIL_NUDGE) * 255), round(a * 255))   # (another byte)
+        own = round(nw.pad.alpha * 255)                 # (v1.2.14: a byte over, never under: no darker flash)
+        self.assertIn(own + 1, [round(v * 255) for v in sets])          # (another byte: composed anew)
+        self.assertTrue(all(round(v * 255) >= own for v in sets), sets)
         self.assertEqual(sets[-1], a)
         self.assertLessEqual(abs(self.rail.laid_at - ended), 0.1)
 
@@ -374,6 +374,22 @@ class Review2Test(Case):
             steps = cover.frames if isinstance(getattr(cover, "frames", None), int) else 0
         self.assertGreaterEqual(len(flushed.calls), 5)
         self.assertGreaterEqual(len(flushed.calls), steps - 2, (len(flushed.calls), steps))
+
+    def test_a_slide_never_dims_a_see_through_note(self):
+        """v1.2.14 (the user's recording: a blink coming back mid-fade): each frame of a slide composes a
+        see-through note anew by setting its alpha a byte off; 2/255 under its own every other frame made
+        the whole note shimmer darker during a slide and snap back as it ended. Now one byte over, then
+        its own: never under, never more than a byte."""
+        nw = self.nw
+        nw.set_transparency(40)
+        pump(self.app, timeout=0.2)
+        own = round(nw.pad.alpha * 255)
+        seen = []
+        for _ in range(6):
+            self.rail._recompose()
+            seen.append(round(float(nw.win.attributes("-alpha")) * 255))
+        self.assertEqual(set(seen), {own, own + 1}, seen)
+        self.assertTrue(all(a != b for a, b in zip(seen, seen[1:])), seen)   # (a new value every frame)
 
     def test_the_late_repaint_paints_for_real(self):
         """v1.2.13 (the user's screenshot: the date twice, over the rail come back, on a see-through note):

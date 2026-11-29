@@ -37,8 +37,6 @@ RAIL_BUSY_MAX_MS = 4800          # while a menu, the tour or Settings is up, the
                                  # (v1.2.6: the user's 5 % note only snapped; every see-through cover tried
                                  # failed on screen: black cut corners, an empty card, or nothing drawn)
 RAIL_TYPING_S = 1.5              # keys this recent: the rail swaps without its slide (typing shows at once)
-RAIL_NUDGE = 2 / 255             # a see-through note's alpha set this far off and back to compose it anew: Windows
-                                 # keeps alpha as a byte, and 0.001 off was the same byte (no new frame, v1.2.13)
 RAIL_REFLOW_STEP = 2             # the text re-flows as the rail goes or comes: a picture of it every this many px
                                  # (at 100 %) of width, made ahead; a word moving to the next line fades across
 RAIL_HOP_PX = 10                 # ... over this much width (the user's pick among four ways, v1.2.13)
@@ -341,7 +339,8 @@ class CalmRail:
             winapi.flush_drawing()          # a see-through note, the user's screenshot, v1.2.13); a timer,
             a = nw.pad.alpha                # never an input handler, so handling paint events here is safe
             if a < 0.999:                   # (a byte off, then its own: the same value again composes
-                nw.win.attributes("-alpha", max(0.0, a - RAIL_NUDGE))   # nothing; a changed one does)
+                nw.win.attributes("-alpha", min(1.0, (round(a * 255) + 1.25) / 255))   # nothing; a changed
+                                                                                        # one does: over, never under)
                 nw.win.attributes("-alpha", a)
         except (tk.TclError, ValueError):
             pass
@@ -493,10 +492,11 @@ class CalmRail:
         if nw._closing:
             return
         self._nudge = not getattr(self, "_nudge", False)    # (a byte apart each time: the same value again
-        try:                                                # composes nothing)
-            nw.win.attributes("-alpha", max(0.0, nw.pad.alpha - (RAIL_NUDGE if self._nudge else 0.0)))
-        except tk.TclError:
-            pass
+        own = round(nw.pad.alpha * 255)                     # composes nothing). One byte over its own, then
+        try:                                                # its own: 2/255 under every other frame made the
+            nw.win.attributes("-alpha", min(1.0, (own + (1 if self._nudge else 0) + 0.25) / 255))   # whole note
+        except tk.TclError:                                 # shimmer darker while the rail slid and snap back
+            pass                                            # as it ended (the user's blink, v1.2.14)
 
     def _slid(self, top):
         """The slide is over: the note is laid out under the cover (holding still at its last frame,
