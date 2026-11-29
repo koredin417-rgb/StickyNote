@@ -334,7 +334,7 @@ class PageChangeTest(FeedbackCase):
         import tkinter as tk
         nw, taken = self.nw, []
         real_capture = shots.capture
-        with patched(shots, "capture", lambda win: (taken.append(1), real_capture(win))[1]):
+        with patched(shots, "capture", lambda win, **kw: (taken.append(1), real_capture(win, **kw))[1]):
             nw._show_view("list")
         self.assertEqual(len(taken), 1)                             # the old page only
         cover = nw._page_cover
