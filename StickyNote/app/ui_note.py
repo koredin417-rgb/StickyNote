@@ -877,7 +877,7 @@ class NoteWindow:
         def step(k):
             if self._page_cover is not top:
                 return
-            ms = k * DRILL_MS
+            ms = min(DRILL_MS, k * DRILL_MS + DRILL_LEAD_MS)    # (drawn where it is as it lands: a frame on)
             state["frame"] += 1
             if top._after is None and state["tries"] < 6 and state["frame"] % 2 == 0:
                 take()
@@ -889,6 +889,7 @@ class NoteWindow:
                 t = anim.ease_out((ms - DRILL_IN_AT_MS) / (DRILL_MS - DRILL_IN_AT_MS))
                 s = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
                 img = Image.blend(img, scaled(top._after, s), t)
+            top._t = t                       # (how far the new page has come in)
             top._last, top._last_full = img, None
             if top._chrome is not None:     # (the whole note: its rail and top bar round the page area; the
                 frame = (full.copy() if t <= 0 or top._chrome is full   # list's title till the page comes,
@@ -1012,7 +1013,7 @@ class NoteWindow:
         def step(k):
             if self._page_cover is not cv or cv._run is not run:
                 return
-            ms = k * DRILL_MS
+            ms = min(DRILL_MS, k * DRILL_MS + DRILL_LEAD_MS)    # (drawn where it is as it lands: a frame on)
             state["frame"] += 1
             if cv._after is None and state["tries"] < 6 and state["frame"] % 2 == 0:
                 take()
@@ -1024,6 +1025,7 @@ class NoteWindow:
                 t = anim.ease_out((ms - DRILL_IN_AT_MS) / (DRILL_MS - DRILL_IN_AT_MS))
                 z = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
                 img = Image.blend(img, scaled(cv._after, z), t)
+            cv._t = t                       # (how far the new page has come in)
             cv._last, cv._last_full = img, None
             if cv._chrome is not None:      # (the list's title till the page comes, then the page's with it:
                 frame = (full.copy() if t <= 0 or cv._chrome is full    # the list under the new title read

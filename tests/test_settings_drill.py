@@ -146,8 +146,10 @@ class DrillTest(unittest.TestCase):
 
     def test_top_bar_changes_with_the_page_not_before(self):
         """(v1.2.14, the user's screen, grabbed: the list at full strength under the new page's title for
-        the drill's first frames, "it shows the settings page, then the page") the top bar keeps the
-        list's title while the list goes, and comes with the new page."""
+        the drill's first frames, "it shows the settings page, then the page") the top bar's title goes
+        over with the page, in step: while the page is under a third in, the bar is still the list's
+        more than the page's."""
+        from PIL import ImageStat
         sv, nw = self.see_through(), self.nw
         tops = []
         real = nw.win.attributes
@@ -155,7 +157,8 @@ class DrillTest(unittest.TestCase):
         def attributes(*a):
             c = nw._page_cover
             if len(a) >= 2 and a[0] == "-alpha" and c is not None and getattr(c, "_last_full", None) is not None:
-                tops.append((c._after is not None, c._last_full.crop((0, 0, c._last_full.width, c._box[1])).copy()))
+                tops.append((getattr(c, "_t", 0.0) if c._after is not None else None,
+                             c._last_full.crop((0, 0, c._last_full.width, c._box[1])).copy()))
             return real(*a)
         nw.win.attributes = attributes
         try:
@@ -163,11 +166,15 @@ class DrillTest(unittest.TestCase):
             pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
         finally:
             nw.win.attributes = real
-        old_top = tops[0][1]
-        taken = [t for has, t in tops if has]
-        self.assertTrue(taken)
-        self.assertIsNone(ImageChops.difference(taken[0], old_top).getbbox())      # (still the list's)
-        self.assertIsNotNone(ImageChops.difference(taken[-1], old_top).getbbox())  # (the page's by the end)
+        old_top, new_top = tops[0][1], tops[-1][1]
+        self.assertIsNotNone(ImageChops.difference(old_top, new_top).getbbox())   # (the title changed)
+
+        def far(x, y):
+            return sum(ImageStat.Stat(ImageChops.difference(x, y)).mean)
+        early = [top for t, top in tops if t is not None and t < 0.3]
+        self.assertTrue(early)
+        for top in early:
+            self.assertLess(far(top, old_top), far(top, new_top))
 
     def test_list_picture_read_from_its_own_drawing(self):
         """(v1.2.14, timed on the user's desktop: the picture at the click took 12-21 ms by PrintWindow,
@@ -199,6 +206,49 @@ class DrillTest(unittest.TestCase):
         self.assertIsNone(sv.opened)
         pump(self.app, lambda: all(k in dict(sv.pages) for k in sv.list.rows if sv.has_page(k)), timeout=3.0)
         self.assertEqual([k for k in sv.list.rows if sv.has_page(k) and k not in dict(sv.pages)], [])   # (all soon)
+
+    def test_the_page_comes_in_from_the_first_frame(self):
+        """(v1.2.14, the user, in Korean, picking among four: "the list lingers first": the list growing and
+        fading before the page read as Settings loading again) the new page starts coming in at once,
+        over the list going: the first frame drawn with its picture already shows some of it."""
+        for see in (True, False):
+            sv = self.see_through() if see else self.open_settings()
+            nw = self.nw
+            ts = []
+            real = nw.win.attributes if see else None
+
+            def note(*a):
+                c = nw._page_cover
+                if c is not None and c._after is not None and getattr(c, "_t", None) is not None:
+                    ts.append(c._t)
+            if see:
+                def attributes(*a):
+                    if len(a) >= 2 and a[0] == "-alpha":
+                        note()
+                    return real(*a)
+                nw.win.attributes = attributes
+            try:
+                sv.open("set_color")
+                cover = nw._page_cover
+                if not see:
+                    real_c = cover.attributes
+
+                    def cattr(*a):
+                        if len(a) >= 2 and a[0] == "-alpha":
+                            note()
+                        return real_c(*a)
+                    cover.attributes = cattr
+                pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+            finally:
+                if see:
+                    nw.win.attributes = real
+            self.assertTrue(ts, see)
+            self.assertGreater(ts[0], 0.0, see)
+            sv.close(animated=False)
+            self.settle(0.2)
+            if see:
+                nw.set_transparency(0)
+                self.settle()
 
     def test_see_through_back_mid_drill_never_shows_the_live_note(self):
         """(v1.2.14, the user: going in and out quickly, the list showed once more before the page) a
