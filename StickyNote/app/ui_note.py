@@ -983,8 +983,9 @@ class NoteWindow:
             try:                            # drawn by Tk alone (its widgets told they show): a Windows
                 tk.Misc.lower(cv)           # repaint reached the screen as it finished, the page half
                 self.win.update_idletasks() # painted over the list (the user's screenshot, v1.2.14)
-                self._expose_all(cv)
-                self.win.update_idletasks()
+                for _ in range(2):          # (twice: a page only mapped again has its widgets mapped in
+                    self._expose_all(cv)    # the first pass, by its canvas: drawn in the second; once, the
+                    self.win.update_idletasks()     # picture was the list, the same page again, v1.2.14)
                 winapi.flush_drawing()
                 shot = capture(self.win, drawn=True)   # (its own drawing: the composed copy still the old)
             except tk.TclError:

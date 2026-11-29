@@ -250,6 +250,36 @@ class DrillTest(unittest.TestCase):
                 nw.set_transparency(0)
                 self.settle()
 
+    def test_same_page_again_comes_in_from_the_first_frame(self):
+        """(v1.2.14, the user: other pages in and out quickly were fine, the same page again showed the
+        list first; on their screen its first frames had no picture of the page) the page just left is
+        only mapped again, its widgets mapped midway through the picture's drawing: they are drawn too,
+        and the page's picture is there from the drill's first frame."""
+        sv, nw = self.see_through(), self.nw
+        for _ in range(2):
+            sv.open("set_color")
+            pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+            self.settle(0.05)
+            sv.close()
+            pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+            self.settle(0.05)
+        frames = []
+        real = nw.win.attributes
+
+        def attributes(*a):
+            c = nw._page_cover
+            if len(a) >= 2 and a[0] == "-alpha" and c is not None and hasattr(c, "_t"):
+                frames.append(c._after is not None)
+            return real(*a)
+        nw.win.attributes = attributes
+        try:
+            sv.open("set_color")
+            pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+        finally:
+            nw.win.attributes = real
+        self.assertTrue(frames)
+        self.assertTrue(frames[0])                          # (the first drawn frame has the page's picture)
+
     def test_see_through_back_mid_drill_never_shows_the_live_note(self):
         """(v1.2.14, the user: going in and out quickly, the list showed once more before the page) a
         drill started while one runs ended it first: the note as it is (the new page already under it)
