@@ -349,10 +349,10 @@ class Review2Test(Case):
             ended = time.monotonic()
             pump(self.app, timeout=0.2)
         self.assertTrue(any(c[0] and c[0][0] is nw.win for c in painted.calls))   # (painted at once: its own end)
-        import rail_calm
         a = round(nw.pad.alpha, 4)
-        self.assertIn(round(a - rail_calm.RAIL_NUDGE, 4), sets)
-        self.assertNotEqual(round((a - rail_calm.RAIL_NUDGE) * 255), round(a * 255))   # (another byte)
+        import rail_calm
+        own = round(nw.pad.alpha * 255)
+        self.assertIn(own - rail_calm.RAIL_NUDGE, [round(v * 255) for v in sets])     # (another byte: shown anew)
         self.assertEqual(sets[-1], a)
         self.assertLessEqual(abs(self.rail.laid_at - ended), 0.1)
 
@@ -374,6 +374,147 @@ class Review2Test(Case):
             steps = cover.frames if isinstance(getattr(cover, "frames", None), int) else 0
         self.assertGreaterEqual(len(flushed.calls), 5)
         self.assertGreaterEqual(len(flushed.calls), steps - 2, (len(flushed.calls), steps))
+
+    def test_each_frame_nudges_the_alpha_under_and_back(self):
+        """Each frame of a slide has Windows show a see-through note anew by setting its alpha a whole
+        byte off and back. Two bytes UNDER: v1.2.14 tried a byte over, and on the user's screen the rail's
+        going never showed (their recordings: the rail there, then all but gone, frame to frame)."""
+        import rail_calm
+        nw = self.nw
+        nw.set_transparency(40)
+        pump(self.app, timeout=0.2)
+        own = round(nw.pad.alpha * 255)
+        seen = []
+        for _ in range(6):
+            self.rail._recompose()
+            seen.append(round(float(nw.win.attributes("-alpha")) * 255))
+        self.assertEqual(set(seen), {own, own - rail_calm.RAIL_NUDGE}, seen)
+        self.assertTrue(all(a != b for a, b in zip(seen, seen[1:])), seen)   # (a new value every frame)
+
+    def test_a_slide_end_always_shows_at_once(self):
+        """v1.2.14 (the user: "as if the note refreshes" as the slide back ends): Windows shows a see-through
+        note anew only when its alpha changes. The end set its own alpha; when the last frame had left it
+        there (every other frame does), nothing changed and an old frame stayed up till the late repaint,
+        40 ms on. The end now always changes it (bytes under, then its own), whatever the last frame."""
+        import rail_calm
+        nw, rc = self.nw, self.rail
+        nw.set_transparency(40)
+        pump(self.app, timeout=0.2)
+        own = round(nw.pad.alpha * 255)
+        for parity in (False, True):
+            self.focus = self.hover = False
+            rc.check()
+            pump(self.app, lambda: rc._cover is not None or rc.hidden, timeout=5)
+            cover = rc._cover
+            if cover is None:
+                self.skipTest("no picture here (no shot of the note)")
+            sets, inside = [], [False]
+            real_attr, real_end = nw.win.attributes, rc._end_cover
+
+            def attributes(*a):
+                if len(a) >= 2 and a[0] == "-alpha" and inside[0]:
+                    sets.append(round(float(a[1]) * 255))
+                return real_attr(*a)
+
+            def end(*a, **k):
+                rc._nudge = parity                  # (the last frame left it over, or at its own)
+                inside[0] = True
+                try:
+                    return real_end(*a, **k)
+                finally:
+                    inside[0] = False
+            nw.win.attributes, rc._end_cover = attributes, end
+            try:
+                pump(self.app, lambda: rc._cover is None, timeout=5)
+            finally:
+                nw.win.attributes, rc._end_cover = real_attr, real_end
+            self.assertGreaterEqual(len(sets), 2, (parity, sets))
+            self.assertEqual(sets[-2:], [own - rail_calm.RAIL_NUDGE, own], (parity, sets))
+            self.hover = True
+            rc.check()
+            pump(self.app, lambda: not rc.hidden and rc._cover is None, timeout=5)
+            self.settle(0.4)
+
+    def test_frames_reach_the_screen_while_the_mouse_moves(self):
+        """v1.2.14 (the user: coming back mid-fade, the slide stopped and the rail was just there, then a
+        blink): each frame reached the screen in an idle callback, and a moving mouse (events all the time)
+        kept idle callbacks waiting till it rested. Each frame is drawn and handed over in its own tick."""
+        import time as _t
+        import winapi
+        from _support import Spy, patched
+        nw, rc = self.nw, self.rail
+        self.focus = self.hover = False
+        rc.check()
+        pump(self.app, lambda: rc._cover is not None or rc.hidden, timeout=5)
+        cover = rc._cover
+        if cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        flushed = Spy()
+        with patched(winapi, "flush_drawing", flushed):
+            frames0 = cover.frames
+            end = _t.perf_counter() + 0.25
+            i = 0
+            while _t.perf_counter() < end and rc._cover is cover:      # (the mouse moving all along)
+                i += 1
+                nw.win.event_generate("<Motion>", x=10 + i % 50, y=40, when="tail")
+                self.app.root.dooneevent(4 | 16 | 2)            # (window and timer events, no idle: as Tk
+                                                                # does while events keep coming)
+            frames = cover.frames - frames0
+        self.assertGreaterEqual(frames, 5)
+        self.assertGreaterEqual(len(flushed.calls), frames - 1, (len(flushed.calls), frames))
+
+    def test_the_pointer_back_turns_it_while_the_mouse_moves(self):
+        """v1.2.14: the pointer's coming back was looked at in an idle callback too: with the mouse moving
+        over the note, the rail went on going till the mouse rested."""
+        import time as _t
+        nw, rc = self.nw, self.rail
+        self.focus = self.hover = False
+        rc.check()
+        pump(self.app, lambda: rc._cover is not None or rc.hidden, timeout=5)
+        cover = rc._cover
+        if cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        pump(self.app, timeout=0.08)
+        self.hover = True
+        nw.win.event_generate("<Enter>", x=20, y=40, when="tail")
+        end = _t.perf_counter() + 0.2
+        i = 0
+        while _t.perf_counter() < end:                  # (the mouse moving all along: no idle)
+            i += 1
+            nw.win.event_generate("<Motion>", x=20 + i % 50, y=40, when="tail")
+            self.app.root.dooneevent(4 | 16 | 2)
+        self.assertFalse(rc.hidden)                     # (turned back while the mouse still moved)
+
+    def test_the_pointer_back_while_a_rest_starts_never_runs_two_slides(self):
+        """v1.2.14 (the user's screenshot: two rails side by side; then the app died, RecursionError): putting
+        up a rest's picture handles waiting window events; the pointer back ran a whole slide back in there,
+        and then the rest's slide ran over it, with a picture of the rail still in: two slides, two rails.
+        Nested again and again, the stack ran out. A swap is never started inside another."""
+        nw, rc = self.nw, self.rail
+        alive, most = [], [0]
+        real = rc._cover_window
+
+        def cover_window(shot):
+            top = real(shot)
+            if top is not None:
+                alive.append(top)
+                most[0] = max(most[0], sum(1 for t in alive if t.winfo_exists()))
+                if len(alive) == 1:             # (the rest's: the pointer back, as paint_now handles it)
+                    self.hover = True
+                    rc.check()
+                    most[0] = max(most[0], sum(1 for t in alive if t.winfo_exists()))
+            return top
+        rc._cover_window = cover_window
+        self.focus = self.hover = False
+        rc.check()
+        pump(self.app, lambda: rc._cover is not None or rc.hidden, timeout=5)
+        if not alive:
+            self.skipTest("no picture here (no shot of the note)")
+        pump(self.app, lambda: rc._cover is None and not rc.hidden, timeout=3)
+        pump(self.app, timeout=0.3)
+        self.assertEqual(most[0], 1)                    # (never two slides at once)
+        self.assertFalse(rc.hidden)
+        self.assertTrue(nw.rail.winfo_ismapped())
 
     def test_the_late_repaint_paints_for_real(self):
         """v1.2.13 (the user's screenshot: the date twice, over the rail come back, on a see-through note):
@@ -541,6 +682,65 @@ class Review2Test(Case):
         self.assertIsNone(nw._cover)
         self.assertFalse(cover.winfo_exists())
         self.assertGreater(nw.pad.width, w0 + 100)
+
+    def resting_cover(self):
+        self.focus = self.hover = False
+        self.rail.check()
+        pump(self.app, lambda: self.rail._cover is not None or self.rail.hidden, timeout=5)
+        cover = self.rail._cover
+        if cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        pump(self.app, timeout=0.1)                     # (mid-fade)
+        later = []
+        real = self.rail._cover_window
+        self.rail._cover_window = lambda shot: (later.append(1), real(shot))[1]
+        return cover, later
+
+    def test_a_click_mid_rest_keeps_the_rail(self):
+        """v1.2.14 (the user: a blink coming back as the rail faded, "it cuts the fade and forces the rail
+        back"): a click on the note while the rail went ended the slide with the rail out of the layout,
+        then slid it back in 0.3 s later: gone, then back. The rest is given up: the rail stays."""
+        nw = self.nw
+        cover, later = self.resting_cover()
+        self.focus = self.hover = True                  # (the pointer back, the click takes the keys)
+        b = nw.body
+        bx, by = b.winfo_rootx() + 20, b.winfo_rooty() + 10
+        cv = cover.cv
+        cx, cy = bx - cover.winfo_rootx(), by - cover.winfo_rooty()
+        cv.event_generate("<ButtonPress-1>", x=cx, y=cy, rootx=bx, rooty=by, when="now")
+        cv.event_generate("<ButtonRelease-1>", x=cx, y=cy, rootx=bx, rooty=by, state=0x100, when="now")
+        pump(self.app, timeout=0.8)
+        self.assertFalse(self.rail.hidden)
+        self.assertTrue(nw.rail.winfo_ismapped())
+        self.assertEqual(later, [])                     # (no slide back in: it never went)
+        self.assertIsNone(self.rail._cover)
+
+    def test_a_key_mid_rest_keeps_the_rail(self):
+        nw = self.nw
+        cover, later = self.resting_cover()
+        self.focus = True                               # (keys: the note is in use)
+        nw.body.focus_force()
+        nw.body.event_generate("<KeyPress>", keysym="a", when="tail")
+        pump(self.app, timeout=0.8)
+        self.assertFalse(self.rail.hidden)
+        self.assertTrue(nw.rail.winfo_ismapped())
+        self.assertEqual(later, [])
+        self.assertIsNone(self.rail._cover)
+
+    def test_pointer_back_mid_rest_after_a_layout_keeps_the_rail(self):
+        """v1.2.14: a layout pass while the rail went (a resize, the text changing) laid the note out as
+        resting already, under the picture; the pointer back, the slide ran back and ended with the rail
+        missing from the note it showed coming back."""
+        nw = self.nw
+        cover, later = self.resting_cover()
+        nw._sized(nw.win.winfo_width(), nw.win.winfo_height())     # (a layout pass mid-slide)
+        self.hover = True
+        self.rail.check()
+        pump(self.app, lambda: self.rail._cover is None, timeout=2)
+        pump(self.app, timeout=0.3)
+        self.assertFalse(self.rail.hidden)
+        self.assertTrue(nw.rail.winfo_ismapped())
+        self.assertEqual(later, [])
 
     def test_back_right_after_resting_takes_no_stale_picture(self):
         """v1.2.10, the user's recording: the pointer back just after the rail went, it slid in with a

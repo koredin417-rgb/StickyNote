@@ -37,8 +37,9 @@ RAIL_BUSY_MAX_MS = 4800          # while a menu, the tour or Settings is up, the
                                  # (v1.2.6: the user's 5 % note only snapped; every see-through cover tried
                                  # failed on screen: black cut corners, an empty card, or nothing drawn)
 RAIL_TYPING_S = 1.5              # keys this recent: the rail swaps without its slide (typing shows at once)
-RAIL_NUDGE = 2 / 255             # a see-through note's alpha set this far off and back to compose it anew: Windows
-                                 # keeps alpha as a byte, and 0.001 off was the same byte (no new frame, v1.2.13)
+RAIL_NUDGE = 2                   # a see-through note's alpha set this many bytes UNDER its own and back, to have
+                                 # Windows show it anew (it keeps alpha as a byte: 0.001 off was the same byte,
+                                 # v1.2.13; a byte OVER showed nothing on the user's screen, v1.2.14)
 RAIL_REFLOW_STEP = 2             # the text re-flows as the rail goes or comes: a picture of it every this many px
                                  # (at 100 %) of width, made ahead; a word moving to the next line fades across
 RAIL_HOP_PX = 10                 # ... over this much width (the user's pick among four ways, v1.2.13)
@@ -86,8 +87,18 @@ class CalmRail:
         out as the rail ends; and while keys come, the rail swaps without a slide."""
         self._typed_at = time.monotonic()
         if self._cover is not None:
+            self._give_up_rest(self._cover)
             self._end_cover()
         self._wrap_soon(RAIL_WRAP_TYPED_MS)     # (the text changed: its other width's picture again)
+
+    def _give_up_rest(self, cover):
+        """A click or a key on the note while the rail goes: the note is in use again, so the rest is
+        given up (its layout was not done yet: the rail is still in it). Laid out as the rest wanted,
+        the rail vanished and slid back 0.3 s later, gone then back (the user's blink, v1.2.14)."""
+        if getattr(cover, "relayout", None) is True:
+            cover.relayout = None
+            self._relayout(False)           # (laid out with the rail: a layout pass meanwhile, a key's,
+                                            # already took the resting state, the rail out)
 
     # -- what the note is doing
     def _mine(self, top) -> bool:
@@ -154,6 +165,11 @@ class CalmRail:
         """Back at once when wanted; resting RAIL_REST_MS after nothing wants it (checked again then).
         Closing or folded: left as it is (no rail coming back as the note fades out)."""
         nw = self.nw
+        if getattr(self, "_in_swap", 0) or winapi.painting():
+            self._check_later()             # (inside a swap being set up or a frame: putting up a picture
+            return                          # handles waiting events, and the pointer back ran a whole slide in
+                                            # there, then the first ran over it: two rails; nested again and
+                                            # again, the stack ran out, the user, v1.2.14). Just after instead.
         if nw._closing or nw.pad.collapsed or nw.rolling or nw.minimized:
             self._cancel()
             return
@@ -167,6 +183,17 @@ class CalmRail:
         self._cancel()
         if self.hidden:
             self.show()
+
+    def _check_later(self):
+        if getattr(self, "_later_check", None) is None:
+            try:
+                self._later_check = self.nw.win.after(1, self._run_later_check)
+            except tk.TclError:
+                pass
+
+    def _run_later_check(self):
+        self._later_check = None
+        self.check()
 
     def _rested(self):
         self._job = None
@@ -213,6 +240,13 @@ class CalmRail:
         return time.monotonic() - self._shown_at >= RAIL_ARM_S
 
     def _swap(self, hidden, cover=True):
+        self._in_swap = getattr(self, "_in_swap", 0) + 1     # (a check meanwhile: just after, never inside)
+        try:
+            self._swap_now(hidden, cover)
+        finally:
+            self._in_swap -= 1
+
+    def _swap_now(self, hidden, cover=True):
         """The rail out of the layout (the memo takes its room) or back. Smooth first (the user's
         call): the rail slides out to the side fading into the page (or in from it) while the date
         row and the text glide over by its width; the dot, - and x and the grip stay where they are.
@@ -241,7 +275,9 @@ class CalmRail:
                and time.monotonic() - self._typed_at > RAIL_TYPING_S   # (typing: its picture hid the words)
                and time.monotonic() - getattr(self, "laid_at", 0.0) > RAIL_FRESH_S)   # (just laid out: its
                                                     # picture held the old rail, two rails sliding: the user)
+        _log("swap start", "rest" if hidden else "back")
         before = self._shot() if use else None
+        _log("shot taken")
         if before is not None and nw.edge == 0:     # the shot's corners outside the note's rounding are
             before = self._page_corners(before)     # black: its pieces slide, and carried them along
         geo = self._geometry() if before is not None else None
@@ -260,6 +296,7 @@ class CalmRail:
         self.hidden = hidden                # alone; one taken right after laying it out can show the old
                                             # layout, not painted yet: a strip of text sliding in)
         top = self._cover_window(before) if before is not None else None
+        _log("cover up")
         _log("swap", "rest" if hidden else "back", "alpha", round(nw.pad.alpha, 3), "use", use,
              "shot", before is not None, "geo", geo is not None, "rail_pic", rail_pic is not None,
              "typed_ago", round(time.monotonic() - self._typed_at, 2),
@@ -276,6 +313,7 @@ class CalmRail:
             return
         top.relayout = None if laid else hidden  # (done once the slide is over, under the still cover)
         self._slide(top, before, rail_pic, geo, hidden)
+        _log("slide begun")
 
     def _fresh_wait(self, wait, hidden):
         """Once the note has been painted since its last layout (RAIL_FRESH_S), the swap asked for:
@@ -341,7 +379,8 @@ class CalmRail:
             winapi.flush_drawing()          # a see-through note, the user's screenshot, v1.2.13); a timer,
             a = nw.pad.alpha                # never an input handler, so handling paint events here is safe
             if a < 0.999:                   # (a byte off, then its own: the same value again composes
-                nw.win.attributes("-alpha", max(0.0, a - RAIL_NUDGE))   # nothing; a changed one does)
+                nw.win.attributes("-alpha", max(0.0, (round(a * 255) - RAIL_NUDGE + 0.25) / 255))  # nothing;
+                                                                                        # a changed one does)
                 nw.win.attributes("-alpha", a)
         except (tk.TclError, ValueError):
             pass
@@ -480,6 +519,7 @@ class CalmRail:
         """A slide's frame drawn by Tk: handed to Windows now (GdiFlush), and a see-through note
         composed anew (_recompose). Unflushed, frames came every ~70 ms, in pieces (the user's
         recording, v1.2.13)."""
+        _log("present")
         winapi.flush_drawing()
         if self.nw.pad.alpha < 0.999:
             self._recompose()
@@ -493,10 +533,12 @@ class CalmRail:
         if nw._closing:
             return
         self._nudge = not getattr(self, "_nudge", False)    # (a byte apart each time: the same value again
-        try:                                                # composes nothing)
-            nw.win.attributes("-alpha", max(0.0, nw.pad.alpha - (RAIL_NUDGE if self._nudge else 0.0)))
-        except tk.TclError:
-            pass
+        own = round(nw.pad.alpha * 255)                     # composes nothing)
+        try:
+            nw.win.attributes("-alpha", max(0.0, (own - (RAIL_NUDGE if self._nudge else 0) + 0.25) / 255))
+        except tk.TclError:                                 # (bytes UNDER, then its own: on the user's screen
+            pass                                            # a byte over showed nothing, and the rail's going
+                                                            # never showed, v1.2.14 recordings)
 
     def _slid(self, top):
         """The slide is over: the note is laid out under the cover (holding still at its last frame,
@@ -513,8 +555,9 @@ class CalmRail:
         the cover, and the slide runs back from where it is to where it started."""
         stop_animation(top.cv, "slide")
         if getattr(top, "relayout", None) is not None:
-            top.relayout = None             # (the slide had not laid it out yet: it stays as it was)
-            self.hidden = hidden
+            top.relayout = None             # (the slide had not laid it out yet: laid out as it was, under the
+            self._relayout(hidden)          # picture; a layout pass meanwhile took the state it was going to,
+                                            # and the slide back ended with the rail missing, v1.2.14)
         elif not self._relayout(hidden):
             return
         k0 = top.k
@@ -637,6 +680,7 @@ class CalmRail:
             except tk.TclError:
                 pass
             keep, cover.destroy = cover.destroy, (lambda: None)     # (_end_cover: not its window yet)
+            self._give_up_rest(cover)
             self._end_cover()
             cover.destroy = keep
         under = None
@@ -764,7 +808,14 @@ class CalmRail:
             if frame_rgb is not None:                              # the window's own edge, kept on top
                 ImageDraw.Draw(img).rectangle((0, 0, w - 1, h - 1), outline=frame_rgb, width=e)
             photo.paste(img)
-            cv.after_idle(self._present)            # (once Tk has drawn this frame: on the screen now)
+            self._in_swap = getattr(self, "_in_swap", 0) + 1     # (a check in the idle work below: just after)
+            try:                                    # drawn and on the screen in this tick: an idle callback
+                cv.update_idletasks()               # waited while the mouse moved (events all the time), and
+            except tk.TclError:                     # coming back mid-fade the slide stood still, then the rail
+                return                              # was just there (the user, v1.2.14)
+            finally:
+                self._in_swap -= 1
+            self._present()
             _log("step", round(k, 3))
         top.step = step
         top.frames = 0
@@ -814,7 +865,11 @@ class CalmRail:
             if not nw._closing:             # the whole note painted again, now and once laid out, and
                 try:                        # composed anew (its alpha set again, exactly its own): with
                     if nw.pad.alpha < 0.999:        # the canvas gone, Windows kept the old rail's and
+                        nw.win.attributes("-alpha", max(0.0, (round(nw.pad.alpha * 255) - RAIL_NUDGE + 0.25) / 255))
                         nw.win.attributes("-alpha", nw.pad.alpha)   # date's pixels on a see-through note:
+                                                    # (bytes under, then its own: shown at once, whatever the
+                                                    # last frame left; its own again showed nothing new
+                                                    # till the late repaint, 40 ms: the user's "refresh")
                     if not paint:                   # the next slide's picture had the date twice (the
                         nw.win.update_idletasks()   # user, v1.2.13; v1.2.10's instant swap does the same)
                         winapi.invalidate(nw.win)   # (inside a key or a press: marked only)

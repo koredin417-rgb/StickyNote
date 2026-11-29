@@ -166,13 +166,20 @@ class ReviewTest(Case):
         self.assertEqual(int(b.cget("insertofftime")), 0)               # steady: nothing flickers
         self.assertEqual(str(b.cget("insertbackground")).upper(), str(self.nw.caret.bg).upper())
 
-    def test_breathing_stops_when_idle(self):
+    def test_keeps_breathing_while_it_has_the_keys(self):
+        # (v1.2.14, the user: it should breathe always) no key for a long time: it still breathes
         caret = self.nw.caret
         caret._since = 0.0                                      # (no key for a long time)
         caret._breathe(0)
+        pump(self.app, lambda: caret._breath_job is None, timeout=caret.rest_ms / 1000 * 4 + 1)
+        self.assertIsNotNone(caret._breath_job)
+
+    def test_breathing_stops_when_the_keys_go(self):
+        caret = self.nw.caret
+        caret._breathe(0)
+        self.nw.win.focus_force()                               # (the keys leave the memo text: no caret)
         pump(self.app, lambda: caret._breath_job is None, timeout=caret.rest_ms / 1000 * 2 + 1)
         self.assertIsNone(caret._breath_job)
-        self.assertEqual(str(caret.frame.cget("bg")), str(caret.ramp[0]))     # solid
 
 
 if __name__ == "__main__":

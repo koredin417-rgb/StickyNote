@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.2.14 — 2026-11-30
+
+Settings at once, at any note size; Settings drills into its pages; the rail never blinks.
+
+### Faster
+- **Settings opens at once, the first time too, on a small note and a big one:** its list is drawn on
+  one canvas instead of some 170 widgets Tk laid out at every opening, and a note's Settings is made
+  ahead while the app is idle. Opening it: 313 → 76 ms the first time and 129 → ~65 ms after on a small
+  note (under its stand-in picture); 209 → 39 ms and ~72 → ~42 ms on a big one. It looks exactly as
+  before (compared pixel for pixel), and its list scrolls in under 1 ms a frame.
+
+### Smoother
+- **Settings drills into a page and back** (your pick among five previews): the page comes up from 94 %
+  from the first frame while the list fades under it; back, the other way. Clicks during it are kept and
+  done as it ends, so going in and out quickly, the same page too, never shows the list first.
+- **Settings pages open sooner:** they are made ahead while the list shows, and the drill's pictures are
+  copied from the note's own drawing (~2 ms, was 12-21). First frame 21-59 ms after the click, measured
+  on the screen (was 39-95), and the top bar's title changes with the page, not before it.
+- **No blank frames on a see-through note:** the drill is drawn inside the note's own window, never a
+  second window over it, and the new page is never shown half painted before it.
+- **The font list drops open inside the note:** it no longer stutters as it closes on a see-through note.
+- **The rail coming back while it goes:** no blink, no second rail beside the first, and it no longer
+  stands still while the mouse moves. A click or a key while it goes keeps it.
+- **The caret breathes as long as the note has the keys** (it stopped after 5 s).
+
+### Fixed
+- **Ctrl+A** lights the written text only, not whole lines to the note's edge.
+- **The app could close by itself** coming back to a note just as its rail went (two slides nested).
+
 ## 1.2.13 — 2026-11-30
 
 The rail's slide, clean on the screen at every transparency.

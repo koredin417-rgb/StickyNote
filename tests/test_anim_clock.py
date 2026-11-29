@@ -121,6 +121,53 @@ class ClockTest(unittest.TestCase):
         self.run_for(0.8)
         self.assertEqual(n, [1])
 
+    def breathe(self, n):
+        """An ambient run again and again (as the caret's breath, v1.2.14): it never stops."""
+        def again():
+            n[0] += 1
+            self.clock.animate(self.root, "breath", 200, lambda k: None, again, kind="fade", ambient=True)
+        again()
+
+    def test_ambient_is_not_busy(self):
+        n = [0]
+        self.breathe(n)
+        self.assertFalse(self.clock.busy)
+        self.clock.animate(self.root, "x", 300, lambda k: None)
+        self.assertTrue(self.clock.busy)
+        self.run_for(0.5)
+        self.assertFalse(self.clock.busy)
+        self.assertGreater(n[0], 2)                         # (it went on breathing all along)
+
+    def test_idle_runs_while_ambient_goes_on(self):
+        n, ran = [0], []
+        self.breathe(n)
+        self.clock.idle(lambda: ran.append(time.perf_counter()))
+        t0 = time.perf_counter()
+        self.run_for(anim.IDLE_S + 0.6)
+        self.assertEqual(len(ran), 1)                        # (the breath never held it off)
+        self.assertGreaterEqual(ran[0] - t0, anim.IDLE_S - 0.05)
+
+    def test_real_motion_still_holds_idle_off(self):
+        n, ran = [0], []
+        self.breathe(n)
+        self.clock.idle(lambda: ran.append(1))
+        self.run_for(anim.IDLE_S - 0.3)
+        self.clock.animate(self.root, "x", 400, lambda k: None)   # (a real motion: quiet starts again after it)
+        self.run_for(0.6)
+        self.assertEqual(ran, [])
+        self.run_for(anim.IDLE_S)
+        self.assertEqual(ran, [1])
+
+    def test_idle_work_asked_after_an_idle_run_comes_soon(self):
+        """(v1.2.14) once quiet a while, idle work runs, then the clock looks again only IDLE_REPEAT_S on:
+        work asked meanwhile (a note's Settings made ahead, a picture to take) waited up to 10 s."""
+        self.clock.animate(self.root, "x", 50, lambda k: None)     # (something moved, then all quiet:
+        self.run_for(anim.IDLE_S + 0.4)                 # the first idle run is done)
+        n = []
+        self.clock.idle(lambda: n.append(1))
+        self.run_for(0.3)
+        self.assertEqual(n, [1])
+
     def test_close_cancels_everything(self):
         self.clock.animate(self.root, "x", 500, lambda k: None)
         self.run_for(0.05)

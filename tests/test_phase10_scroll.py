@@ -53,11 +53,11 @@ class PageScrollTest(Case):
         self.assertEqual(c.canvasy(0), 0)
         self.wheel(c, 120)                      # up, already at the top
         pump(self.app, timeout=0.04)
-        y = c.coords(area._item)[1]
+        y = area.offset()
         self.assertGreater(y, 0)
         self.assertLessEqual(y, self.app.px(SCROLL_BOUNCE))
         self.settle(0.3)
-        self.assertEqual(c.coords(area._item)[1], 0)
+        self.assertEqual(area.offset(), 0)
         self.assertEqual(c.canvasy(0), 0)
 
     def test_reduced_jumps_without_bounce(self):
@@ -66,7 +66,7 @@ class PageScrollTest(Case):
         c = area.canvas
         self.wheel(c, 120)
         pump(self.app, timeout=0.02)
-        self.assertEqual(c.coords(area._item)[1], 0)
+        self.assertEqual(area.offset(), 0)
         self.wheel(c, -120)
         pump(self.app, timeout=0.02)
         moved = c.canvasy(0)

@@ -22,8 +22,6 @@ CARET_GLIDE_MS = 70             # the overlay eases to the new insert point this
 CARET_BREATH = 12               # colour steps from the caret's colour to the page (B): smooth, cached
 CARET_FAST_S = 0.1              # keys closer than this (a held Backspace, fast typing): it follows at once,
                                 # no glide (a glide restarted every repeat trailed behind the text)
-CARET_IDLE_MS = 5000            # no key or click this long: it stops breathing, solid (Windows' own
-                                # caret timeout), so nothing runs while the note just sits there
 GLIDE_KEY = "caret"             # its run on the frame clock
 BREATH_KEY = "breath"           # a breath's run on the frame clock
 
@@ -51,7 +49,7 @@ class GlideCaret:
         self._idle_job = None
         self._step = 0
         self._mouse = False             # the mouse put the insert point: Tk's own caret until a key
-        self._since = 0.0               # when a key came last (breathing stops CARET_IDLE_MS after)
+        self._since = 0.0               # when a key came last
         self._dead = False
         self.tk_off = self.body.cget("insertofftime")
         self.tk_on = self.body.cget("insertontime")
@@ -267,8 +265,8 @@ class GlideCaret:
 
     def _breathe(self, i=0):
         """One breath: out to the page and back through the ramp in about a blink's time, then solid
-        for a blink's time, then the next; CARET_IDLE_MS after the last key it stays solid and
-        nothing runs."""
+        for a blink's time, then the next, for as long as the text has the keys (v1.2.14, the user: it
+        should breathe always; it stopped 5 s after the last key, as Windows' own caret does)."""
         if not self._shown or self.nw.app.clock.mode == "off":
             self._breath_job = None
             self._paint(0)
@@ -281,10 +279,11 @@ class GlideCaret:
                 self._paint(n)
 
         def done():
-            self._paint(0)              # back to solid: rest, or stop when the note sits idle
-            if not self._shown or time.monotonic() - self._since > CARET_IDLE_MS / 1000:
+            self._paint(0)              # back to solid: rest, then the next breath
+            if not self._shown:
                 self._breath_job = None
                 return
             self._breath_job = self.body.after(self.rest_ms, lambda: self._breathe(i + 1))
         self._breath_job = BREATH_KEY
-        animate(self.frame, BREATH_KEY, self.rest_ms, step, done, ease=lambda t: t, kind="fade")
+        animate(self.frame, BREATH_KEY, self.rest_ms, step, done, ease=lambda t: t, kind="fade",
+                ambient=True)           # (it breathes on and on: the app is still quiet, its idle work runs)

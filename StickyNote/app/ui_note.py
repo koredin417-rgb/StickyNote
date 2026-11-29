@@ -16,7 +16,7 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import colorchooser, filedialog, messagebox
 
-from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab, ImageTk
+from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab, ImageTk
 
 import geom
 import holidays
@@ -376,6 +376,8 @@ class NoteWindow:
         self.header_entry.bind("<Return>", lambda e: (self.body.focus_set(), "break")[1])
         self.body.bind("<<Modified>>", self._on_body_modified)
         self.body.bind("<<Selection>>", lambda e: self._update_format_buttons())
+        self.body.bind("<<Selection>>", lambda e: self.app.clock.request(self._light_selection), add="+")
+                                            # (once a frame: a drag sends one at every move)
         self.body.bind("<Return>", self.newline)
         self.body.bind("<BackSpace>", self.backspace)
         for key, kind in (("b", "b"), ("i", "i"), ("u", "u"), ("t", "s")):     # Windows Sticky Notes keys
@@ -486,6 +488,7 @@ class NoteWindow:
         if note.style == "image" and 0 < tab < len(note.images):    # the picture it was showing
             self.switch_tab(tab)
         self._built = True              # (App.open_calendars / set_language open the calendar, once every window is there)
+        self._later("ready_settings", SETTINGS_AHEAD_MS, lambda: self.app.clock.idle(self._ready_settings))
         if self.pad.collapsed:              # it was folded up when the app closed
             self._apply_collapsed()
         if fade_in:
@@ -538,16 +541,41 @@ class NoteWindow:
         """The pointer rests on the gear: Settings' page is made now, while nothing moves, so the click
         only shows it (made at the click, some 100 ms of its ~150 widgets ran before the note grew
         and its first frames missed, the user: not smooth, v1.2.12). Kept as long as if left."""
-        if (self._settings_view is not None or self.view == "settings" or self._closing
-                or self.app.moving or self.app.clock.busy):
+        if self.view == "settings" or self._closing or self.app.moving or self.app.clock.busy:
             return
+        if self.view == "home":             # (the memo's picture too, for the page change's slide: taken at
+            self.app.shots.shot(self)       # the click, ~20 ms of it, v1.2.14; the pointer is on the gear,
+                                            # outside the page area the slide shows)
+        if self._settings_view is None:
+            self.settings_view              # (made: the property)
+            self._later("free_settings", SETTINGS_KEEP_MS, self._free_settings)
+
+    def _ready_settings(self):
+        """Made ahead, the app quiet (SETTINGS_AHEAD_MS after the note shows): its first opening only shows
+        it. Shown notes only; one note at a time (several at the app's start: a little apart)."""
+        if (self._settings_view is not None or self.view == "settings" or self._closing or self.minimized
+                or self.pad.collapsed or self.app.moving):
+            return
+        try:
+            if not self.win.winfo_ismapped():
+                return
+        except tk.TclError:
+            return
+        now = time.monotonic()
+        if now - getattr(self.app, "_settings_made_at", 0.0) < 0.3:    # (another note's just now: a little later)
+            self._later("ready_settings", 300, lambda: self.app.clock.idle(self._ready_settings))
+            return
+        self.app._settings_made_at = now
         self.settings_view                  # (made: the property)
-        self._later("free_settings", SETTINGS_KEEP_MS, self._free_settings)
 
     def _free_settings(self):
-        """Settings left a while ago (SETTINGS_KEEP_MS): its page goes (made again when opened)."""
+        """Settings left a while ago (SETTINGS_KEEP_MS): a view whose pages were opened goes (some 2-3 MB of
+        widgets; the list made again ahead, SETTINGS_AHEAD_MS). The list alone (a dozen widgets: v1.2.14)
+        is kept, so the next opening only shows it."""
         sv = self._settings_view
         if sv is None or self.view == "settings" or self._closing:
+            return
+        if not dict(sv.pages):
             return
         self._settings_view = None
         sv.release()
@@ -556,6 +584,7 @@ class NoteWindow:
         except tk.TclError:
             pass
         self.app.clock.idle(gc.collect)     # (widgets in cycles: freed now the app is quiet)
+        self._later("ready_settings", SETTINGS_AHEAD_MS, lambda: self.app.clock.idle(self._ready_settings))
 
     @property
     def bin_view(self) -> BinView:
@@ -633,9 +662,14 @@ class NoteWindow:
             return None
         if box[2] - box[0] < 2 or box[3] - box[1] < 2:
             return None
-        shot = self.app.shots.fresh(self, keep=False)
-        if shot is None:
+        run = getattr(self, "_page_cover", None)
+        if getattr(run, "_last", None) is not None and getattr(run, "_box", None) == box:
+            self._full_shot = run._last_full    # (a drill running: its frame showing now, where the next
+            return run._last.copy(), box        # one starts; the note under it is already the new page)
+        shot = (self.app.shots.peek(self) if self.view == "home" else None) or self.app.shots.fresh(self, keep=False, drawn=True)
+        if shot is None:                    # (the memo's picture kept if still current: v1.2.14)
             return None
+        self._full_shot = shot             # (the whole note: the drill's rail and top bar, v1.2.14)
         img = shot.crop(box).convert("RGB")
         bg = tuple(round(v * 255) for v in _rgb(self.win, self.colors.bg))
         draw = ImageDraw.Draw(img)
@@ -712,11 +746,386 @@ class NoteWindow:
             fade(top, "show", alpha, 0.0, PAGE_MS, done=self._end_page_change, ease=anim.smoothstep)
         self.win.after_idle(lambda: self.win.after(0, start))
 
+    def _drill(self, before, forward):
+        """Settings' list <-> a setting's page, drilled (the user's pick C among five previews, v1.2.14):
+        the page shown grows a little (shrinks, going back) and fades into the page's colour, then the
+        new one comes up from 94 % (from 104 %, back) and grows to its place. One picture a frame in a
+        window over the page area, handed to Windows in its own tick (an idle callback waited while the
+        mouse moved). Not click-through: a click-through layered window's picture never reached the
+        screen (the user's recording: the note vanished, then the page was just there); a press on it
+        ends the drill and goes to the page under it. The new page's picture comes from the note itself once it is laid
+        out under it; none in time (or not new yet): the live page shows as the drill ends. A see-through
+        note draws it in its own window, on a canvas over its widgets (a second window blanked at each
+        hand-over, the user's recordings), each frame shown by the note's alpha nudged under and back,
+        as the rail's; the new page's picture is taken with that canvas lowered, the alpha unchanged
+        (a layered window shows nothing new till then). A solid note: a window of its own over it."""
+        old, box = before
+        prev, self._page_cover = getattr(self, "_page_cover", None), None   # (one running: kept up till
+        if prev is not None:                                                # this one shows, then gone)
+            for key in ("page", "alpha", "drill"):
+                stop_animation(prev, key)
+        try:
+            return self._drill_now(old, box, forward, prev)
+        finally:
+            if prev is not None and self._page_cover is not prev:
+                if self._page_cover is None:
+                    self._close_cover(prev)     # (none up instead: the note as it is, composed)
+                else:
+                    try:
+                        prev.destroy()
+                    except tk.TclError:
+                        pass
+
+    def _drill_now(self, old, box, forward, prev):
+        c, clock = self.colors, self.app.clock
+        moves = not clock._instant("move")
+        w, h = old.size
+        page = tuple(v // 257 for v in self.win.winfo_rgb(c.bg))
+        corner = self.app.px(8) if self.edge == 0 else 0
+        full, self._full_shot = getattr(self, "_full_shot", None), None
+        try:                                # the whole note, its rail and top bar from its picture: hidden
+            W, H = self.win.winfo_width(), self.win.winfo_height()      # under a page-sized one, they went
+        except tk.TclError:                                             # for the drill (the user's recording)
+            return
+        whole = full is not None and full.size == (W, H)
+        if whole:
+            full = full.convert("RGB")
+            if corner:
+                fill_corners(full, corner + 1, page)
+        ox, oy = (box[0], box[1]) if whole else (0, 0)     # (where the page area sits in the window's picture)
+        if self.pad.alpha < 0.999:
+            return self._drill_inside(old, box, forward, full if whole else None, page, moves, prev)
+        try:
+            x0, y0 = self.win.winfo_rootx(), self.win.winfo_rooty()
+            if not whole:
+                x0, y0 = x0 + box[0], y0 + box[1]
+            cw, ch = (W, H) if whole else (w, h)
+            top = tk.Toplevel(self.win)
+            top.withdraw()
+            top.overrideredirect(True)
+            top.configure(bg=c.bg)
+            cv = tk.Canvas(top, bd=0, highlightthickness=0, bg=c.bg, width=cw, height=ch)
+            cv.pack(fill="both", expand=True)
+            first = full.copy() if whole else old
+            if whole:
+                first.paste(old, (ox, oy))
+            photo = ImageTk.PhotoImage(first, master=top)
+            cv.create_image(0, 0, anchor="nw", image=photo)
+            top._photo, top._kind, top._before, top._after, top._box = photo, "drill", old, None, box
+            top._chrome = full if whole else None   # (the rail and top bar: the new page's once taken)
+            top._last, top._last_full = old, first      # (the frame showing: where a next drill starts)
+            top.geometry(f"{cw}x{ch}+{x0}+{y0}")
+            top._see, top._alpha = None, 0.999      # (layered: shown anew by its alpha)
+            top.attributes("-alpha", top._alpha)
+            top.attributes("-topmost", bool(self.pad.pinned))
+            top.deiconify()
+            cv.bind("<ButtonPress>", lambda e: self._drill_press(e))
+            cv.bind("<ButtonRelease>", lambda e: self._drill_release(e))
+            self.win.update_idletasks()
+            dx, dy = (0, 0) if whole else (box[0], box[1])
+            holes = [(a - dx, b - dy, a2 - dx, b2 - dy) for a, b, a2, b2 in self._page_overlays()]
+            if corner or holes:                         # its corners rounded as the note's, the Undo bar through
+                winapi.clip_box(top, cw, ch, corner, holes=holes)
+            top.lift(self.win)
+            top.update_idletasks()
+            winapi.paint_now(top)
+            winapi.flush_drawing()
+            own0 = round(top._alpha * 255)              # shown anew now: Windows shows a layered window's
+            top.attributes("-alpha", max(0.0, (own0 - DRILL_NUDGE + 0.25) / 255))  # picture only when its
+            top.attributes("-alpha", top._alpha)        # alpha changes
+        except tk.TclError:
+            try:
+                top.destroy()
+            except (tk.TclError, UnboundLocalError):
+                pass
+            return
+        self._page_cover = top
+        blank = Image.new("RGB", (w, h), page)
+        own = round(top._alpha * 255)
+        state = {"nudge": False, "tries": 0, "frame": 0}
+
+        def scaled(img, s):
+            if abs(s - 1.0) < 1e-3:
+                return img
+            sw, sh = max(1, round(w * s)), max(1, round(h * s))
+            out = blank.copy()
+            out.paste(img.resize((sw, sh), Image.BILINEAR), ((w - sw) // 2, (h - sh) // 2))
+            return out
+
+        def take():                         # the new page's picture, from the note (laid out under the cover)
+            if top._after is not None:
+                return
+            state["tries"] += 1
+            try:
+                self.win.update_idletasks()
+                shot = capture(self.win)
+            except tk.TclError:
+                return
+            if shot is None:
+                return
+            pic = shot.convert("RGB").crop((box[0], box[1], box[0] + w, box[1] + h))
+            if pic.size != (w, h) or ImageChops.difference(pic, old).getbbox() is None:
+                return                      # (not drawn anew yet: the old page still)
+            if max(hi for _lo, hi in pic.getextrema()) < 16:
+                return                      # (black: no picture of it here; the live page at the end)
+            top._after = pic
+            if whole and shot.size == (W, H):           # (its rail and top bar: the new page's name now)
+                chrome = shot.convert("RGB")
+                if corner:
+                    fill_corners(chrome, corner + 1, page)
+                top._chrome = chrome
+
+        def step(k):
+            if self._page_cover is not top:
+                return
+            ms = min(DRILL_MS, k * DRILL_MS + DRILL_LEAD_MS)    # (drawn where it is as it lands: a frame on)
+            state["frame"] += 1
+            if top._after is None and state["tries"] < 6 and state["frame"] % 2 == 0:
+                take()
+            out = anim.ease_out(min(1.0, ms / DRILL_OUT_MS))
+            g = (1 + DRILL_GROW * out if forward else 1 - (1 - DRILL_FROM) * out) if moves else 1.0
+            img = Image.blend(scaled(old, g), blank, out)
+            t = 0.0
+            if top._after is not None and ms >= DRILL_IN_AT_MS:
+                t = anim.ease_out((ms - DRILL_IN_AT_MS) / (DRILL_MS - DRILL_IN_AT_MS))
+                s = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
+                img = Image.blend(img, scaled(top._after, s), t)
+            top._t = t                       # (how far the new page has come in)
+            top._last, top._last_full = img, None
+            if top._chrome is not None:     # (the whole note: its rail and top bar round the page area; the
+                frame = (full.copy() if t <= 0 or top._chrome is full   # list's title till the page comes,
+                         else Image.blend(full, top._chrome, t))       # then the page's with it, v1.2.14)
+                frame.paste(img, (ox, oy))
+                img = top._last_full = frame
+            photo.paste(img)
+            try:                            # (on the screen in this tick: drawn, handed over, composed anew)
+                cv.update_idletasks()
+                winapi.flush_drawing()
+                state["nudge"] = not state["nudge"]
+                top.attributes("-alpha", max(0.0, (own - (DRILL_NUDGE if state["nudge"] else 0) + 0.25) / 255))
+            except tk.TclError:
+                pass
+
+        def start():                        # the new page laid out and painted under it first
+            if self._page_cover is not top:
+                return
+            try:
+                self.win.update_idletasks()
+                winapi.paint_now(self.win)
+            except tk.TclError:
+                return
+            if self._page_cover is not top:
+                return
+            take()
+            animate(top, "drill", DRILL_MS, step, lambda: self._drill_done(top), ease=lambda t: t, kind="fade")
+        self.win.after(1, start)            # (a timer: an idle callback waits while the mouse moves)
+
+    def _drill_inside(self, old, box, forward, full, page, moves, prev=None):
+        """The drill on a see-through note, in its own window (see _drill): a canvas over its widgets,
+        the whole note's picture on it (``full``; None: the page area's only), shown a frame at a time
+        by the note's alpha nudged DRILL_NUDGE under and back. The note never hides, no second window
+        is composed: nothing to blank at a hand-over, at any transparency."""
+        w, h = old.size
+        try:
+            W, H = (self.win.winfo_width(), self.win.winfo_height()) if full is not None else (w, h)
+            ox, oy = (box[0], box[1]) if full is not None else (0, 0)
+            if getattr(prev, "_inside", False) and prev.winfo_exists():
+                cv = prev                   # (the running drill's canvas: no frame without one over the note)
+                cv.delete("all")
+                cv.configure(bg=self.colors.bg, width=W, height=H)
+            else:
+                cv = tk.Canvas(self.win, bd=0, highlightthickness=0, bg=self.colors.bg, width=W, height=H)
+            first = full.copy() if full is not None else old.copy()
+            if full is not None:
+                first.paste(old, (ox, oy))
+            photo = ImageTk.PhotoImage(first, master=cv)
+            cv.create_image(0, 0, anchor="nw", image=photo)
+            cv.place(x=box[0] - ox, y=box[1] - oy, width=W, height=H)
+            tk.Misc.tkraise(cv)
+        except tk.TclError:
+            return
+        cv._photo, cv._kind, cv._before, cv._after, cv._box = photo, "drill", old, None, box
+        cv._chrome, cv._see, cv._inside = full, None, True
+        cv._last, cv._last_full = old, (first if full is not None else None)
+        run = cv._run = object()
+        holes = [(a - (box[0] - ox), b - (box[1] - oy), a2 - (box[0] - ox), b2 - (box[1] - oy))
+                 for a, b, a2, b2 in self._page_overlays()]      # (the Undo bar: as it showed, over it)
+        stop_animation(self.win, "fade")
+        own = round(self.pad.alpha * 255)
+        state = {"nudge": False, "tries": 0, "frame": 0}
+        self._page_cover = cv
+        cv.bind("<ButtonPress>", lambda e: self._drill_press(e))
+        cv.bind("<ButtonRelease>", lambda e: self._drill_release(e))
+        blank = Image.new("RGB", (w, h), page)
+
+        def present():                      # (drawn, handed over, composed anew: in this tick)
+            try:
+                cv.update_idletasks()
+                winapi.flush_drawing()
+                state["nudge"] = not state["nudge"]
+                self.win.attributes("-alpha", max(0.0, (own - (DRILL_NUDGE if state["nudge"] else 0) + 0.25) / 255))
+            except tk.TclError:
+                pass
+        present()
+
+        def scaled(img, k):
+            if abs(k - 1.0) < 1e-3:
+                return img
+            sw, sh = max(1, round(w * k)), max(1, round(h * k))
+            out = blank.copy()
+            out.paste(img.resize((sw, sh), Image.BILINEAR), ((w - sw) // 2, (h - sh) // 2))
+            return out
+
+        def take():                         # the new page, under the canvas lowered a moment: the alpha
+            if cv._after is not None or cv._run is not run:     # unchanged meanwhile, the screen never
+                return                                          # shows it
+            state["tries"] += 1
+            try:                            # drawn by Tk alone (its widgets told they show): a Windows
+                tk.Misc.lower(cv)           # repaint reached the screen as it finished, the page half
+                self.win.update_idletasks() # painted over the list (the user's screenshot, v1.2.14)
+                for _ in range(2):          # (twice: a page only mapped again has its widgets mapped in
+                    self._expose_all(cv)    # the first pass, by its canvas: drawn in the second; once, the
+                    self.win.update_idletasks()     # picture was the list, the same page again, v1.2.14)
+                winapi.flush_drawing()
+                shot = capture(self.win, drawn=True)   # (its own drawing: the composed copy still the old)
+            except tk.TclError:
+                shot = None
+            finally:
+                try:                        # (back up and redrawn at once: Windows' own repaints, handled
+                    if cv.winfo_exists():   # later, find the canvas over the page)
+                        tk.Misc.tkraise(cv)
+                        cv.event_generate("<Expose>", x=0, y=0, width=cv.winfo_width(), height=cv.winfo_height())
+                        cv.update_idletasks()
+                        winapi.flush_drawing()
+                except tk.TclError:
+                    pass
+            if shot is None or self._page_cover is not cv or cv._run is not run:
+                return
+            pic = shot.convert("RGB").crop((box[0], box[1], box[0] + w, box[1] + h))
+            if pic.size != (w, h) or ImageChops.difference(pic, old).getbbox() is None:
+                return                      # (not drawn anew yet: the old page still)
+            if max(hi for _lo, hi in pic.getextrema()) < 16:
+                return                      # (black: no picture of it here; the live page at the end)
+            cv._after = pic
+            if full is not None and shot.size == (W, H):    # (its rail and top bar: the new page's name now)
+                chrome = shot.convert("RGB")
+                for a, b, a2, b2 in holes:                  # (the Undo bar as it was, not the canvas's)
+                    chrome.paste(full.crop((a, b, a2, b2)), (a, b))
+                cv._chrome = chrome
+
+        def step(k):
+            if self._page_cover is not cv or cv._run is not run:
+                return
+            ms = min(DRILL_MS, k * DRILL_MS + DRILL_LEAD_MS)    # (drawn where it is as it lands: a frame on)
+            state["frame"] += 1
+            if cv._after is None and state["tries"] < 6 and state["frame"] % 2 == 0:
+                take()
+            out = anim.ease_out(min(1.0, ms / DRILL_OUT_MS))
+            g = (1 + DRILL_GROW * out if forward else 1 - (1 - DRILL_FROM) * out) if moves else 1.0
+            img = Image.blend(scaled(old, g), blank, out)
+            t = 0.0
+            if cv._after is not None and ms >= DRILL_IN_AT_MS:
+                t = anim.ease_out((ms - DRILL_IN_AT_MS) / (DRILL_MS - DRILL_IN_AT_MS))
+                z = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
+                img = Image.blend(img, scaled(cv._after, z), t)
+            cv._t = t                       # (how far the new page has come in)
+            cv._last, cv._last_full = img, None
+            if cv._chrome is not None:      # (the list's title till the page comes, then the page's with it:
+                frame = (full.copy() if t <= 0 or cv._chrome is full    # the list under the new title read
+                         else Image.blend(full, cv._chrome, t))        # as Settings again, v1.2.14)
+                frame.paste(img, (ox, oy))
+                for a, b, a2, b2 in holes:
+                    frame.paste(full.crop((a, b, a2, b2)), (a, b))
+                img = cv._last_full = frame
+            try:
+                photo.paste(img)
+            except tk.TclError:
+                return
+            present()
+
+        def start():
+            if self._page_cover is not cv or cv._run is not run:
+                return
+            take()
+            animate(cv, "drill", DRILL_MS, step, lambda: self._drill_done(cv), ease=lambda t: t, kind="fade")
+        self.win.after(1, start)            # (a timer: an idle callback waits while the mouse moves)
+
+    def _expose_all(self, skip):
+        """Every widget showing in the note (but ``skip``) told it shows: Tk draws it at its next idle
+        pass, itself, with no Windows repaint (which reaches a see-through window's screen at once)."""
+        todo = [self.win]
+        while todo:
+            w = todo.pop()
+            for c in w.winfo_children():
+                if c is skip or isinstance(c, (tk.Toplevel, tk.Menu)):
+                    continue
+                try:
+                    if not c.winfo_ismapped():
+                        continue
+                    c.event_generate("<Expose>", x=0, y=0, width=c.winfo_width(), height=c.winfo_height())
+                except tk.TclError:
+                    continue
+                todo.append(c)
+
+    def _drill_press(self, e):
+        """A press on the drill's picture: held while the drill runs, done on what is under it as it ends
+        (the user's interlock, v1.2.14: ending the drill at the press showed the list at once, then the
+        next drill, "the same again"; dropped, a click would be lost)."""
+        cover = getattr(self, "_page_cover", None)
+        if cover is not None:
+            cover._held = [e.x_root, e.y_root, e.num, None]
+        return "break"
+
+    def _drill_release(self, e):
+        held = getattr(getattr(self, "_page_cover", None), "_held", None)
+        if held is not None and held[2] == e.num:
+            held[3] = (e.x_root, e.y_root)
+        return "break"
+
+    def _drill_done(self, cover):
+        """The drill over: the note as it is, then a press held meanwhile done (and its release)."""
+        held = getattr(cover, "_held", None)
+        if self._page_cover is cover:
+            self._end_page_change()
+        if held is not None:
+            self.win.after(1, lambda: self._replay_press(*held))
+
+    def _replay_press(self, x, y, num, release):
+        try:
+            self.win.update_idletasks()
+            under = self.win.winfo_containing(x, y)
+            if under is None or under.winfo_toplevel() is not self.win:
+                return
+            ux, uy = under.winfo_rootx(), under.winfo_rooty()
+            under.event_generate(f"<ButtonPress-{num}>", x=x - ux, y=y - uy, rootx=x, rooty=y)
+            if release is not None:             # (to the widget pressed, as Tk sends a release)
+                rx, ry = release
+                under.event_generate(f"<ButtonRelease-{num}>", x=rx - ux, y=ry - uy, rootx=rx, rooty=ry)
+        except tk.TclError:
+            pass
+
     def _end_page_change(self):
         cover, self._page_cover = getattr(self, "_page_cover", None), None
+        self._close_cover(cover)
+
+    def _close_cover(self, cover):
+        """A page change's picture gone, the note as it is shown (composed anew, in the note)."""
         if cover is not None:
             stop_animation(cover, "page")
             stop_animation(cover, "alpha")
+            stop_animation(cover, "drill")
+            if getattr(cover, "_inside", False):  # (in the note: gone, the live page painted, then composed
+                try:                                # anew by its alpha nudged under and back)
+                    cover.destroy()
+                    self.win.update_idletasks()
+                    winapi.paint_now(self.win)
+                    winapi.flush_drawing()
+                    own = round(self.pad.alpha * 255)
+                    self.win.attributes("-alpha", max(0.0, (own - DRILL_NUDGE + 0.25) / 255))
+                    self._apply_alpha()
+                except tk.TclError:
+                    pass
+                return
             try:
                 cover.destroy()
             except tk.TclError:
@@ -821,9 +1230,13 @@ class NoteWindow:
             top.lift(self.win)
             top.update_idletasks()
             winapi.paint_now(top)
-            if top._see is not None:            # (the card up and painted first: the note never shows twice)
+            winapi.flush_drawing()
+            if top._see is not None:            # (the card up, painted and shown first: the note never shows
+                own = round(alpha * 255)        # twice, nor is it blank a few frames: Windows shows a layered
+                top.attributes("-alpha", max(0.0, (own - DRILL_NUDGE + 0.25) / 255))   # window's picture only
+                top.attributes("-alpha", alpha)  # when its alpha changes, v1.2.14)
                 stop_animation(self.win, "fade")
-                self.win.attributes("-alpha", 0.0)
+                self.win.attributes("-alpha", 1 / 255)  # (1/255: still hit by the pointer)
             return top
         except (tk.TclError, ValueError, OSError):
             return None
@@ -1740,6 +2153,9 @@ class NoteWindow:
                     wins.append(cover)
             except tk.TclError:
                 pass
+        page_cover = getattr(self, "_page_cover", None)
+        if getattr(page_cover, "_inside", False):
+            stop_animation(page_cover, "drill")         # (its frames set the note's alpha: not over the fade)
         self.app.space_changed()            # closing: neither takes up space any more
         stop_animation(self.win, "fade")
         starts = [_alpha(w) for w in wins]
@@ -2398,9 +2814,10 @@ class NoteWindow:
         self.header_hint.update()           # ("Title" in the new colours and font)
         self.header_sep.configure(bg=c.bg)  # space only under the title, no rule (picked 2026-11-28)
         self.viewer.recolor(c)
-        self.body.configure(bg=c.bg, fg=c.fg, insertbackground=cursor,
-                            selectbackground=c.select, selectforeground=c.fg,
-                            inactiveselectbackground=c.select, font=(n.font_family, n.font_size))
+        self.body.configure(bg=c.bg, fg=c.fg, insertbackground=cursor,   # (the selection: lit by "selshow",
+                            selectbackground=c.bg, selectforeground=c.fg,       # under the text only; Tk's own lit
+                            inactiveselectbackground=c.bg, font=(n.font_family, n.font_size))   # whole lines)
+        self.body.tag_configure("selshow", background=c.select, foreground=c.fg)
         self.caret.recolor(cursor, c.bg)
         self.caret.follow_soon(jump=True)   # (a new font: a new height)
         self.body_scroll.recolor(c.bg)
@@ -3127,6 +3544,26 @@ class NoteWindow:
         self._edit(lambda: b.delete(f"{row}.0", f"{row}.2"))
         self._after_edit()
         return "break"
+
+    def _light_selection(self):
+        """The selection lit under the written text only (v1.2.14, the user: Ctrl+A lit whole lines to
+        the note's edge): Tk paints a selected line break to the right margin, so its own selection is
+        in the page's colour and "selshow" lights the selected characters, line by line, not the breaks."""
+        b = self.body
+        try:
+            b.tag_remove("selshow", "1.0", "end")
+            r = [str(i) for i in b.tag_ranges("sel")]
+            if r:                           # (all of it lit, then its line breaks not: a few calls, not
+                b.tk.call(b._w, "tag", "add", "selshow", *r)        # a few a line, v1.2.14 review)
+                breaks = []
+                for first, last in zip(r[::2], r[1::2]):
+                    for i in b.tk.splitlist(b.tk.call(b._w, "search", "-all", "--", chr(10), first, last)):
+                        breaks += [str(i), f"{i} + 1 chars"]
+                if breaks:
+                    b.tk.call(b._w, "tag", "remove", "selshow", *breaks)
+            b.tag_raise("selshow")
+        except tk.TclError:
+            pass
 
     def _update_format_buttons(self):
         self.caret.follow_soon()            # (the insert point moved: a key, a click, code)

@@ -101,10 +101,10 @@ class MenuMotionTest(FeedbackCase):
         picker.pack()
         self.settle(0.05)
         picker.open()
-        top = picker.popup
-        self.assertTrue(self.app.clock.active(top, "alpha"))
-        self.assertTrue(self.app.clock.active(top, "box"))
+        top = picker.popup                      # (v1.2.14: drawn in the note's own window, it opens downward
+        self.assertTrue(self.app.clock.active(top, "reveal"))      # from the field, revealed as it drops)
         self.settle()
+        self.assertFalse(self.app.clock.active(top, "reveal"))
         picker.close()
         self.assertIsNone(picker.popup)
         pump(self.app, lambda: not top.winfo_exists(), timeout=0.5)
@@ -334,7 +334,7 @@ class PageChangeTest(FeedbackCase):
         import tkinter as tk
         nw, taken = self.nw, []
         real_capture = shots.capture
-        with patched(shots, "capture", lambda win: (taken.append(1), real_capture(win))[1]):
+        with patched(shots, "capture", lambda win, **kw: (taken.append(1), real_capture(win, **kw))[1]):
             nw._show_view("list")
         self.assertEqual(len(taken), 1)                             # the old page only
         cover = nw._page_cover

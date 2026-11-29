@@ -121,6 +121,8 @@ class MotionSettingTest(unittest.TestCase):
         self.assertEqual(set(sv.motion_buttons), {"full", "reduced", "off"})
         sv.open("set_motion")                          # its page, as a click on the row opens it
         pump(self.app, timeout=0.4)
+        sv.list.show("set_motion")                     # (v1.2.14: a control in the list shows once in view)
+        pump(self.app, timeout=0.1)
         sv.motion_buttons["reduced"].event_generate("<ButtonRelease-1>", x=2, y=2)
         pump(self.app, timeout=0.1)
         self.assertEqual(self.app.prefs.motion, "reduced")

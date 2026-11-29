@@ -84,6 +84,8 @@ TOAST_RADIUS, TOAST_INSET = 9, 3   # the bottom bar: a rounded card this round, 
 SETTINGS_MIN_W, SETTINGS_MIN_H = 320, 420     # Settings opens at least this big (the window only: D)
 SETTINGS_KEEP_MS = 60_000       # a note's Settings page is kept this long after it is left (back again: at
                                 # once), then freed: some 2-3 MB of widgets a note, made again when opened
+SETTINGS_AHEAD_MS = 2500        # a note's Settings made this long after it shows, once the app is quiet (v1.2.14:
+                                # the first opening only shows it; its list is a dozen widgets, kept)
 SETTINGS_PREFETCH_MS = 120      # resting on the gear this long makes Settings' page ahead of the click
 SETTINGS_PIC_MS = 400           # Settings shown and still this long: its picture kept for the next opening's card
 SAVE_DELAY_MS = 400
@@ -155,6 +157,15 @@ CAL_SLIDE = 8                    # ... this far (px at 100 %)
 HOVER_FADE_MS = anim.FAST        # the calendar turns solid under the mouse
 PAGE_MS = anim.BASE              # moving between the memo, list, settings and bin pages: the new one fades in
 PAGE_SHIFT = 12                  # ... sliding this far (px at 100 %): forward from the right, back from the left
+DRILL_MS = 330                   # Settings' list <-> a page: drill-in (the user's pick C, v1.2.14), this long in all
+DRILL_OUT_MS = 90                # ... the page shown leaves (grows a little, fades into the page's colour) this fast
+DRILL_IN_AT_MS = 0               # ... and the new one comes up from the start (from 94 %), over it: the list going
+                                 # first read as Settings loading again (the user, v1.2.14; was 80 of 120 ms)
+DRILL_LEAD_MS = 16               # ... each frame drawn this far on (where it is as it reaches the screen): the first
+                                 # one at 0 was the list as it showed, one frame of nothing moving
+DRILL_GROW, DRILL_FROM = 0.04, 0.94   # ... how much the leaving page grows, what the coming one grows from
+DRILL_NUDGE = 2                  # its window's alpha this many bytes under and back each frame: Windows shows a
+                                 # layered window anew only then (see rail_calm.RAIL_NUDGE)
 PAGE_DEPTH = {"home": 0, "list": 1, "settings": 1, "bin": 2}   # deeper (or level) is forward: the bin is in the list
 CAL_HEAD_BUTTON_W = 20           # the calendar head's buttons (px at 100 %): six of them fill what five of 24 did
 CAL_HOVER_IN_MS, CAL_HOVER_OUT_MS = anim.FAST, anim.BASE   # a day under the mouse fades in, the one left out ...
@@ -374,12 +385,12 @@ def _ease_out(t):
     return 1 - (1 - t) ** 3
 
 
-def animate(widget, key, ms, step, done=None, ease=_ease_out, kind="move"):
+def animate(widget, key, ms, step, done=None, ease=_ease_out, kind="move", ambient=False):
     """Call ``step(k)`` once a frame for ``ms`` milliseconds, k easing (``ease``, out by
     default) from 0 to 1, then ``done()``: on the app's one frame clock (anim.FrameClock),
     paced to the display. The same key on the same widget replaces the running one. Stops
     quietly when the widget is gone. ``kind``: "move" or "fade" (Animations: Reduced keeps fades)."""
-    anim.clock_of(widget).animate(widget, key, ms, step, done, ease, kind)
+    anim.clock_of(widget).animate(widget, key, ms, step, done, ease, kind, ambient)
 
 
 def font_of(widget, spec):
@@ -1755,41 +1766,89 @@ class FontPicker(tk.Frame):
         self.label.configure(text=family)
 
     def open(self):
+        """The list of fonts, drawn in the note's own window under the field (v1.2.14, the user: a list
+        in a window of its own stuttered as it closed, the note composed anew at its transparency; and
+        it took the note's focus, v1.2.12). It drops open, revealed from the field; a click anywhere
+        else, Esc or a choice closes it."""
         if self.popup is not None:
             self.close()
             return
         c, px = self.colors, self.app.px
-        top = tk.Toplevel(self.winfo_toplevel())
-        top.withdraw()
-        top.overrideredirect(True)
-        top.configure(bg=c.border)
-        lb = tk.Listbox(top, bd=0, highlightthickness=0, activestyle="none", exportselection=False,
+        win = self.winfo_toplevel()
+        clip = tk.Frame(win, bg=c.border, bd=0, highlightthickness=0)   # (its 1 px edge; it clips while opening)
+        lb = tk.Listbox(clip, bd=0, highlightthickness=0, activestyle="none", exportselection=False,
                         bg=c.bg, fg=c.fg, selectbackground=c.select, selectforeground=c.fg,
                         font=(UI_FONT, 10), height=12)
-        lb.pack(fill="both", expand=True, padx=1, pady=1)
         families = self.app.font_families()
         for fam in families:
             lb.insert("end", fam)
         if self.value in families:
             i = families.index(self.value)
             lb.selection_set(i)
+            lb.activate(i)
             lb.see(i)
-        self.popup, self.listbox = top, lb
+        self.popup, self.listbox = clip, lb
         lb.bind("<ButtonRelease-1>", lambda e: self._choose_index(lb.nearest(e.y)))
         lb.bind("<Return>", lambda e: self._choose_index(lb.index("active")))
-        lb.bind("<Escape>", lambda e: self.close())
+        lb.bind("<Escape>", lambda e: (self.close(), "break")[1])
         lb.bind("<Key>", self._jump)
-        lb.bind("<FocusOut>", lambda e: top.after(150, self._close_if_away))
-        top.update_idletasks()
-        w, h = max(self.winfo_width(), px(160)), top.winfo_reqheight()
-        x, y = self.winfo_rootx(), self.winfo_rooty() + self.winfo_height() + px(2)
-        area = self.app.area_of((x, self.winfo_rooty(), x + self.winfo_width(), y))     # (its own screen)
-        up = y + h > area[3]
-        if up:
-            y = self.winfo_rooty() - h - px(2)
-        menu_in(top, x, y, w, h, px(MENU_DROP) * (-1 if up else 1))
-        top.attributes("-topmost", True)
-        lb.focus_force()
+        lb.bind("<MouseWheel>", lambda e: (lb.yview_scroll(-3 if e.delta > 0 else 3, "units"), "break")[1])
+        try:                                # (where the field is in its window, and the room round it)
+            fx, fy = self.winfo_rootx() - win.winfo_rootx(), self.winfo_rooty() - win.winfo_rooty()
+            fh, wh = self.winfo_height(), win.winfo_height()
+        except tk.TclError:
+            return
+        w = max(self.winfo_width(), px(160))
+        h = lb.winfo_reqheight() + 2
+        below, above = wh - (fy + fh + px(2)) - px(4), fy - px(2) - px(4)
+        up = h > below and above > below
+        h = max(px(60), min(h, above if up else below))
+        y = fy - px(2) - h if up else fy + fh + px(2)
+        lb.place(x=1, y=1, width=w - 2, height=h - 2)
+        clip.place(x=fx, y=y, width=w, height=h)
+        tk.Misc.tkraise(clip)
+        lb.focus_set()                      # (the keys: in the note's window, it keeps its focus)
+        self._away = win.bind("<ButtonPress>", self._click_away, add="+")
+        self._gone = self.bind("<Unmap>", lambda e: self.close(), add="+")      # (its page went)
+        self._reveal(clip, lb, y, h, up, 0.0, 1.0, MENU_FADE_MS)
+
+    def _reveal(self, clip, lb, y, h, up, u0, u1, ms, done=None):
+        """The list opening (u 0 -> 1) or closing: shown from the field's side, as a menu drops."""
+        def write(u):
+            u = max(0.0, min(1.0, u))
+            cur = max(1, round(h * u))
+            try:
+                if up:                      # (rising: its bottom first, by the field)
+                    clip.place_configure(y=y + h - cur, height=cur)
+                    lb.place_configure(y=1 - (h - cur))
+                else:
+                    clip.place_configure(height=cur)
+            except tk.TclError:
+                pass
+        clock = anim.clock_of(clip)
+        if clock._instant("move"):
+            write(u1)
+            if done is not None:
+                done()
+            return
+        clip._u = u0
+        write(u0)
+
+        def put(u):
+            clip._u = u
+            write(u)
+        clock.tween(clip, "reveal", u1, ms, read=lambda: clip._u, write=put, done=done)
+
+    def _click_away(self, e):
+        """A press anywhere in the note but on the list (or its field, which closes it itself)."""
+        if self.popup is None:
+            return
+        w = e.widget
+        while w is not None:
+            if w is self.popup or w is self:
+                return
+            w = getattr(w, "master", None)
+        self.close()
 
     def _jump(self, event):
         ch = (event.char or "").casefold()
@@ -1815,42 +1874,32 @@ class FontPicker(tk.Frame):
         if self.popup is not None and 0 <= index < self.listbox.size():
             self.choose(self.listbox.get(index))
 
-    def _close_if_away(self):
-        """The list lost the focus: closed, unless one of the app's own windows took it while the
-        pointer is still on the list or its field (a window an animation shows can take the focus on
-        the screen: the list closed by itself ~0.2 s after opening, again at every click, the user,
-        v1.2.12); then the list takes it back. Another app, or the pointer elsewhere: closed."""
+    def close(self):
         if self.popup is None:
             return
-        try:
-            focus = self.popup.focus_get()
-        except (KeyError, tk.TclError):
-            focus = None
-        if focus is not None and focus.winfo_toplevel() is self.popup:
-            return
-        if focus is not None and self._pointer_on_us():
+        clip, self.popup = self.popup, None
+        win = self.winfo_toplevel()
+        for seq, fid, w in (("<ButtonPress>", getattr(self, "_away", None), win),
+                            ("<Unmap>", getattr(self, "_gone", None), self)):
+            if fid is not None:
+                try:
+                    w.unbind(seq, fid)
+                except tk.TclError:
+                    pass
+        self._away = self._gone = None
+
+        def gone():
             try:
-                self.listbox.focus_force()
-                return
+                clip.destroy()
             except tk.TclError:
                 pass
-        self.close()
-
-    def _pointer_on_us(self) -> bool:
         try:
-            x, y = self.winfo_pointerxy()
-            for w in (self.popup, self):
-                if (w.winfo_rootx() <= x < w.winfo_rootx() + w.winfo_width()
-                        and w.winfo_rooty() <= y < w.winfo_rooty() + w.winfo_height()):
-                    return True
+            h, y = clip.winfo_height(), clip.winfo_y()
+            up = y < self.winfo_rooty() - win.winfo_rooty()
+            self._reveal(clip, self.listbox, y, h, up, getattr(clip, "_u", 1.0), 0.0,
+                         anim.exit_ms(MENU_FADE_MS), done=gone)
         except tk.TclError:
-            pass
-        return False
-
-    def close(self):
-        if self.popup is not None:
-            popup, self.popup = self.popup, None
-            menu_out(popup)
+            gone()
 
     def recolor(self, c):
         self.colors = c
@@ -2111,6 +2160,10 @@ class ScrollArea:
         self.step = app.px(24)              # px a wheel notch scrolls (see fine_steps)
         self._glide = WheelGlide(self.canvas, lambda n: self.canvas.yview_scroll(n, "units"))
         self.scroll.wheel_to = self.wheel
+
+    def offset(self) -> int:
+        """How far a bounce has moved the content from its place now (0 at rest)."""
+        return int(self.canvas.coords(self._item)[1])
 
     def fine_steps(self, notch):
         """Scroll to the pixel (the view can be put anywhere), ``notch`` px a wheel notch."""

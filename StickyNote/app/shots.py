@@ -18,10 +18,11 @@ WARM_PER_RUN = 2            # pictures taken per idle run (some 8 ms each: typin
 WARM_AGAIN_MS = 300         # ... then the next ones, if the app is still quiet
 
 
-def capture(win) -> Image.Image | None:
-    """``win`` as it shows now (PrintWindow, that window only), or None."""
+def capture(win, drawn=False) -> Image.Image | None:
+    """``win`` as it shows now (PrintWindow, that window only), or None. ``drawn``: what is drawn in
+    it this moment (winapi.snapshot)."""
     try:
-        shot = winapi.snapshot(win) if win.winfo_ismapped() else None
+        shot = (winapi.snapshot(win, drawn=True) if drawn else winapi.snapshot(win)) if win.winfo_ismapped() else None
     except tk.TclError:
         return None
     if shot is None:
@@ -67,12 +68,13 @@ class ShotCache:
             self._stale.discard(nw.pad.id)
         return img
 
-    def fresh(self, nw, keep=True) -> Image.Image | None:
+    def fresh(self, nw, keep=True, drawn=False) -> Image.Image | None:
         """Its picture taken now (it shows, painted), kept for later. Fold, minimize and the fly
         take this: something not counted in the look version may have changed since. ``keep``
         False (a slide's cover: the rail, a page): kept only for a note in a linked group (a group
-        resize reads it); else no picture is held for it (some 0.4 MB a note, never read again)."""
-        img = capture(nw.win)
+        resize reads it); else no picture is held for it (some 0.4 MB a note, never read again).
+        ``drawn``: copied from its own drawing (capture), ~1 ms against 12-21 by PrintWindow (v1.2.14)."""
+        img = capture(nw.win, drawn=drawn)
         if img is not None:
             if keep or len(self.app.group_of(nw.pad.id)) >= 2:
                 self._shots[nw.pad.id] = (self._key(nw), img)

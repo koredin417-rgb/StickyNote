@@ -63,6 +63,9 @@ class SettingsFreedTest(Case):
             nw.show_settings()
             self.settle()
             self.assertIsNotNone(nw._settings_view)
+            nw.settings_view.open("set_font", animated=False)    # (v1.2.14: a view with pages opened is
+            self.settle()                                       # freed; the list alone, a dozen widgets, kept)
+            nw.settings_view.close(animated=False)
             nw.go_back()
             self.settle(0.6)
         self.assertIsNone(nw._settings_view)

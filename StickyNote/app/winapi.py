@@ -297,6 +297,9 @@ def _snapshot_api():
                         ("biClrUsed", wintypes.DWORD), ("biClrImportant", wintypes.DWORD)]
         g, u = ctypes.WinDLL("gdi32"), ctypes.WinDLL("user32")    # own prototypes, apart from user32 above
         u.GetDC.restype, u.GetDC.argtypes = H, (wintypes.HWND,)
+        u.GetWindowDC.restype, u.GetWindowDC.argtypes = H, (wintypes.HWND,)
+        g.BitBlt.argtypes = (H, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, H, ctypes.c_int,
+                             ctypes.c_int, wintypes.DWORD)
         u.ReleaseDC.argtypes = (wintypes.HWND, H)
         u.GetWindowRect.argtypes = (wintypes.HWND, ctypes.POINTER(wintypes.RECT))
         u.PrintWindow.argtypes = (wintypes.HWND, H, wintypes.UINT)
@@ -312,10 +315,13 @@ def _snapshot_api():
     return _snap
 
 
-def snapshot(win):
+def snapshot(win, drawn=False):
     """What a Tk toplevel shows, drawn by the window itself (PrintWindow, so covered or
     off-screen parts too): (width, height, BGRX buffer), or None. The buffer is the ctypes
-    array itself (no copy); Image.frombuffer reads it as it is."""
+    array itself (no copy); Image.frombuffer reads it as it is. ``drawn``: copied from the
+    window's own DC, what was drawn in it this moment: on the user's screen PrintWindow gives
+    Windows' composed copy, which for a see-through window changes only as its alpha does (the
+    drill's new page held the old list's pixels there, v1.2.14)."""
     hwnd = hwnd_of(win) if IS_WINDOWS else 0
     if not hwnd:
         return None
@@ -331,8 +337,12 @@ def snapshot(win):
     mdc = gdi32.CreateCompatibleDC(hdc)
     bmp = gdi32.CreateCompatibleBitmap(hdc, w, h)
     old = gdi32.SelectObject(mdc, bmp)
+    wdc = u32.GetWindowDC(hwnd) if drawn else None
     try:
-        if not u32.PrintWindow(hwnd, mdc, 2):               # PW_RENDERFULLCONTENT
+        if drawn:
+            if not wdc or not gdi32.BitBlt(mdc, 0, 0, w, h, wdc, 0, 0, 0x00CC0020):     # SRCCOPY
+                return None
+        elif not u32.PrintWindow(hwnd, mdc, 2):             # PW_RENDERFULLCONTENT
             return None
         bih = BIH(biSize=ctypes.sizeof(BIH), biWidth=w, biHeight=-h, biPlanes=1, biBitCount=32)
         buf = ctypes.create_string_buffer(w * h * 4)
@@ -345,6 +355,8 @@ def snapshot(win):
         gdi32.DeleteObject(bmp)
         gdi32.DeleteDC(mdc)
         u32.ReleaseDC(None, hdc)
+        if wdc:
+            u32.ReleaseDC(hwnd, wdc)
 
 
 def fine_timer(on: bool) -> bool:
