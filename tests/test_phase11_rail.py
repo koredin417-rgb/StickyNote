@@ -434,6 +434,56 @@ class Review2Test(Case):
             pump(self.app, lambda: not rc.hidden and rc._cover is None, timeout=5)
             self.settle(0.4)
 
+    def test_frames_reach_the_screen_while_the_mouse_moves(self):
+        """v1.2.14 (the user: coming back mid-fade, the slide stopped and the rail was just there, then a
+        blink): each frame reached the screen in an idle callback, and a moving mouse (events all the time)
+        kept idle callbacks waiting till it rested. Each frame is drawn and handed over in its own tick."""
+        import time as _t
+        import winapi
+        from _support import Spy, patched
+        nw, rc = self.nw, self.rail
+        self.focus = self.hover = False
+        rc.check()
+        pump(self.app, lambda: rc._cover is not None or rc.hidden, timeout=5)
+        cover = rc._cover
+        if cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        flushed = Spy()
+        with patched(winapi, "flush_drawing", flushed):
+            frames0 = cover.frames
+            end = _t.perf_counter() + 0.25
+            i = 0
+            while _t.perf_counter() < end and rc._cover is cover:      # (the mouse moving all along)
+                i += 1
+                nw.win.event_generate("<Motion>", x=10 + i % 50, y=40, when="tail")
+                self.app.root.dooneevent(4 | 16 | 2)            # (window and timer events, no idle: as Tk
+                                                                # does while events keep coming)
+            frames = cover.frames - frames0
+        self.assertGreaterEqual(frames, 5)
+        self.assertGreaterEqual(len(flushed.calls), frames - 1, (len(flushed.calls), frames))
+
+    def test_the_pointer_back_turns_it_while_the_mouse_moves(self):
+        """v1.2.14: the pointer's coming back was looked at in an idle callback too: with the mouse moving
+        over the note, the rail went on going till the mouse rested."""
+        import time as _t
+        nw, rc = self.nw, self.rail
+        self.focus = self.hover = False
+        rc.check()
+        pump(self.app, lambda: rc._cover is not None or rc.hidden, timeout=5)
+        cover = rc._cover
+        if cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        pump(self.app, timeout=0.08)
+        self.hover = True
+        nw.win.event_generate("<Enter>", x=20, y=40, when="tail")
+        end = _t.perf_counter() + 0.2
+        i = 0
+        while _t.perf_counter() < end:                  # (the mouse moving all along: no idle)
+            i += 1
+            nw.win.event_generate("<Motion>", x=20 + i % 50, y=40, when="tail")
+            self.app.root.dooneevent(4 | 16 | 2)
+        self.assertFalse(rc.hidden)                     # (turned back while the mouse still moved)
+
     def test_the_late_repaint_paints_for_real(self):
         """v1.2.13 (the user's screenshot: the date twice, over the rail come back, on a see-through note):
         a mark to repaint left the old pixels; once laid out the note is painted at once (its child

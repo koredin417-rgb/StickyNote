@@ -776,7 +776,11 @@ class CalmRail:
             if frame_rgb is not None:                              # the window's own edge, kept on top
                 ImageDraw.Draw(img).rectangle((0, 0, w - 1, h - 1), outline=frame_rgb, width=e)
             photo.paste(img)
-            cv.after_idle(self._present)            # (once Tk has drawn this frame: on the screen now)
+            try:                                    # drawn and on the screen in this tick: an idle callback
+                cv.update_idletasks()               # waited while the mouse moved (events all the time), and
+            except tk.TclError:                     # coming back mid-fade the slide stood still, then the rail
+                return                              # was just there (the user, v1.2.14)
+            self._present()
             _log("step", round(k, 3))
         top.step = step
         top.frames = 0
