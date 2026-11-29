@@ -2098,19 +2098,30 @@ class WheelGlide:
 
 
 class ScrollArea:
-    """A vertically scrolling frame (mouse wheel; a thin theme-colored thumb while it moves)."""
+    """A vertically scrolling frame (mouse wheel; a thin theme-colored thumb while it moves).
+    ``items``: no frame inside; its owner draws on the canvas itself (items tagged "content", the
+    bounce moves them) and says how tall that is (set_height): one canvas, not a widget a row."""
 
-    def __init__(self, master, app):
+    def __init__(self, master, app, items=False):
         self.canvas = tk.Canvas(master, bd=0, highlightthickness=0, yscrollincrement=1)   # (to the pixel: it glides)
-        self.inner = tk.Frame(self.canvas, bd=0)
-        self._item = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
-        self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=(0, 0, e.width, e.height)))   # (its own size: a bounce moving it never shifts the view)
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._item, width=e.width))
+        self._height, self._bounced = 0, 0
+        if items:
+            self.inner = self._item = None
+        else:
+            self.inner = tk.Frame(self.canvas, bd=0)
+            self._item = self.canvas.create_window(0, 0, window=self.inner, anchor="nw")
+            self.inner.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=(0, 0, e.width, e.height)))   # (its own size: a bounce moving it never shifts the view)
+            self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfigure(self._item, width=e.width))
         self.scroll = OverlayScroll(self.canvas, app)
         self._listeners: list = []
         self.step = app.px(24)              # px a wheel notch scrolls (see fine_steps)
         self._glide = WheelGlide(self.canvas, lambda n: self.canvas.yview_scroll(n, "units"))
         self.scroll.wheel_to = self.wheel
+
+    def set_height(self, height):
+        """Items mode: the content is ``height`` px tall (its scroll room)."""
+        self._height = int(height)
+        self.canvas.configure(scrollregion=(0, 0, max(1, self.canvas.winfo_width()), self._height))
 
     def fine_steps(self, notch):
         """Scroll to the pixel (the view can be put anywhere), ``notch`` px a wheel notch."""
@@ -2150,10 +2161,16 @@ class ScrollArea:
             return
         c, item, depth = self.canvas, self._item, -sign * self.scroll.app.px(SCROLL_BOUNCE)
 
+        def place(dy):
+            if item is not None:
+                c.coords(item, 0, dy)
+            else:                               # (items mode: they move by what changed)
+                c.move("content", 0, dy - self._bounced)
+                self._bounced = dy
+
         def step(k):
-            c.coords(item, 0, round(depth * math.sin(math.pi * k)))
-        animate(c, "bounce", 2 * SCROLL_SMOOTH_MS, step, lambda: c.coords(item, 0, 0), ease=lambda t: t,
-                kind="move")
+            place(round(depth * math.sin(math.pi * k)))
+        animate(c, "bounce", 2 * SCROLL_SMOOTH_MS, step, lambda: place(0), ease=lambda t: t, kind="move")
 
     def to_top(self):
         self.stop_glide()
@@ -2175,7 +2192,8 @@ class ScrollArea:
 
     def recolor(self, bg):
         self.canvas.configure(bg=bg)
-        self.inner.configure(bg=bg)
+        if self.inner is not None:
+            self.inner.configure(bg=bg)
         self.scroll.recolor(bg)
 
 
