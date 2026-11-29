@@ -101,11 +101,16 @@ TIP_MS = 10000                   # a one-time tip stays this long (or until its 
 PREVIEW_DELAY_MS = 250           # resting on a memo card this long shows the whole memo
 PREVIEW_HIDE_MS = 300            # after leaving the card (time to move onto the preview)
 TEXT_MIN_LINES = 3               # on a small image memo the picture shrinks so the text keeps this many lines
-SNAP_REACH = 24                  # a dragged note snaps when an edge comes this close (px at 100 %)
-SNAP_HOLD = 36                   # ... and stays snapped until the pointer goes this far from there
-SNAP_TAU_S = 0.028               # ... a snap eases in (and out) on this lag: 90 % in 65 ms, no overshoot (B8)
+SNAP_REACH = 14                  # a dragged note snaps when an edge comes this close (px at 100 %; 24 drew it in
+                                 # from too far, the user, v1.2.11)
+SNAP_HOLD = 24                   # ... and stays snapped until the pointer goes this far from there
+SNAP_SETTLE_S = 0.18             # ... a snap eases in (and out) on a critically damped spring: 90 % in 180 ms,
+                                 # from the speed the note had, no overshoot (B8; a 65 ms lag read as a bump, v1.2.11)
+SNAP_SPRING_W = 3.89 / SNAP_SETTLE_S     # (its rate: (1 + wt) e^-wt = 0.1 at SNAP_SETTLE_S)
 THROW_WINDOW_S, THROW_MIN_S = 0.08, 0.03   # a drop's speed: the pointer's last 80 ms (none under 30 ms)
-SNAP_ALIGN_PULL = 0.25           # touching a note on one side, its edges line up from this far (share of the size)
+SNAP_ALIGN_PULL = 0.10           # touching a note on one side, its edges line up from this far (share of the size)
+SNAP_ALIGN_MAX = 32              # ... at most this far (px at 100 %: a quarter of a tall note, ~80 px, pulled it
+                                 # into line from too far, the user, v1.2.11)
 NEW_SNAP_PULL = 0.30             # a new note goes into the slot it lands this near to (share of its size)
 CLOSE_ALL_S = 2.0                # notes closed this shortly before the last one count as "close all"
 IMAGE_PATTERNS = "*.png *.jpg *.jpeg *.gif *.bmp *.webp"
@@ -568,6 +573,7 @@ class GroupRing:
             self.top.update_idletasks()     # exists before the first drag frame, not one frame late
         except tk.TclError:
             pass
+        winapi.no_shadow(self.top)          # (only the line shows: no shadow round its whole window)
         fade(self.top, "show", 0.0, alpha, MENU_FADE_MS)
 
     def move(self, boxes, now=False):

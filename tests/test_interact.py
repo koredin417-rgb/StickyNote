@@ -99,8 +99,10 @@ class InteractTest(unittest.TestCase):
             self.frame()
             self.assertEqual(spy.call_count, 1)
         pump(self.app, timeout=0.1)
-        self.assertEqual(nw._clip[2], w0 + 30)          # (v1.2.8: alone, it is its picture, shown through a
-        self.assertEqual(nw.pad.width, w0 + 30)         # region that size; the window has its room to grow)
+        import ui_note
+        self.assertEqual(nw._clip[2], w0 + 30)              # (alone: its picture, shown through a region that
+        self.assertEqual(nw.pad.width, w0 + 30)             # size; the window within CLIP_SLACK of it, never
+        self.assertLessEqual(nw.win.winfo_width(), w0 + 30 + self.app.px(ui_note.CLIP_SLACK))  # screen-big)
         nw._drag_end(ev(x + 30, y + 12, ALT))
         self.settle()
         self.assertEqual(nw.win.winfo_width(), w0 + 30)     # (let go: the window is that size again)
@@ -327,7 +329,7 @@ class PerFrameTest(InteractTest):
 class GroupResizeClipTest(unittest.TestCase):
     """Phase 8, B3: in a group resize the frozen notes' windows keep their size (each real resize
     costs Tk a layout and a repaint); a window region shows the size the drag gives them, and
-    the window grows only in RING_SLACK steps. Let go, each is exactly its pad's box again."""
+    the window grows CLIP_SLACK ahead and is cut back when the notes shrink. Let go, each is exactly its pad's box again."""
     setUp, tearDown, settle, frame = InteractTest.setUp, InteractTest.tearDown, InteractTest.settle, InteractTest.frame
     group_of_three = InteractTest.group_of_three
 
@@ -340,35 +342,46 @@ class GroupResizeClipTest(unittest.TestCase):
         self.assertTrue(frozen, "no note in line: the test does not test")
         return a, (b, c), frozen, x, y
 
-    def test_group_resize_shrink_keeps_window_size(self):
+    def near_check(self, notes):
+        """Each frozen window at most CLIP_SLACK bigger than the box it shows (Windows 11 draws a
+        window's shadow round its real size: a bigger one showed as a faint empty box, v1.2.11)."""
+        import ui_note
+        slack = self.app.px(ui_note.CLIP_SLACK)
+        for o in notes:
+            if o._clip is None:
+                continue
+            ww, wh = o.win.winfo_width(), o.win.winfo_height()
+            cw, ch = o._clip[2:]
+            self.assertTrue(cw <= ww <= cw + slack and ch <= wh <= ch + slack,
+                            (o.pad.id, (ww, wh), (cw, ch)))
+
+    def test_group_resize_shrink_cuts_windows_back(self):
         a, others, frozen, x, y = self.start()
-        sizes = {o: (o.win.winfo_width(), o.win.winfo_height()) for o in frozen}
         shown0 = {o: (o.pad.width, o.pad.height) for o in frozen}
-        for k in range(1, 6):
-            a._resize_move(ev(x - 4 * k, y - 4 * k))
+        for k in range(1, 13):
+            a._resize_move(ev(x - 10 * k, y - 10 * k))
             self.frame()
-        pump(self.app, timeout=0.05)
+            pump(self.app, timeout=0.01)
+            self.near_check([a] + frozen)
         for o in frozen:
-            self.assertEqual((o.win.winfo_width(), o.win.winfo_height()), sizes[o])
             self.assertIsNotNone(o._clip)
             self.assertNotEqual(tuple(o._clip[2:]), shown0[o])     # (it shows a smaller size)
-        a._drag_end(ev(x - 20, y - 20))
+        a._drag_end(ev(x - 120, y - 120))
         self.settle()
 
-    def test_group_resize_grow_steps_by_slack(self):
+    def test_group_resize_grow_keeps_windows_near(self):
         a, others, frozen, x, y = self.start()
-        seen = {o: [(o.win.winfo_width(), o.win.winfo_height())] for o in frozen}
         for k in range(1, 16):
             a._resize_move(ev(x + 10 * k, y + 10 * k))
             self.frame()
             pump(self.app, timeout=0.01)
-            for o in frozen:
-                size = (o.win.winfo_width(), o.win.winfo_height())
-                if size != seen[o][-1]:
-                    seen[o].append(size)
-        for o in frozen:
-            self.assertLessEqual(len(seen[o]) - 1, 2, seen[o])
-        a._drag_end(ev(x + 150, y + 150))
+            self.near_check([a] + frozen)
+        for k in range(14, 4, -1):                  # (and back: cut back, no window left big)
+            a._resize_move(ev(x + 10 * k, y + 10 * k))
+            self.frame()
+            pump(self.app, timeout=0.01)
+            self.near_check([a] + frozen)
+        a._drag_end(ev(x + 50, y + 50))
         self.settle()
 
     def test_dwm_border_hidden_while_clipped(self):
@@ -384,8 +397,8 @@ class GroupResizeClipTest(unittest.TestCase):
             self.assertNotIn(True, calls)
             a._drag_end(ev(x - 12, y - 12))
             self.settle()
-        self.assertEqual(calls.count(True), len(frozen) + 1)    # (v1.2.8: the dragged note too: it is shown
-        self.assertEqual(calls[-1], True)                      # through its region, not resized each frame)
+        self.assertEqual(calls.count(True), len(frozen) + 1)    # (the dragged note too: shown through its region)
+        self.assertEqual(calls[-1], True)
 
     def test_thaw_shrinks_before_region_clears(self):     # (review: geometry() waits for idle; the region went at once)
         import ctypes
@@ -402,6 +415,80 @@ class GroupResizeClipTest(unittest.TestCase):
             self.assertEqual((r.left, r.top, r.right - r.left, r.bottom - r.top), tuple(clip), o.pad.id)
         a._drag_end(ev(x - 20, y - 20))
         self.settle()
+
+    def test_picture_lost_mid_resize_ends_clean(self):
+        # (v1.2.11, the user's screen: a frozen note's picture went mid-resize; the next step raised in
+        # clip_to and left that note a big window behind a region, a faint empty box riding along)
+        import ctypes
+        from ctypes import wintypes
+        from geom import pad_box
+        a, others, frozen, x, y = self.start()
+        for k in range(1, 3):
+            a._resize_move(ev(x + 4 * k, y + 4 * k))
+            self.frame()
+        lost = frozen[0]
+        self.assertIsNotNone(lost._clip)
+        lost._cover.destroy()                       # (its picture gone, the note still frozen)
+        errors = []
+        with patched(self.app.root, "report_callback_exception", lambda *exc: errors.append(exc[1])):
+            for k in range(3, 7):
+                a._resize_move(ev(x + 4 * k, y + 4 * k))
+                self.frame()
+        self.assertEqual(errors, [])                # (each step raised TclError in clip_to before)
+        a._drag_end(ev(x + 24, y + 24))
+        self.settle()
+        self.assertFalse(self.app.moving)
+        user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+        gdi32.CreateRectRgn.restype = ctypes.c_void_p
+        for o in [a] + frozen:
+            self.assertIsNone(o._cover, o.pad.id)
+            self.assertIsNone(o._clip, o.pad.id)
+            hwnd = wintypes.HWND(winapi.hwnd_of(o.win))
+            r = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(r))
+            self.assertEqual((r.left, r.top, r.right, r.bottom), tuple(pad_box(o.pad)), o.pad.id)
+            rgn = gdi32.CreateRectRgn(0, 0, 0, 0)
+            kind = user32.GetWindowRgn(hwnd, ctypes.c_void_p(rgn))
+            gdi32.DeleteObject(ctypes.c_void_p(rgn))
+            self.assertEqual(kind, 0, o.pad.id)     # (no region left)
+
+    def test_release_during_a_frames_paint_waits(self):
+        # (v1.2.11, the user's error log: the frame's paint_now handles window events, the mouse's
+        # among them; a release handled there thawed the notes in the middle of clip_to, which went on
+        # with the destroyed picture (TclError) and left a big window behind a region)
+        import ctypes
+        from ctypes import wintypes
+        from geom import pad_box
+        a, others, frozen, x, y = self.start()
+        a._resize_move(ev(x + 10, y + 10))
+        self.frame()
+        errors = []
+        real_paint, sent = winapi.paint_now, []
+
+        def paint_now(win):                             # (the release comes in as the frame paints)
+            if not sent:
+                sent.append(1)
+                a.grip.event_generate("<ButtonRelease-1>", x=2, y=2, rootx=x + 60, rooty=y + 60, when="tail")
+            real_paint(win)
+        with patched(self.app.root, "report_callback_exception", lambda *exc: errors.append(exc[1])),                 patched(winapi, "paint_now", paint_now):
+            a._resize_move(ev(x + 60, y + 60))          # (grows: its frame paints at once)
+            self.frame()
+            self.assertTrue(sent, "no paint in the frame: the test does not test")
+            self.settle()
+        self.assertEqual(errors, [])
+        self.assertFalse(self.app.moving)
+        user32, gdi32 = ctypes.windll.user32, ctypes.windll.gdi32
+        gdi32.CreateRectRgn.restype = ctypes.c_void_p
+        for o in [a] + frozen:
+            self.assertIsNone(o._cover, o.pad.id)
+            hwnd = wintypes.HWND(winapi.hwnd_of(o.win))
+            r = wintypes.RECT()
+            user32.GetWindowRect(hwnd, ctypes.byref(r))
+            self.assertEqual((r.left, r.top, r.right, r.bottom), tuple(pad_box(o.pad)), o.pad.id)
+            rgn = gdi32.CreateRectRgn(0, 0, 0, 0)
+            kind = user32.GetWindowRgn(hwnd, ctypes.c_void_p(rgn))
+            gdi32.DeleteObject(ctypes.c_void_p(rgn))
+            self.assertEqual(kind, 0, o.pad.id)
 
     def test_group_resize_release_exact(self):
         a, b, c = self.group_of_three()
@@ -706,9 +793,8 @@ class SnapEaseTest(unittest.TestCase):
         with patch:
             px_, py_, raw = self.engage(a, xs, sx)
             self.assertNotEqual(raw, sx)
-            self.assertTrue(min(raw, sx) < xs[-1] < max(raw, sx), (raw, xs[-1], sx))   # part of the way
-            for _ in range(8):                      # (24 px on a 28 ms lag: under half a px after ~108 ms)
-                self.next_frame(xs)
+            self.assertTrue(xs[-2] < xs[-1] < sx, (xs[-3:], raw, sx))     # on its way, not there at once
+            pump(self.app, lambda: xs[-1] == sx, timeout=0.5)     # (the spring: 90 % in 180 ms, then the rest)
             self.assertEqual(xs[-1], sx)
             a._drag_end(ev(px_, py_))
         self.settle()
@@ -726,6 +812,56 @@ class SnapEaseTest(unittest.TestCase):
             self.assertLess(time.perf_counter() - t, 0.3)
             a._drag_end(ev(px_, py_))
         self.settle()
+
+    def test_line_up_starts_gently_and_never_passes(self):
+        # (v1.2.11, the user's attach: dragged sideways beside a note whose top is 30 px higher, the
+        # magnet lined its top up in one 65 ms lag, at full speed in its first frame: a bump. Now a
+        # spring from the note's own speed (none, upward): small first steps, then bigger, then
+        # smaller, and never past the line)
+        a, b, sx = self.two_apart()
+        p = b.pad
+        self.app.apply({p.id: (p.x, a.pad.y - 20, p.x + p.width, a.pad.y - 20 + p.height)})
+        self.settle()
+        ty = a.pad.y - 20
+        ys, real = [], self.app.clock.move
+
+        def move(win, x, y, w=None, h=None):
+            if win is a.win:
+                ys.append(y)
+            return real(win, x, y, w, h)
+        with patched(self.app.clock, "move", move):
+            px_, py_, _raw = self.engage(a, ys, sx)
+            y0 = ys[-2]                                 # (where it showed before the line-up)
+            pump(self.app, lambda: ys[-1] == ty, timeout=0.6)
+            a._drag_end(ev(px_, py_))
+        self.settle()
+        i0 = len(ys) - 1 - ys[::-1].index(y0)           # the last frame at the start height
+        path = ys[i0:]
+        steps = [path[k] - path[k + 1] for k in range(len(path) - 1)]       # (upward: positive)
+        self.assertEqual(path[-1], ty, path)
+        self.assertTrue(all(y >= ty for y in path), path)                    # never past the line
+        self.assertLessEqual(steps[0], 0.3 * (y0 - ty), (steps, path))       # a gentle start, not a jump
+        top = steps.index(max(steps))
+        self.assertGreater(top, 0, steps)                                    # it speeds up ...
+        self.assertTrue(all(st >= 0 for st in steps), steps)                 # ... one way only
+
+    def test_magnet_reach(self):
+        # (v1.2.11, the user: it drew notes in from too far) beside another from 14 px, its top lined
+        # up from at most 32 px (not a quarter of a tall note's height, ~80 px)
+        a = self.nw
+        p = a.pad
+        self.app.apply({p.id: (300, 200, 600, 530)})       # a tall note: 330 px
+        self.settle()
+        gap, px = self.app._gap(), self.app.px
+
+        def at(dx, dy):
+            x, y = 600 + gap + px(dx), 200 + px(dy)
+            return self.app.snap((x, y, x + 300, y + 330), {"other"})
+        self.assertEqual(at(20, 0)[0], 600 + gap + px(20))  # 20 px off its side: not drawn in
+        sx, sy, sid = at(10, 0)
+        self.assertEqual((sx, sid), (600 + gap, p.id))      # 10 px: drawn in
+        self.assertEqual(at(0, 40)[1], 200 + px(40))        # beside it, 40 px lower: stays (was lined up)
+        self.assertEqual(at(0, 25)[1], 200)                 # 25 px lower: lined up
 
     def test_drop_lands_on_snap(self):
         a, b, sx = self.two_apart()

@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.2.11 — 2026-11-29
+
+Resizing and attaching, on the screen.
+
+### Fixed
+- **No faint larger copies of notes while resizing.** Windows 11 draws a window's shadow under its
+  whole window, and a note resized through a window region kept a window bigger than the note: the
+  shadow showed through as empty boxes beside the notes (most of all when a group shrank, its
+  windows left at their biggest). Each window is now exactly the note shown, at every frame.
+- **No note left as an empty box after a resize.** Let go of the mouse at the very moment a frame was
+  being painted and the resize ended in the middle of that frame: the frame went on with the note's
+  picture gone (an error), and the note stayed a big, mostly hidden window. The release now waits
+  for the frame, and a note whose picture is gone mid-resize gets its widgets back.
+- **The note being resized no longer gets a window as big as the screen** (v1.2.8), and it does not
+  trail the pointer with white edges either: like the notes resized along with it, it is shown
+  through a region that matches it.
+- **The group line and the outlines cast no shadow.**
+
+### Smoother
+- **Attaching a note no longer bumps.** When a dragged note came near another, the magnet lined it
+  up at full speed in its first frame (a 65 ms lag): sideways into the gap, or up 30 px into line
+  while the hand moved sideways. It now glides there on a spring that starts from the note's own
+  speed and settles in about 180 ms, without ever passing the line.
+- **The magnet reaches less far:** a note is drawn beside another from 14 px (was 24), lines up with
+  its top or bottom from at most 32 px (was a quarter of its height, about 80 px on a tall note),
+  and lets go once pulled 24 px away (was 36).
+
 ## 1.2.10 — 2026-11-29
 
 The rail, on the screen.

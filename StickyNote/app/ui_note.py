@@ -41,6 +41,10 @@ STICKER_DRAG = 4                # ... a press that moves this far is a drag, not
 STICKER_FADE_MS = anim.FAST 
 
 
+CLIP_SLACK = 0      # px at 100 %: how much bigger than the note shown a frozen note's window may be
+                    # while it resizes: none (Windows 11 draws its shadow under the whole window, and it
+                    # showed through wherever the region hid the window: even 16 px, the user, v1.2.11)
+
 class MiniSticker:
     """A minimized note stays on the desktop as a small sticker in its color, where its
     top-left corner was: a click brings the note back (NoteWindow.restore), a drag moves the
@@ -3022,6 +3026,7 @@ class NoteWindow:
             w.stop_glide()
         self._snap_id = self._snap_hold = None
         self._snap_res, self._snap_mode, self._snap_at, self._snap_done = (0.0, 0.0), (None, None), None, False
+        self._snap_vel, self._snap_seen_v, self._snap_raw = (0.0, 0.0), (0.0, 0.0), None   # (B8: the spring)
         self._snap_shown = (self.pad.x, self.pad.y)                                 # (B8: _ease_snap)
         self._throw = [(time.perf_counter(), event.x_root, event.y_root)]          # (B8: _release_velocity)
         self._drag = (event.x_root - self.win.winfo_rootx(), event.y_root - self.win.winfo_rooty())
@@ -3251,30 +3256,45 @@ class NoteWindow:
     def _ease_snap(self, raw, target):
         """B8: where the drag shows the note, the magnet's changes eased. ``target`` is where the
         pointer puts it (``raw``), snapped. On an axis whose snap changes (it engages, lets go,
-        or lines up with something else) the note goes on from where it showed, and the rest
-        (shown - target) eases away on a first-order lag (SNAP_TAU_S: 90 % in 65 ms, no
-        overshoot). The pointer's own motion is never lagged: a free drag follows it exactly and
-        a held snap holds still. While a rest is left it asks for the next frame itself (the
-        pointer may be still); let go, the rest goes at once (_snap_done)."""
+        or lines up with something else) the note goes on from where it showed, at the speed it
+        had, and the rest (shown - target) eases away on a critically damped spring (SNAP_SETTLE_S:
+        90 % in 180 ms). It starts from the note's own speed (still across the hand's motion: it
+        speeds up gently instead of jumping off, which read as a bump, v1.2.11) and never passes
+        the target (its speed toward it is capped so: no overshoot into the neighbour). The
+        pointer's own motion is never lagged: a free drag follows it exactly and a held snap holds
+        still. While a rest is left it asks for the next frame itself (the pointer may be still);
+        let go, the rest goes at once (_snap_done)."""
         now = time.perf_counter()
+        prev = self._snap_shown
         if self._snap_done:
-            self._snap_res = (0.0, 0.0)
+            self._snap_res, self._snap_vel = (0.0, 0.0), (0.0, 0.0)
         else:
-            at, prev = self._snap_at, self._snap_shown
-            k = math.exp(-max(0.0, (now - at) if at is not None else self.app.clock._period()) / SNAP_TAU_S)
-            res, modes = [], []
+            at = self._snap_at
+            dt = max(0.001, (now - at) if at is not None else self.app.clock._period())
+            w = SNAP_SPRING_W
+            e = math.exp(-w * dt)
+            prev_raw = self._snap_raw or raw
+            res, vel, modes = [], [], []
             for i in (0, 1):
                 mode = target[i] if target[i] != raw[i] else None      # (snapped on this axis, to there)
-                r = self._snap_res[i]
+                r, v = self._snap_res[i], self._snap_vel[i]
                 if mode != self._snap_mode[i] and prev is not None:
-                    r = float(prev[i] - target[i])          # (on from where it showed)
-                r *= k
-                res.append(0.0 if abs(r) < 0.5 else r)
+                    r = float(prev[i] - target[i])          # (on from where it showed ...)
+                    goal_v = 0.0 if mode is not None else (raw[i] - prev_raw[i]) / dt
+                    v = self._snap_seen_v[i] - goal_v       # (... at the speed it had)
+                    v = max(v, -w * r) if r > 0 else min(v, -w * r) if r < 0 else 0.0   # (never past it)
+                r, v = (r + (v + w * r) * dt) * e, (v - w * (v + w * r) * dt) * e
+                if abs(r) < 1.0 and abs(v) < 40.0:     # (the last pixel: not frames of hovering)
+                    r = v = 0.0
+                res.append(r)
+                vel.append(v)
                 modes.append(mode)
-            self._snap_res, self._snap_mode = tuple(res), tuple(modes)
-        self._snap_at = now
+            self._snap_res, self._snap_vel, self._snap_mode = tuple(res), tuple(vel), tuple(modes)
+            dt_seen = dt
         shown = (target[0] + round(self._snap_res[0]), target[1] + round(self._snap_res[1]))
-        self._snap_shown = shown
+        if prev is not None and not self._snap_done:
+            self._snap_seen_v = tuple((shown[i] - prev[i]) / dt_seen for i in (0, 1))
+        self._snap_at, self._snap_raw, self._snap_shown = now, raw, shown
         if any(self._snap_res):
             self.app.clock.request(self._apply_drag)
         return shown
@@ -3386,8 +3406,8 @@ class NoteWindow:
             self.freeze()                   # alone too: Tk laid the note's ~70 widgets out again at every step,
                                             # a frame's time on its own (measured, v1.2.8: ~28 ms a step); its
                                             # picture stands in, and it is laid out once, at the release
-            if self._cover is not None and self._resize_solo:
-                self._room_to_grow()
+            # (v1.2.11: no window made as big as the screen any more: Windows 11 draws a window's shadow
+            # round its real size, a faint larger copy of the note while resizing; clip_to keeps it near)
 
     def _resize_move(self, event):
         """The pointer moved: noted, and applied once at the next display frame (_apply_resize)."""
@@ -3417,9 +3437,9 @@ class NoteWindow:
                 w, h = w0 + dw, h0 + dh
             if getattr(self, "_resize_solo", False):
                 w, h = self._follow_live(a0, b0, w, h)
-            if self._cover is not None:     # (frozen: shown through a region, the window not resized at
-                self.clip_to(a0, b0, w, h)  # every step: no black edge as it grows, B3)
-            else:
+            if self._cover is not None:         # (frozen: shown through a region; its window kept within
+                self.clip_to(a0, b0, w, h)      # CLIP_SLACK of that: no white strip as it grows, and no
+            else:                               # shadow round a bigger window, v1.2.11)
                 self._place(self, a0, b0, w, h)
             boxes = [(a0, b0, a0 + w, b0 + h)]
             self._now[self.pad.id] = boxes[0]
@@ -3521,6 +3541,9 @@ class NoteWindow:
         return w, h
 
     def _drag_end(self, _event=None):
+        if winapi.painting():               # (let go while a frame paints (paint_now handles window events):
+            self.win.after(0, lambda: self._drag_end(_event))   # after that frame, not in the middle of it)
+            return
         self._flush_gesture()               # (the last pointer, if its frame had not come yet)
         wide_off = getattr(self, "_wide_off", None) if self._drag else None
         self._wide_off = None
@@ -3694,29 +3717,47 @@ class NoteWindow:
         cover.place(x=e, y=e, relwidth=1, relheight=1, width=-2 * e, height=-2 * e)
         self.frame.pack_forget()
 
+    def _cover_alive(self):
+        try:
+            return self._cover is not None and bool(self._cover.winfo_exists())
+        except tk.TclError:
+            return False
+
     def clip_to(self, x, y, w, h):
-        """Frozen in a group resize (B3): show the box (x, y, w, h) without resizing the window
-        at every frame (each resize costs Tk a layout and a repaint of the whole note: a group of
-        16 ran at 36 fps). The window keeps its size and a window region shows w x h of it; it
-        grows only when it must, RING_SLACK px at a time. The pad says the box shown (a docked
-        calendar follows it). thaw() makes the window that box again."""
+        """Frozen in a resize (B3): show the box (x, y, w, h) as the note's picture (its widgets are
+        not laid out at every frame: a group of 16 ran at 36 fps). A window region shows w x h of
+        the window, which is grown first and painted at once (a window just made bigger showed white
+        or black until painted), then the region; it is never more than CLIP_SLACK bigger (Windows 11
+        draws its shadow under the whole window: where the region hid it, the shadow showed as faint
+        boxes beside the notes, v1.2.11). The pad says the box shown (a docked calendar follows it).
+        thaw() makes the window that box again, with no region."""
         self._end_wide()
         cover = self._cover
+        if cover is not None and not self._cover_alive():     # (its picture gone under it: the widgets back, the
+            self.thaw()                                 # window its box, no region; a resize step that
+            cover = None                                # failed here left a big window behind, v1.2.11)
         if cover is None:
             self.app.clock.move(self.win, x, y, w, h)
             return
         clock = self.app.clock
         real = getattr(self, "_clip_real", None) or (self.win.winfo_width(), self.win.winfo_height())
-        if w > real[0] or h > real[1]:
-            slack = self.app.px(GroupRing.RING_SLACK)
-            real = (max(real[0], w + slack), max(real[1], h + slack))
+        slack = self.app.px(CLIP_SLACK)
+
+        def fit(have, want):                    # (ahead when it must grow, cut back when far bigger)
+            return want + slack if want > have else want if have > want + slack else have
+        grow = w > real[0] or h > real[1]
+        if grow or real[0] > w + slack or real[1] > h + slack:
+            real = (fit(real[0], w), fit(real[1], h))
             clock._moves.pop(id(self.win), None)       # (a move still due this frame: this one wins)
             self._size_now(x, y, real[0], real[1])     # (now, before the region below: at the next frame,
-            try:                                        # painted at once: a window just made bigger shows
-                self.win.update_idletasks()             # black until it is (its picture only: cheap)
-                winapi.paint_now(self.win)
-            except tk.TclError:
-                pass
+            if grow:                                    # painted at once: a window just made bigger shows
+                try:                                    # black until it is (its picture only: cheap)
+                    self.win.update_idletasks()
+                    winapi.paint_now(self.win)
+                except tk.TclError:
+                    pass
+                if self._cover is not cover:            # (thawed meanwhile: nothing more to show here)
+                    return
                                                         # the region was wider than the window for one frame
                                                         # and the growing edge lagged, v1.2.8)
         else:
@@ -3734,6 +3775,8 @@ class NoteWindow:
                     self.win.update_idletasks()
                 except tk.TclError:
                     pass
+                if self._cover is not cover:
+                    return
             e = self.edge
             cover.lay(w - 2 * e, h - 2 * e)
             self._sized_late = True             # (laid out for its size when thawed)
@@ -3746,24 +3789,6 @@ class NoteWindow:
         if self.calendar is not None and self.calendar.docked:
             self.calendar.place()
 
-    def _room_to_grow(self):
-        """A lone note resized as its picture: its window made as big as it may get (to its screen's
-        edge) now, at the press, shown through a region of its size; the drag then only moves the
-        region's edge. Growing the window mid-drag showed a black strip until it was painted (v1.2.8)."""
-        try:
-            x, y, w, h = (self.win.winfo_rootx(), self.win.winfo_rooty(),
-                          self.win.winfo_width(), self.win.winfo_height())
-            area = getattr(self, "_resize_area", None) or self.app.area_of((x, y, x + w, y + h))
-            big = (max(w, area[2] - x), max(h, area[3] - y))
-            self._cover.unbind("<Configure>")           # (its pieces are laid for the size shown)
-            winapi.clip_box(self.win, w, h, self.app.px(8))     # (the region first: never more shows)
-            self._clip, self._clip_real = (x, y, w, h), big
-            self._size_now(x, y, *big)
-            self.win.update_idletasks()
-            winapi.paint_now(self.win)
-        except tk.TclError:
-            pass
-
     def thaw(self):
         if self._cover is None:
             return
@@ -3773,8 +3798,11 @@ class NoteWindow:
             self._size_now(x, y, w, h)
             winapi.clip_height(self.win)
         self._pack_frame()
-        self._cover.destroy()
-        self._cover = self._cover_photos = None
+        cover, self._cover, self._cover_photos = self._cover, None, None
+        try:
+            cover.destroy()
+        except tk.TclError:
+            pass
         if getattr(self, "_sized_late", False):     # resized while frozen: laid out for its size now
             self._sized_late = False
             self._sized(self.pad.width)

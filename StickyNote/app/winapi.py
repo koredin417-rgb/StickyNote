@@ -74,6 +74,30 @@ def _region_border(hwnd, region: bool) -> None:
     else:
         _BORDER_OFF.discard(hwnd)
     _dwm_border(hwnd, not region)
+    _dwm_frame(hwnd, not region)
+
+
+DWMWA_NCRENDERING_POLICY, DWMNCRP_USEWINDOWSTYLE, DWMNCRP_DISABLED = 2, 0, 1
+
+
+def no_shadow(win) -> None:
+    """No DWM shadow round ``win`` (a see-through overlay drawn only in part: its shadow outlined
+    the whole window, the group line's room round the notes, the user, v1.2.11)."""
+    hwnd = hwnd_of(win) if IS_WINDOWS else 0
+    if hwnd:
+        _dwm_frame(hwnd, False)
+
+
+def _dwm_frame(hwnd, on: bool) -> None:
+    """DWM's own frame drawing (the window's shadow) on or off. Off while a region is set: like the
+    border, the shadow is drawn round the window's real size, and a window bigger than its region (a
+    resize shown through one) showed a faint larger copy of the note round it (the user, v1.2.11)."""
+    try:
+        value = ctypes.c_int(DWMNCRP_USEWINDOWSTYLE if on else DWMNCRP_DISABLED)
+        ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), DWMWA_NCRENDERING_POLICY, ctypes.byref(value), ctypes.sizeof(value))
+    except Exception:
+        pass
 
 
 def set_border_color(win, color) -> None:
@@ -196,10 +220,21 @@ def invalidate(win) -> None:
         pass
 
 
+_PAINTING = [0]                            # paint_now calls under way (painting())
+
+
+def painting() -> bool:
+    """Inside paint_now: the window events it handles can be the mouse's too. A release handled
+    there ended a resize in the middle of its frame (its picture destroyed under clip_to: a note
+    left a big window behind a region, the user, v1.2.11); ends of gestures wait for it to finish."""
+    return _PAINTING[0] > 0
+
+
 def paint_now(win):
     """Paint ``win`` now (it just grew): Windows' paint request reaches Tk as window events,
     which are handled here, and Tk draws at once (idle tasks) instead of a frame later, so the
-    part just uncovered never shows unpainted."""
+    part just uncovered never shows unpainted. (painting() is true meanwhile.)"""
+    _PAINTING[0] += 1
     try:
         import _tkinter
         hwnd = hwnd_of(win) if IS_WINDOWS else 0
@@ -211,6 +246,8 @@ def paint_now(win):
         win.update_idletasks()
     except Exception:
         pass
+    finally:
+        _PAINTING[0] -= 1
 
 
 _snap = None                               # gdi32/user32 prototypes for snapshot(), declared once
