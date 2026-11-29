@@ -319,10 +319,15 @@ class RegistryMixin:
         return next((w for w in self.windows.values() if w is not nw and w.calendar is not None), None)
 
     def calendar_buttons(self):
-        """Show the calendar icon only where it may open one (see NoteWindow.toggle_calendar)."""
+        """Show the calendar icon only where it may open one (see NoteWindow.toggle_calendar):
+        the notes whose calendar button changes (a close redrew every note's rail and row)."""
         for w in self.windows.values():
-            if getattr(w, "_built", False):
+            if not getattr(w, "_built", False):
+                continue
+            if w.btn_cal.active != (w.calendar is not None):
                 w._arrange_chrome()
+            else:                                   # (× says "quit" on the last note: the count may have changed)
+                w.btn_close.tooltip.text = w.close_tip()
 
     def close_window(self, nw: NoteWindow):
         """Close a note window. Closing the last one quits; the windows closed just before it
@@ -361,7 +366,7 @@ class RegistryMixin:
 
         def gone():                                 # the keyboard to a note still shown first: Windows
             self.note_minimized(nw)                 # would hand it to the proxy (read as a taskbar click)
-            nw.destroy()
+            nw.destroy(later=True)                  # (its widgets go once nothing moves)
             self._minimized_at = time.monotonic()
             self.clock.idle(gc.collect)             # (its widgets are a cycle: freed now the app is quiet)
         nw.fade_out(gone)                           # fades out, then goes

@@ -1864,7 +1864,9 @@ class NoteWindow:
             self.sticker.destroy()
             self.sticker = None
 
-    def destroy(self):
+    def destroy(self, later=False):
+        """Close for good. ``later``: the window (faded out already) is hidden now and destroyed
+        once nothing moves; taking a note's widgets down costs more than a frame (B4)."""
         self._hide_sticker()
         if "sync" in self._jobs and self.win.winfo_exists():    # typed just before: keep it
             self.sync_from_widgets()
@@ -1879,8 +1881,14 @@ class NoteWindow:
         self.app.motion.window_gone(self.pad.id)    # a glide in progress: the pad keeps where it got
         anim.clock_of(self.win).drop_owner(self.win)
         self._release()
-        if self.win.winfo_exists():
-            self.win.destroy()
+        if not self.win.winfo_exists():
+            return
+        if later:
+            win = self.win
+            win.withdraw()
+            self.app.clock.quiet(lambda: win.winfo_exists() and win.destroy())
+            return
+        self.win.destroy()
 
     def _release(self):
         """Let go of what would keep this window (and its pictures) alive once it is closed:
