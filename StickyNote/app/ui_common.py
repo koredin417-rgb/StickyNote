@@ -2118,6 +2118,12 @@ class ScrollArea:
         self._glide = WheelGlide(self.canvas, lambda n: self.canvas.yview_scroll(n, "units"))
         self.scroll.wheel_to = self.wheel
 
+    def offset(self) -> int:
+        """How far a bounce has moved the content from its place now (0 at rest)."""
+        if self._item is not None:
+            return int(self.canvas.coords(self._item)[1])
+        return self._bounced
+
     def set_height(self, height):
         """Items mode: the content is ``height`` px tall (its scroll room)."""
         self._height = int(height)

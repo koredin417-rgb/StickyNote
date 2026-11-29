@@ -106,22 +106,34 @@ class SettingsCardsTest(Case):
     def test_rows_on_cards_with_icons(self):
         sv, nw = self.open(), self.nw
         k = sv._card_colors()                           # (clear cards: Settings' own lift)
-        self.assertEqual(len(sv.cards), 5)              # the four groups and the Memos card
-        for key, (row, name, _value, _dot, _chev) in sv.list_rows.items():
-            self.assertIn(row.master, [card for card, _strips in sv.cards], key)
-            self.assertEqual(str(row.cget("bg")).upper(), k.rest.upper(), key)
-            self.assertIn(key, SETTING_ICONS)
-            self.assertTrue(str(sv.row_icons[key].cget("image")), key)
-            self.assertGreaterEqual(contrast(nw.win, name.cget("fg"), name.cget("bg")), TEXT_CONTRAST - 0.01)
+        cv = sv.list_area.canvas                        # (v1.2.14: rows drawn on the list's canvas)
+        self.assertEqual(len(sv.list.groups), 5)        # the five groups, a card each
+        for _cap, _edge, card, _strips, keys in sv.list.groups:
+            cx0, cy0, cx1, cy1 = cv.coords(card)
+            for key in keys:
+                r = sv.list_rows[key]
+                x0, y0, x1, y1 = cv.coords(r.bg)
+                self.assertTrue(cx0 <= x0 and x1 <= cx1 and cy0 <= y0 and y1 <= cy1, key)   # (on its card)
+                self.assertEqual(cv.itemcget(r.bg, "fill").upper(), k.rest.upper(), key)
+                self.assertIn(key, SETTING_ICONS)
+                self.assertTrue(str(cv.itemcget(r.icon, "image")), key)
+                self.assertGreaterEqual(contrast(nw.win, cv.itemcget(r.name, "fill"), cv.itemcget(r.bg, "fill")),
+                                        TEXT_CONTRAST - 0.01)
 
     def test_quick_choices_change_in_place(self):
         sv, prefs = self.open(), self.app.prefs
         for key in QUICK:
             self.assertNotIn(key, sv.pages, key)
+        sv.list.show("set_motion")                      # (v1.2.14: a control shows only once in view)
+        self.settle(0.05)
         self.click(sv.motion_buttons["off"])
         self.assertEqual(prefs.motion, "off")
+        sv.list.show("set_bin_days")
+        self.settle(0.05)
         self.click(sv.bin_buttons[30])
         self.assertEqual(prefs.bin_days, 30)
+        sv.list.show("set_group_drag")
+        self.settle(0.05)
         self.click(sv.group_switch)                     # (v1.2.6: from the note menu)
         self.assertFalse(prefs.group_drag)
         self.assertEqual(set(sv.lang_buttons), {"ko", "en"})
@@ -142,26 +154,35 @@ class SettingsCardsTest(Case):
 
     def test_page_rows_still_open(self):
         sv = self.open()
-        _row, name, *_ = sv.list_rows["set_font"]
-        self.click(name)
+        cv, r = sv.list_area.canvas, sv.list_rows["set_font"]
+        x0, y0, x1, y1 = cv.bbox(r.name)                # (a release on its name, on the list's canvas)
+        cv.event_generate("<ButtonRelease-1>", x=int((x0 + x1) / 2 - cv.canvasx(0)),
+                          y=int((y0 + y1) / 2 - cv.canvasy(0)))
+        self.settle(0.1)
         self.assertEqual(sv.opened, "set_font")
 
     def test_narrow_note_puts_the_choice_under_the_name(self):
         nw, px = self.nw, self.app.px
         sv = self.open()
-        _row, name, *_ = sv.list_rows["set_language"]
+        cv, r = sv.list_area.canvas, sv.list_rows["set_language"]
         seg = sv.lang_buttons["ko"].master
+
+        def name_mid():                                 # (the name's middle on the screen: an item now)
+            _x0, y0, _x1, y1 = cv.bbox(r.name)
+            return cv.winfo_rooty() + (y0 + y1) / 2 - cv.canvasy(0)
         nw.win.geometry(f"{px(MIN_W)}x{px(400)}")     # (a screen too small for Settings' own size)
         self.settle()
-        self.assertGreater(seg.winfo_rooty(), name.winfo_rooty() + name.winfo_height() // 2)
+        sv.list.layout(px(MIN_W) - px(40))              # (narrower than this screen leaves: the choice wraps)
+        sv.list.show("set_language")
+        self.settle()
+        self.assertGreater(seg.winfo_rooty(), name_mid())
         nw.win.geometry(f"{px(420)}x{px(400)}")
         self.settle()
-        self.assertLess(abs(seg.winfo_rooty() + seg.winfo_height() // 2
-                            - (name.winfo_rooty() + name.winfo_height() // 2)), px(6))
+        self.assertLess(abs(seg.winfo_rooty() + seg.winfo_height() // 2 - name_mid()), px(6))
 
     def test_quick_rows_say_what_they_do(self):
         sv = self.open()
-        self.assertEqual(sv.list_rows["set_motion"][1].tooltip.text, tr("help_motion"))
+        self.assertEqual(sv.list_rows["set_motion"].help, tr("help_motion"))
 
 
 class SettingsSizeTest(Case):
@@ -517,8 +538,10 @@ class ClearCardsTest(Case):
             self.nw.set_color(color)
             sv = self.open()
             k = sv._card_colors()
-            card = sv.cards[0][0]
-            self.assertEqual(int(card.cget("highlightthickness")), self.app.px(1))
+            cv = sv.list_area.canvas
+            _cap, edge, card, _strips, _keys = sv.list.groups[0]     # (a 1 px edge round each card)
+            self.assertEqual(cv.coords(card)[0] - cv.coords(edge)[0], self.app.px(1))
+            self.assertEqual(cv.itemcget(edge, "fill").upper(), k.edge.upper())
             self.assertGreaterEqual(contrast(self.nw.win, k.edge, self.nw.colors.bg), 1.2, color)
             self.nw.go_back()
             self.settle()
@@ -584,6 +607,8 @@ class SettingsPagesTest(Case):
     def test_pinned_count_steps_in_its_row(self):
         sv = self.open()
         limit = self.app.prefs.pin_limit
+        sv.list.show("set_pin_limit")                   # (v1.2.14: a control shows only once in view)
+        self.settle(0.05)
         sv.pin_step.plus.event_generate("<ButtonRelease-1>")
         self.settle(0.05)
         self.assertEqual(self.app.prefs.pin_limit, min(limit + 1, sv.pin_step.hi))

@@ -184,11 +184,13 @@ class TitleAndSwatchTest(Case):
         self.settle()
         sv = self.nw.settings_view
         card = sv._card_colors().rest                   # (clear cards: the dot sits on its card)
-        dots = [d for (_r, _n, _v, d, _c) in sv.list_rows.values() if d is not None]
+        cv = sv.list_area.canvas                        # (v1.2.14: the list's rows drawn on one canvas)
+        dots = [r for r in sv.list_rows.values() if r.dot is not None]
         self.assertTrue(dots)
-        for d in dots:
-            self.assertEqual(d.type(d.find_all()[0]), "image")      # a smooth round dot, not a square
-            self.assertGreaterEqual(contrast(self.app.root, d._ring, card), MARK_CONTRAST)
+        for r in dots:
+            self.assertEqual(cv.type(r.dot), "image")              # a smooth round dot, not a square
+            self.assertTrue(cv.itemcget(r.dot, "image"))
+            self.assertGreaterEqual(contrast(self.app.root, sv.list.rings[r.key], card), MARK_CONTRAST)
 
 
 class WarmDeepTest(unittest.TestCase):

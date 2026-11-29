@@ -1399,6 +1399,7 @@ SETTING_SLIDE_MS = anim.LONG     # a setting's page slides in over the list
 SETTING_SLIDE_BACK = 0.28        # ... and the list steps back this much of its width
 
 
+from settings_list import SettingsList  # noqa: E402  (Settings' list, drawn on one canvas)
 from settings_pages import SettingsPages  # noqa: E402  (the pages of Settings, made when opened)
 
 
@@ -1427,7 +1428,7 @@ class SettingsView(SettingsPages):
         self._syncing = False
         self.frame = tk.Frame(nw.views, bd=0)
         # two pages over each other: the list of settings, and one setting opened from it
-        self.list_area = ScrollArea(self.frame, self.app)
+        self.list_area = ScrollArea(self.frame, self.app, items=True)    # (the list: drawn on its canvas)
         self.list_area.canvas.place(relx=0, rely=0, relwidth=1, relheight=1)
         self.detail_area = ScrollArea(self.frame, self.app)
         self.area = self.list_area
@@ -1436,8 +1437,6 @@ class SettingsView(SettingsPages):
         self.labels, self.flat, self.muted = [], [], []
         self.key_chips = []                     # the keys on the Keys and gestures page
         self.pages: dict = {}                   # key -> its page in detail_area
-        self.list_rows: dict = {}               # key -> (row, name, value, dot, chevron)
-        self.row_icons: dict = {}               # key -> its icon (Settings C)
         self.quick: dict = {}                   # key -> the choice in its row (QUICK)
         self.cards: list = []                   # (card, its strips): one a group
         self.segs: list = []                    # the quick choices' wells
@@ -1446,32 +1445,14 @@ class SettingsView(SettingsPages):
 
         self._init_pages()                     # (pages are made when first opened: settings_pages)
 
-        # ---- the list: a row per setting with its value now, in four groups
-        body = self.list_area.inner
-        for group, keys in SETTING_GROUPS:       # Settings C: a paper card a group, like the list's
-            cap = tk.Label(body, text=tr(group), font=ui_font(9, True), anchor="w")
-            cap.pack(fill="x", pady=(px(14), px(5)), **pad)
-            self.muted.append(cap)
-            card = tk.Frame(body, bd=0)
-            card.pack(fill="x", **pad)
-            strips = []
-            for _ in range(3):                  # the paper lift: 1 px strips under it
-                strip = tk.Frame(body, height=1, bd=0)
-                strip.pack(fill="x", **pad)
-                strips.append(strip)
-            self.cards.append((card, strips))
-            for i, key in enumerate(keys):
-                if i:
-                    line = tk.Frame(card, height=1, bd=0)
-                    line.pack(fill="x", padx=px(10))
-                    self.lines.append(line)
-                self._list_row(card, key)
-
+        # ---- the list: a row per setting with its value now, in groups, on one canvas (v1.2.14:
+        # some 170 widgets took Tk 130-210 ms to lay out at each opening, the user: it stuttered)
+        self.list = SettingsList(self, self.list_area, SETTING_GROUPS, QUICK, SETTING_COLORS, SETTING_ICONS,
+                                 SETTING_HELP, self._quick_row_control,
+                                 lambda key: tr(key).split(" (")[0] if key != "set_language" else tr(key))
         # (v1.2.6, the user's trim: no Memos card. Export is on the memo folder's page; this memo to the
         # bin is in the note menu and Ctrl+D, not a fourth time here)
         self.action_rows = []
-        self._end_space = tk.Frame(body, height=px(14), bd=0)    # (room under the last card: in the page's
-        self._end_space.pack(fill="x")                          # colour, recolor; it showed white, the user)
         self.rule = None
 
     def release(self):
@@ -1484,69 +1465,18 @@ class SettingsView(SettingsPages):
                 pass
 
     # -- the list and opening one setting
-    def _list_row(self, card, key):
-        """One setting on its group's card: its icon, its name, then its value and › (a click opens
-        its page) or, for QUICK, its choice right there (on a second line when the row is narrow)."""
-        px = self.app.px
-        quick = key in QUICK
-        row = tk.Frame(card, bd=0, cursor="" if quick else "hand2")
-        row.pack(fill="x")                  # (its side room inside it, so the hover lights the card's whole
-        row.columnconfigure(1, weight=1)    # width: a strip at its left stayed unlit, the user)
-        icon = tk.Label(row, bd=0, cursor=row.cget("cursor"))
-        icon.grid(row=0, column=0, sticky="w", padx=(px(10), px(8)), pady=px(7))
-        name = tk.Label(row, text=tr(key).split(" (")[0] if key != "set_language" else tr(key),
-                        font=(UI_FONT, 9), anchor="w", cursor=row.cget("cursor"))
-        name.grid(row=0, column=1, sticky="w")
-        value = tk.Label(row, font=(UI_FONT, 9), anchor="e", cursor="hand2")
-        chevron = tk.Label(row, bd=0, cursor="hand2")
-        dot = None
-        self.row_icons[key] = icon
-        self.list_rows[key] = (row, name, value, dot, chevron)
-        if quick:
-            self.quick[key] = control = self._quick_control(row, key)
-            control.grid(row=0, column=2, columnspan=3, sticky="e", padx=(0, px(10)))
-            control._stacked = False
-            name.tooltip = Tooltip(name, tr(SETTING_HELP[key]))      # (what its page said)
-            Tooltip(icon, tr(SETTING_HELP[key]))
-            row.bind("<Configure>", lambda e, k=key: self._fit_quick(k), add="+")
-            return
-        if key in SETTING_COLORS:
-            dot = tk.Canvas(row, width=px(11), height=px(11), bd=0, highlightthickness=0, cursor="hand2")
-            dot.grid(row=0, column=2, padx=(0, px(5)))
-            self.list_rows[key] = (row, name, value, dot, chevron)
-        value.grid(row=0, column=3, sticky="e")
-        chevron.grid(row=0, column=4, padx=(px(4), px(10)))
-        name._full = name.cget("text")
-        name.tooltip = Tooltip(name, "")    # (the full name, only while it is cut)
-        row.bind("<Configure>", lambda e, k=key: self._fit_name(k), add="+")
-        parts = [w for w in (row, icon, name, value, dot, chevron) if w is not None]
+    @property
+    def list_rows(self) -> dict:
+        """key -> its row on the list's canvas (settings_list.Row)."""
+        return self.list.rows
 
-        def hover(on):
-            k = self._card_colors()
-            for w in parts:
-                w.configure(bg=k.lit if on else k.rest)
-        for w in parts:
-            w.bind("<Enter>", lambda e: hover(True))
-            w.bind("<Leave>", lambda e: hover(row.winfo_containing(e.x_root, e.y_root) in parts))
-            w.bind("<ButtonRelease-1>", lambda e, k=key: self.open(k))
+    @property
+    def row_icons(self) -> dict:
+        return {key: r.icon for key, r in self.list.rows.items()}
 
-    def _fit_name(self, key):
-        """The name cut with … to the room its row leaves (English names run longer): never under
-        the value; the whole name on hover then."""
-        row, name, value, dot, chevron = self.list_rows[key]
-        icon, px = self.row_icons[key], self.app.px
-        try:
-            room = (row.winfo_width() - icon.winfo_reqwidth() - px(8) - value.winfo_reqwidth()
-                    - (dot.winfo_reqwidth() + px(5) if dot is not None else 0) - chevron.winfo_reqwidth() - px(12)
-                    - px(20))                   # (the row's own side room)
-            f = font_of(name, name.cget("font"))
-        except tk.TclError:
-            return
-        full = name._full
-        text = fit_text(full, room, f.measure, f.measure(".")) if room > 0 else "…"
-        if text != name.cget("text"):
-            name.configure(text=text)
-        name.tooltip.text = full if text != full else ""
+    def _quick_row_control(self, master, key):
+        control = self.quick[key] = self._quick_control(master, key)
+        return control
 
     def _quick_control(self, row, key):
         """A QUICK setting's choice: a small well of choices (the one in use stands out: sync), or the
@@ -1588,27 +1518,6 @@ class SettingsView(SettingsPages):
         setattr(self, {"set_language": "lang_buttons", "set_cursor": "cursor_buttons", "set_motion": "motion_buttons",
                        "set_bin_days": "bin_buttons"}[key], buttons)
         return seg
-
-    def _refit_quick(self):
-        try:
-            for key in self.quick:
-                self._fit_quick(key)
-        except tk.TclError:                 # (the window went away meanwhile)
-            pass
-
-    def _fit_quick(self, key):
-        """The choice beside the name when the row has room, else on a second line under the name."""
-        row, name, *_ = self.list_rows[key]
-        control, icon, px = self.quick[key], self.row_icons[key], self.app.px
-        need = (icon.winfo_reqwidth() + px(8) + name.winfo_reqwidth() + px(12) + control.winfo_reqwidth()
-                + px(20))                       # (the row's own side room)
-        stacked = row.winfo_width() < need
-        if stacked != control._stacked:
-            control._stacked = stacked
-            if stacked:
-                control.grid(row=1, column=1, columnspan=4, sticky="w", pady=(0, px(8)), padx=(0, px(10)))
-            else:
-                control.grid(row=0, column=2, columnspan=3, sticky="e", pady=0, padx=(0, px(10)))
 
     def _well(self, c, k):
         """The quick choices' well: the card a step toward its ink (on a dark card too)."""
@@ -1681,18 +1590,8 @@ class SettingsView(SettingsPages):
         return self._current(which) or PALETTE[0][1].upper()
 
     def _sync_rows(self):
-        c = self.nw.colors
-        for key, (_row, _name, value, dot, _chev) in self.list_rows.items():
-            value.configure(text=self._value_text(key))
-            if dot is not None:             # a smooth round dot, never a hollow square (read as a checkbox)
-                color = self._shown_color(SETTING_COLORS[key])
-                size = int(dot.cget("width"))
-                dot.delete("all")
-                k = self._card_colors()
-                ring = readable(dot, Colors.of(dot, color, solid=True).border, k.rest, MARK_CONTRAST)
-                dot._ring = ring
-                dot._photo = dot_photo(self.app, color, ring, size, 1)     # (a ring: shows on its own colour)
-                dot.create_image(size // 2, size // 2, image=dot._photo)
+        self.list.sync_values(self._value_text, lambda key: self._shown_color(SETTING_COLORS[key]),
+                              self._card_colors())
 
     def open(self, key, animated=True):
         """One setting's page slides in from the right over the list, which steps back a little
@@ -1870,7 +1769,7 @@ class SettingsView(SettingsPages):
                 switch.set(on, ink=accent if on else off, pale=knob if on else k.rest, bg=k.rest)
             self._sync_rows()
             self._sync_pages()
-            self.frame.after_idle(self._refit_quick)     # (a bold choice is wider: it may not fit now)
+            self.frame.after_idle(self.list.layout)      # (a bold choice is wider: it may not fit now)
         finally:
             self._syncing = False
 
@@ -1878,15 +1777,12 @@ class SettingsView(SettingsPages):
         self.frame.configure(bg=c.bg)
         self.list_area.recolor(c.bg)
         self.detail_area.recolor(c.bg)
-        self._end_space.configure(bg=c.bg)
         for w in self.rows:
             w.configure(bg=c.bg)
         for lbl in self.labels:
             lbl.configure(bg=c.bg, fg=c.fg)
         for lbl in self.muted:
             lbl.configure(bg=c.bg, fg=c.muted_text)
-        for line in self.lines:
-            line.configure(bg=c.line)
         k = self._card_colors()
         words = k.muted                                     # (readable on the hovered row, k.lit, too)
         ink = readable(self.frame, readable(self.frame, c.muted, k.rest, MARK_CONTRAST), k.lit, MARK_CONTRAST)
@@ -1901,14 +1797,7 @@ class SettingsView(SettingsPages):
                 w.configure(bg=k.rest)
             parts[2].configure(fg=danger if is_danger else c.fg)
             paint_glyph(self.app, parts[1], glyph, danger if is_danger else ink, box=ICON_BOX)
-        for key, (row, name, value, dot, chevron) in self.list_rows.items():
-            for w in (row, name, value, chevron, dot, self.row_icons[key]):
-                if w is not None:
-                    w.configure(bg=k.rest)
-            name.configure(fg=c.fg)
-            value.configure(fg=words)
-            paint_glyph(self.app, chevron, GLYPH["unfold"], ink, box=SECTION_ICON_BOX)
-            paint_glyph(self.app, self.row_icons[key], SETTING_ICONS[key], ink, box=ICON_BOX)
+        self.list.recolor(c, k, ink, words)
         for seg in self.segs:               # (the card under the chips: their corners read on it)
             seg.configure(bg=k.rest)
         self.pin_step.recolor(k.rest, c.fg, readable(self.frame, c.muted, k.rest, MARK_CONTRAST), k.edge, k.lit)

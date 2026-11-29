@@ -538,11 +538,14 @@ class NoteWindow:
         """The pointer rests on the gear: Settings' page is made now, while nothing moves, so the click
         only shows it (made at the click, some 100 ms of its ~150 widgets ran before the note grew
         and its first frames missed, the user: not smooth, v1.2.12). Kept as long as if left."""
-        if (self._settings_view is not None or self.view == "settings" or self._closing
-                or self.app.moving or self.app.clock.busy):
+        if self.view == "settings" or self._closing or self.app.moving or self.app.clock.busy:
             return
-        self.settings_view                  # (made: the property)
-        self._later("free_settings", SETTINGS_KEEP_MS, self._free_settings)
+        if self.view == "home":             # (the memo's picture too, for the page change's slide: taken at
+            self.app.shots.shot(self)       # the click, ~20 ms of it, v1.2.14; the pointer is on the gear,
+                                            # outside the page area the slide shows)
+        if self._settings_view is None:
+            self.settings_view              # (made: the property)
+            self._later("free_settings", SETTINGS_KEEP_MS, self._free_settings)
 
     def _free_settings(self):
         """Settings left a while ago (SETTINGS_KEEP_MS): its page goes (made again when opened)."""
@@ -633,8 +636,8 @@ class NoteWindow:
             return None
         if box[2] - box[0] < 2 or box[3] - box[1] < 2:
             return None
-        shot = self.app.shots.fresh(self, keep=False)
-        if shot is None:
+        shot = (self.app.shots.peek(self) if self.view == "home" else None) or self.app.shots.fresh(self, keep=False)
+        if shot is None:                    # (the memo's picture kept if still current: v1.2.14)
             return None
         img = shot.crop(box).convert("RGB")
         bg = tuple(round(v * 255) for v in _rgb(self.win, self.colors.bg))

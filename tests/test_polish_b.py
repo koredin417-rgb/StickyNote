@@ -242,7 +242,11 @@ class FinalPassTest(Case):
         nw = self.nw
         nw.show_settings()
         self.settle()
-        self.assertEqual(str(nw.settings_view._end_space.cget("bg")).upper(), str(nw.colors.bg).upper())
+        sv = nw.settings_view                           # (v1.2.14: the list's canvas is the page round its cards)
+        cv = sv.list_area.canvas
+        self.assertEqual(str(cv.cget("bg")).upper(), str(nw.colors.bg).upper())
+        last = sv.list.groups[-1][3][-1]
+        self.assertEqual(sv.list.height - cv.coords(last)[3], self.app.px(14))
 
 
 class ListJitterTest(Case):
