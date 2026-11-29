@@ -15,3 +15,6 @@ docs/perf/look-log.txt
 
 # release zips built by tools/make_release.py (published as GitHub Release assets, not committed)
 dist/
+
+# per-file test times from the last run (tools/hidden_tests.py balances its parallel groups by them)
+tools/.test_times.json

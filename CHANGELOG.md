@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Tools
+- **The test suite runs in parallel:** `tools/hidden_tests.py` splits the test files into `-j N`
+  groups (default 4), each on a hidden desktop of its own, balanced by the files' times from the
+  last run, and merges them into one report (every per-test line, every traceback, the usual
+  `Ran N tests` and `OK` / `FAILED` lines). The full suite takes about 6 minutes instead of 20.
+  A failing group does not stop the others; `-j 1` runs it the old way.
+
 ## 1.2.7 — 2026-11-29
 
 The final UI/UX check and optimisation pass.

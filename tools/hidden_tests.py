@@ -7,15 +7,29 @@ desktop of their own that is never shown, so the user's desktop stays as it is.
     .\\StickyNote\\runtime\\python.exe tools\\hidden_tests.py -p test_list_cards.py
     .\\StickyNote\\runtime\\python.exe tools\\hidden_tests.py --script tools\\look_capture.py OUT ko
 
-With no ``--script``, the arguments go to ``unittest discover -s tests``. The output is printed
-when the run ends, and the exit code is the run's.
+With no ``--script``, the arguments go to ``unittest`` (``-v``, ``-k``, ``-p``, ``-f``, ``-b``,
+``--locals``, ``--durations``). The test files that ``-p`` picks (all of them by default) are
+split into ``-j N`` groups (default 4), balanced by how long each file took last time
+(``tools/.test_times.json``, git-ignored; file size where there is no history), and each group
+runs at the same time on a hidden desktop of its own. The groups' results are merged into one
+report: the per-test lines, every failure's traceback, and the usual ``Ran N tests`` and
+``OK`` / ``FAILED (...)`` lines. A failing group never stops the others. ``-j 1``, a single
+file, or arguments the split does not know (``-s``, ``-t``, test names) run as one
+``unittest discover -s tests`` the way it always has. The output is printed when the run ends,
+and the exit code is non-zero when any group failed. While it runs, each group's live log is a
+``%TEMP%\\sticky-hidden-*\\out.txt``.
 """
 import ctypes
+import fnmatch
+import heapq
+import json
 import msvcrt
 import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import uuid
 from ctypes import wintypes
 from pathlib import Path
@@ -98,15 +112,262 @@ def run_hidden(args: list[str]) -> tuple[int, str]:
             pass
 
 
+TESTS = ROOT / "tests"
+TIMES = Path(__file__).resolve().with_name(".test_times.json")   # {file name: seconds}, last run
+DEFAULT_JOBS = 4
+# Files that must share a group: they use something one per window station (not per desktop),
+# so two desktops running them at once would race. The Windows clipboard is one of those.
+TOGETHER = [{"test_phase9a.py", "test_phase9_review.py"}]
+_FLAGS = {"-v", "--verbose", "-q", "--quiet", "-f", "--failfast", "-c", "--catch", "-b", "--buffer",
+          "--locals"}
+_VALUED = {"-k", "--durations"}
+SEP1, SEP2 = "=" * 70, "-" * 70
+
+
+def _write(text: str) -> None:
+    sys.stdout.buffer.write(text.encode("utf-8", "replace"))
+    sys.stdout.flush()
+
+
+def _split_args(argv: list[str]):
+    """(jobs, pattern, unittest args for a group, plain, every): ``every`` is ``argv`` without
+    ``-j``, for one ``discover`` run; ``plain`` is the same when only that run can take them (an
+    argument the split does not know), else ``None``."""
+    jobs, pattern, rest, plain, unknown = DEFAULT_JOBS, "test*.py", [], [], False
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a in ("-j", "--jobs") and i + 1 < len(argv):
+            jobs, i = int(argv[i + 1]), i + 2
+            continue
+        if a.startswith("--jobs=") or (a.startswith("-j") and a[2:].isdigit()):
+            jobs, i = int(a.split("=", 1)[1] if "=" in a else a[2:]), i + 1
+            continue
+        plain.append(a)
+        if a in ("-p", "--pattern") and i + 1 < len(argv):
+            pattern = argv[i + 1]
+            plain.append(argv[i + 1])
+            i += 2
+            continue
+        if a.startswith("--pattern="):
+            pattern = a.split("=", 1)[1]
+        elif a in _VALUED and i + 1 < len(argv):
+            rest += [a, argv[i + 1]]
+            plain.append(argv[i + 1])
+            i += 2
+            continue
+        elif a in _FLAGS or a.startswith("--durations=") or (a.startswith("-k") and len(a) > 2):
+            rest.append(a)
+        else:
+            unknown = True
+        i += 1
+    return jobs, pattern, rest, (plain if unknown else None), plain
+
+
+def _load_times() -> dict[str, float]:
+    try:
+        data = json.loads(TIMES.read_text(encoding="utf-8"))
+        return {k: float(v) for k, v in data.items()}
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
+def _save_times(new: dict[str, float]) -> None:
+    times = _load_times()
+    times.update({k: round(v, 2) for k, v in new.items()})
+    tmp = TIMES.with_suffix(".tmp")
+    try:
+        tmp.write_text(json.dumps(dict(sorted(times.items())), indent=1) + "\n", encoding="utf-8")
+        os.replace(tmp, TIMES)
+    except OSError:
+        pass
+
+
+def plan_groups(files: list[str], jobs: int, times: dict[str, float],
+                sizes: dict[str, int]) -> list[list[str]]:
+    """Split ``files`` into at most ``jobs`` groups of about the same run time: longest first, each
+    into the group with the least so far. A file with no past time is guessed from its size."""
+    known = [f for f in files if f in times]
+    per_byte = (sum(times[f] for f in known) / max(1, sum(sizes[f] for f in known))) if known else 1.0
+    weight = {f: times[f] if f in times else sizes[f] * per_byte for f in files}
+    items, seen = [], set()
+    for f in files:
+        if f in seen:
+            continue
+        bundle = next(([g for g in files if g in s] for s in TOGETHER if f in s), [f])
+        seen.update(bundle)
+        items.append((sum(weight[g] for g in bundle), bundle))
+    items.sort(key=lambda it: (-it[0], it[1]))
+    heap = [(0.0, i) for i in range(max(1, min(jobs, len(items))))]
+    groups: list[list[str]] = [[] for _ in heap]
+    for w, bundle in items:
+        load, i = heapq.heappop(heap)
+        groups[i] += bundle
+        heapq.heappush(heap, (load + w, i))
+    return [sorted(g) for g in groups if g]
+
+
+def run_parallel(files: list[str], jobs: int, rest: list[str]) -> int:
+    times = _load_times()
+    sizes = {f: (TESTS / f).stat().st_size for f in files}
+    groups = plan_groups(files, jobs, times, sizes)
+    results_dir = Path(tempfile.mkdtemp(prefix="sticky-results-"))
+    outcomes: list = [None] * len(groups)
+
+    def run_one(i: int) -> None:
+        report = results_dir / f"group{i}.json"
+        args = [sys.executable, str(Path(__file__).resolve()), "--_group", str(report), *rest,
+                *(f[:-3] for f in groups[i])]
+        t0 = time.perf_counter()
+        try:
+            code, output = run_hidden(args)
+        except OSError as e:                    # (the desktop or the process could not be made)
+            code, output = -1, f"{e}\n"
+        try:
+            data = json.loads(report.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = None
+        outcomes[i] = (code, output, data, time.perf_counter() - t0)
+
+    start = time.perf_counter()
+    threads = [threading.Thread(target=run_one, args=(i,)) for i in range(len(groups))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    wall = time.perf_counter() - start
+    try:
+        for p in results_dir.iterdir():
+            p.unlink()
+        results_dir.rmdir()
+    except OSError:
+        pass
+
+    run = skipped = xfail = 0
+    errors, failures, unexpected, durations, new_times = [], [], [], [], {}
+    for i, (code, output, data, took) in enumerate(outcomes):
+        _write(output if not output or output.endswith("\n") else output + "\n")
+        if data is None:
+            errors.append(("ERROR", f"group {i + 1} of {len(groups)}: {', '.join(groups[i])}",
+                           f"The group ended with exit code {code} and no report; its output is above."))
+            continue
+        run += data["run"]
+        skipped += data["skipped"]
+        xfail += data["expected_failures"]
+        errors += [tuple(e) for e in data["errors"]]
+        failures += [tuple(e) for e in data["failures"]]
+        unexpected += data["unexpected_successes"]
+        durations += data["durations"]
+        new_times.update({f"{m}.py": t for m, t in data["times"].items()})
+        if code != 0 and not (data["errors"] or data["failures"] or data["unexpected_successes"]):
+            errors.append(("ERROR", f"group {i + 1} of {len(groups)}: {', '.join(groups[i])}",
+                           f"The group ended with exit code {code}; its output is above."))
+    if not any(a == "-k" or a.startswith("-k") for a in rest) and \
+            not any(a in ("-f", "--failfast") for a in rest):
+        _save_times(new_times)                  # (only whole files: a filtered run is no measure)
+
+    lines = [""]
+    for flavour, desc, err in errors + failures:
+        lines += [SEP1, f"{flavour}: {desc}", SEP2, err]
+    if unexpected:
+        lines.append(SEP1)
+        lines += [f"UNEXPECTED SUCCESS: {d}" for d in unexpected]
+    durations_arg = next((rest[k + 1] if a == "--durations" else a.split("=", 1)[1]
+                          for k, a in enumerate(rest) if a == "--durations" or a.startswith("--durations=")),
+                         None)
+    if durations_arg is not None and durations:
+        top = sorted(durations, key=lambda d: d[1], reverse=True)
+        if int(durations_arg) > 0:
+            top = top[:int(durations_arg)]
+        lines += ["Slowest test durations", SEP2]
+        lines += ["%-10s %s" % ("%.3fs" % t, name) for name, t in top] + [""]
+    took = " / ".join(f"{o[3]:.0f}s" for o in outcomes)
+    lines += [f"{len(groups)} groups in parallel on hidden desktops, they took {took}", SEP2,
+              "Ran %d test%s in %.3fs" % (run, "s" if run != 1 else "", wall), ""]
+    infos = []
+    ok = not (errors or failures or unexpected)
+    if not ok:
+        word = "FAILED"
+        infos += [f"failures={len(failures)}"] if failures else []
+        infos += [f"errors={len(errors)}"] if errors else []
+    elif run == 0 and not skipped:
+        word = "NO TESTS RAN"
+    else:
+        word = "OK"
+    infos += [f"skipped={skipped}"] if skipped else []
+    infos += [f"expected failures={xfail}"] if xfail else []
+    infos += [f"unexpected successes={len(unexpected)}"] if unexpected else []
+    lines.append(word + (f" ({', '.join(infos)})" if infos else ""))
+    _write("\n".join(lines) + "\n")
+    return 0 if ok and all(o[0] == 0 for o in outcomes) else 1
+
+
+def run_group(report: str, args: list[str]) -> int:
+    """Inside a group's hidden desktop: run the named test modules with ``unittest``'s own
+    options, print the per-test lines, and leave the results in ``report`` (JSON) for the merge."""
+    import unittest
+    import warnings
+    sys.path.insert(0, str(TESTS))
+
+    class GroupResult(unittest.TextTestResult):
+        def startTestRun(self):
+            super().startTestRun()
+            self.mark, self.times = time.perf_counter(), {}
+
+        def stopTest(self, test):
+            super().stopTest(test)
+            now = time.perf_counter()           # (the time since the last test: set-ups count too)
+            mod = type(test).__module__
+            self.times[mod] = self.times.get(mod, 0.0) + now - self.mark
+            self.mark = now
+
+    class GroupRunner(unittest.TextTestRunner):
+        resultclass = GroupResult
+
+        def run(self, test):
+            result = self._makeResult()
+            unittest.registerResult(result)
+            result.failfast, result.buffer, result.tb_locals = self.failfast, self.buffer, self.tb_locals
+            with warnings.catch_warnings():
+                if self.warnings:
+                    warnings.simplefilter(self.warnings)
+                result.startTestRun()
+                try:
+                    test(result)
+                finally:
+                    result.stopTestRun()
+            if result.dots:
+                self.stream.writeln()
+            self.stream.flush()
+            d = result.getDescription
+            data = {"run": result.testsRun, "skipped": len(result.skipped),
+                    "expected_failures": len(result.expectedFailures),
+                    "unexpected_successes": [d(t) for t in result.unexpectedSuccesses],
+                    "errors": [("ERROR", d(t), err) for t, err in result.errors],
+                    "failures": [("FAIL", d(t), err) for t, err in result.failures],
+                    "durations": [(str(t), s) for t, s in getattr(result, "collectedDurations", [])],
+                    "times": result.times}
+            Path(report).write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+            return result
+
+    prog = unittest.main(module=None, argv=["python -m unittest", *args], testRunner=GroupRunner, exit=False)
+    return 0 if prog.result.wasSuccessful() else 1
+
+
 def main(argv: list[str]) -> int:
     python = sys.executable
     if argv[:1] == ["--script"]:
         args = [python, *argv[1:]]
+    elif argv[:1] == ["--_group"]:
+        return run_group(argv[1], argv[2:])
     else:
-        args = [python, "-m", "unittest", "discover", "-s", "tests", *argv]
+        jobs, pattern, rest, plain, every = _split_args(argv)
+        files = sorted(f.name for f in TESTS.glob("*.py") if fnmatch.fnmatch(f.name, pattern))
+        if plain is None and jobs > 1 and len(files) > 1:
+            return run_parallel(files, jobs, rest)
+        args = [python, "-m", "unittest", "discover", "-s", "tests", *every]
     code, output = run_hidden(args)
-    sys.stdout.buffer.write(output.encode("utf-8", "replace"))
-    sys.stdout.flush()
+    _write(output)
     return code
 
 
