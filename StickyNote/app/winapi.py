@@ -230,6 +230,33 @@ def painting() -> bool:
     return _PAINTING[0] > 0
 
 
+DWMWA_CLOAK = 13
+
+
+def cloak(win, on: bool = True) -> bool:
+    """``win`` drawn as usual but never shown (DWM's cloak, as windows on another desktop are): a
+    picture of it can be taken (PrintWindow) while nobody sees it. False where it cannot."""
+    hwnd = hwnd_of(win) if IS_WINDOWS else 0
+    if not hwnd:
+        return False
+    try:
+        value = ctypes.c_int(1 if on else 0)
+        return ctypes.windll.dwmapi.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd), DWMWA_CLOAK, ctypes.byref(value), ctypes.sizeof(value)) == 0
+    except Exception:
+        return False
+
+
+def flush_drawing() -> None:
+    """Hand what Tk has drawn (GDI, batched per thread) to Windows now: unflushed, a frame reached the
+    screen late, in pieces, or with parts of the one before (the rail's slide, v1.2.13)."""
+    if IS_WINDOWS:
+        try:
+            ctypes.windll.gdi32.GdiFlush()
+        except Exception:
+            pass
+
+
 def paint_now(win, *more):
     """Paint ``win`` (and ``more``) now (they just grew): Windows' paint requests reach Tk as window
     events, which are handled here, and Tk draws at once (idle tasks) instead of a frame later, so

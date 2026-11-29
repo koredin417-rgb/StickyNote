@@ -93,10 +93,11 @@ class CoversTest(Case):
         cover = nw.rail_calm._cover
         if cover is None:
             self.skipTest("no cover where motion is cut")
+        self.assertIs(cover.winfo_toplevel(), nw.win)      # (v1.2.13: in the note's own window ...)
         nw.close()
         pump(self.app, timeout=0.05)
-        self.assertTrue(animating(cover, "alpha"))
-        self.settle(0.6)
+        self.assertTrue(animating(nw.win, "fade") or animating(nw.win, "alpha") or not nw.win.winfo_exists())
+        self.settle(0.6)                                    # (... it fades with the note, and goes with it)
         self.assertFalse(cover.winfo_exists())
 
 

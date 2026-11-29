@@ -42,6 +42,15 @@ STICKER_DRAG = 4                # ... a press that moves this far is a drag, not
 STICKER_FADE_MS = anim.FAST 
 
 
+def _settings_pics(app) -> OrderedDict:
+    """Pictures of Settings as it last showed, by what it looks like (NoteWindow._settings_pic_key): the
+    card that stands in while a note grows for Settings (some 0.4 MB each, SETTINGS_PICS_KEPT kept)."""
+    pics = getattr(app, "_settings_pics", None)
+    if pics is None:
+        pics = app._settings_pics = OrderedDict()
+    return pics
+
+
 class ClipBatch:
     """One resize frame's frozen notes (NoteWindow.clip_to): their windows sized in one
     DeferWindowPos, then painted in one pass, the ones that grew (a window just made bigger shows
@@ -72,6 +81,9 @@ class ClipBatch:
             except tk.TclError:
                 pass
         winapi.paint_now(*wins)
+
+
+SETTINGS_PICS_KEPT = 4      # pictures of Settings kept for the app (a few colours and sizes in use)
 
 
 class MiniSticker:
@@ -779,9 +791,9 @@ class NoteWindow:
             if not self.win.winfo_ismapped() or self.win.state() != "normal":
                 return None
             x, y, w, h = box
-            pic = getattr(self, "_settings_pic", None)
-            if pic is not None and pic[0] == self._settings_pic_key(w, h):
-                shot, ox, oy = pic[1].copy(), 0, 0      # (Settings as it showed last time, this size: the click
+            pic = _settings_pics(self.app).get(self._settings_pic_key(w, h))
+            if pic is not None:
+                shot, ox, oy = pic.copy(), 0, 0         # (Settings as it showed last time, this size: the click
             else:                                       # shows it at once; the real page under it, ~150 ms of
                 shot = self.app.shots.fresh(self, keep=False)   # Tk's layout, the user: it lagged, v1.2.12)
                 if shot is None:
@@ -833,8 +845,12 @@ class NoteWindow:
             img = capture(self.win)
         except tk.TclError:
             return
-        if img is not None and img.size == (w, h):
-            self._settings_pic = (self._settings_pic_key(w, h), img)
+        if img is not None and img.size == (w, h):     # (kept for the app: a note of the same colour and
+            pics = _settings_pics(self.app)              # size opening Settings shows it too, v1.2.13)
+            pics[self._settings_pic_key(w, h)] = img
+            pics.move_to_end(self._settings_pic_key(w, h))
+            while len(pics) > SETTINGS_PICS_KEPT:
+                pics.popitem(last=False)
 
     def _fade_grow_cover(self, top):
         if getattr(self, "_grow_top", None) is not top:
@@ -1719,7 +1735,8 @@ class NoteWindow:
         for cover in (self.rail_calm._cover, getattr(self, "_page_cover", None),
                       getattr(self, "_grow_top", None)):
             try:                            # a slide's picture still over it fades out with it (it
-                if cover is not None and cover.winfo_exists():  # stayed, then went at once)
+                if (cover is not None and cover.winfo_exists()      # stayed, then went at once); one in
+                        and cover.winfo_toplevel() is cover):       # the note's own window fades with it
                     wins.append(cover)
             except tk.TclError:
                 pass

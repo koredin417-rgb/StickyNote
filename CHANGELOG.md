@@ -1,5 +1,33 @@
 # Changelog
 
+## 1.2.13 — 2026-11-30
+
+The rail's slide, clean on the screen at every transparency.
+
+### Smoother
+- **The rail slides on see-through notes too**, at the note's own transparency, with no highlight
+  (its picture was solid over a 10 % note) and no jagged corners: the slide is drawn in the note's
+  own window now, one whole picture a frame, handed to Windows at once (GdiFlush) and composed anew
+  each frame on a see-through note (its alpha set a byte apart: 0.001 apart was the same byte and
+  nothing showed but the end).
+- **No pops at the start or end of a slide:** the note is laid out and painted behind the slide's
+  last frame before it goes (its new buttons showed white, and the old date, for a frame), and the
+  slide's picture is painted the moment it shows.
+- **No doubled date:** a picture taken right after a layout change could hold the old date; the next
+  slide waits until the note has been painted again, and the late repaint paints for real.
+- **Long text re-flows as the rail goes or comes back**, the way text does while a window is resized: its
+  lines break anew as the width changes, a word moving to the next line fading across (it snapped to its
+  new line breaks as the slide ended). Pictures of the text every 2 px of width are made ahead, unseen,
+  while the rail waits to rest or just after a swap; not on notes with pictures or check boxes in their
+  text (a copy of the text cannot show those).
+- **The pointer back just after the rail rested** slides it back a moment later instead of popping
+  it in.
+- **Several notes resting in turn** no longer stall each other's slides: a note's picture is taken
+  ahead, when idle (each start ~11 ms, was ~19).
+- **A motion never waits for the text's pictures:** they are photographed once nothing moves.
+- **Settings shows at once for a note of the same colour and size** the first time too: the picture of
+  Settings that stands in is the app's, not each note's.
+
 ## 1.2.12 — 2026-11-29
 
 The two places the frame probe found choppy, and Settings.
