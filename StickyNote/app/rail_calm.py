@@ -84,8 +84,18 @@ class CalmRail:
         out as the rail ends; and while keys come, the rail swaps without a slide."""
         self._typed_at = time.monotonic()
         if self._cover is not None:
+            self._give_up_rest(self._cover)
             self._end_cover()
         self._wrap_soon(RAIL_WRAP_TYPED_MS)     # (the text changed: its other width's picture again)
+
+    def _give_up_rest(self, cover):
+        """A click or a key on the note while the rail goes: the note is in use again, so the rest is
+        given up (its layout was not done yet: the rail is still in it). Laid out as the rest wanted,
+        the rail vanished and slid back 0.3 s later, gone then back (the user's blink, v1.2.14)."""
+        if getattr(cover, "relayout", None) is True:
+            cover.relayout = None
+            self._relayout(False)           # (laid out with the rail: a layout pass meanwhile, a key's,
+                                            # already took the resting state, the rail out)
 
     # -- what the note is doing
     def _mine(self, top) -> bool:
@@ -513,8 +523,9 @@ class CalmRail:
         the cover, and the slide runs back from where it is to where it started."""
         stop_animation(top.cv, "slide")
         if getattr(top, "relayout", None) is not None:
-            top.relayout = None             # (the slide had not laid it out yet: it stays as it was)
-            self.hidden = hidden
+            top.relayout = None             # (the slide had not laid it out yet: laid out as it was, under the
+            self._relayout(hidden)          # picture; a layout pass meanwhile took the state it was going to,
+                                            # and the slide back ended with the rail missing, v1.2.14)
         elif not self._relayout(hidden):
             return
         k0 = top.k
@@ -637,6 +648,7 @@ class CalmRail:
             except tk.TclError:
                 pass
             keep, cover.destroy = cover.destroy, (lambda: None)     # (_end_cover: not its window yet)
+            self._give_up_rest(cover)
             self._end_cover()
             cover.destroy = keep
         under = None

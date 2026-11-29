@@ -558,6 +558,65 @@ class Review2Test(Case):
         self.assertFalse(cover.winfo_exists())
         self.assertGreater(nw.pad.width, w0 + 100)
 
+    def resting_cover(self):
+        self.focus = self.hover = False
+        self.rail.check()
+        pump(self.app, lambda: self.rail._cover is not None or self.rail.hidden, timeout=5)
+        cover = self.rail._cover
+        if cover is None:
+            self.skipTest("no picture here (no shot of the note)")
+        pump(self.app, timeout=0.1)                     # (mid-fade)
+        later = []
+        real = self.rail._cover_window
+        self.rail._cover_window = lambda shot: (later.append(1), real(shot))[1]
+        return cover, later
+
+    def test_a_click_mid_rest_keeps_the_rail(self):
+        """v1.2.14 (the user: a blink coming back as the rail faded, "it cuts the fade and forces the rail
+        back"): a click on the note while the rail went ended the slide with the rail out of the layout,
+        then slid it back in 0.3 s later: gone, then back. The rest is given up: the rail stays."""
+        nw = self.nw
+        cover, later = self.resting_cover()
+        self.focus = self.hover = True                  # (the pointer back, the click takes the keys)
+        b = nw.body
+        bx, by = b.winfo_rootx() + 20, b.winfo_rooty() + 10
+        cv = cover.cv
+        cx, cy = bx - cover.winfo_rootx(), by - cover.winfo_rooty()
+        cv.event_generate("<ButtonPress-1>", x=cx, y=cy, rootx=bx, rooty=by, when="now")
+        cv.event_generate("<ButtonRelease-1>", x=cx, y=cy, rootx=bx, rooty=by, state=0x100, when="now")
+        pump(self.app, timeout=0.8)
+        self.assertFalse(self.rail.hidden)
+        self.assertTrue(nw.rail.winfo_ismapped())
+        self.assertEqual(later, [])                     # (no slide back in: it never went)
+        self.assertIsNone(self.rail._cover)
+
+    def test_a_key_mid_rest_keeps_the_rail(self):
+        nw = self.nw
+        cover, later = self.resting_cover()
+        self.focus = True                               # (keys: the note is in use)
+        nw.body.focus_force()
+        nw.body.event_generate("<KeyPress>", keysym="a", when="tail")
+        pump(self.app, timeout=0.8)
+        self.assertFalse(self.rail.hidden)
+        self.assertTrue(nw.rail.winfo_ismapped())
+        self.assertEqual(later, [])
+        self.assertIsNone(self.rail._cover)
+
+    def test_pointer_back_mid_rest_after_a_layout_keeps_the_rail(self):
+        """v1.2.14: a layout pass while the rail went (a resize, the text changing) laid the note out as
+        resting already, under the picture; the pointer back, the slide ran back and ended with the rail
+        missing from the note it showed coming back."""
+        nw = self.nw
+        cover, later = self.resting_cover()
+        nw._sized(nw.win.winfo_width(), nw.win.winfo_height())     # (a layout pass mid-slide)
+        self.hover = True
+        self.rail.check()
+        pump(self.app, lambda: self.rail._cover is None, timeout=2)
+        pump(self.app, timeout=0.3)
+        self.assertFalse(self.rail.hidden)
+        self.assertTrue(nw.rail.winfo_ismapped())
+        self.assertEqual(later, [])
+
     def test_back_right_after_resting_takes_no_stale_picture(self):
         """v1.2.10, the user's recording: the pointer back just after the rail went, it slid in with a
         second rail beside it (its picture was of the note not painted again yet). Within RAIL_FRESH_S

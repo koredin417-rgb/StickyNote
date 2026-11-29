@@ -456,8 +456,9 @@ class RailWhileTypingTest(Case):
         nw.body.event_generate("<KeyPress>", keysym="a", when="tail")
         pump(self.app, timeout=0.05)
         self.assertIsNone(rc._cover)
-        self.assertTrue(rc.hidden)
-        rc.show()                               # (keys just now: no slide)
+        self.assertFalse(rc.hidden)             # (v1.2.14: a key while it goes gives up the rest: the rail
+        self.assertTrue(nw.rail.winfo_manager())    # stays, never gone then back, the user's blink)
+        rc.hide()                               # (keys just now: no slide)
         self.assertIsNone(rc._cover)
 
     def test_no_resting_while_keys_come(self):
