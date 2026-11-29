@@ -584,10 +584,7 @@ class AnimationCollisionTest(Case):
         pump(self.app, timeout=0.4)
         self.assertIsNone(nw._settings_view)
 
-    def test_font_list_stays_when_our_window_takes_the_focus(self):
-        # (v1.2.12, the user's recording: the font list closed by itself ~0.2 s after opening, at every
-        # click: on the screen a window an animation showed took the focus) with the pointer still on
-        # the list it takes the focus back; with the pointer elsewhere, focus gone: it closes
+    def font_list(self):
         nw = self.nw
         nw.show_settings()
         self.settle(0.6)
@@ -596,23 +593,48 @@ class AnimationCollisionTest(Case):
         fp = nw.settings_view.font_picker
         fp.label.event_generate("<ButtonRelease-1>", x=5, y=5, when="tail")
         pump(self.app, lambda: fp.popup is not None, timeout=0.5)
-        self.assertIsNotNone(fp.popup)
-        lx, ly = fp.listbox.winfo_rootx() + 10, fp.listbox.winfo_rooty() + 10
-        popup = fp.popup
-        refocused = []
-        with patched(popup, "focus_get", lambda: nw.body),                 patched(fp, "winfo_pointerxy", lambda: (lx, ly)),                 patched(fp.listbox, "focus_force", lambda: refocused.append(1)):
-            fp._close_if_away()                     # (one of the app's own windows took it, pointer on the list)
-        self.assertIs(fp.popup, popup)              # still open ...
-        self.assertEqual(refocused, [1])            # ... and it takes the focus back
-        with patched(popup, "focus_get", lambda: nw.body), patched(fp, "winfo_pointerxy", lambda: (5, 5)):
-            fp._close_if_away()                     # (the pointer elsewhere: a click there)
+        self.settle(0.3)
+        return fp
+
+    def test_font_list_opens_inside_the_note(self):
+        # (v1.2.14, the user: closing the list stuttered on a see-through note while it came back to
+        # its transparency) the list is drawn in the note's own window: no window of its own, no focus
+        # taken from the note, nothing to compose again when it goes
+        fp = self.font_list()
+        self.assertIs(fp.popup.winfo_toplevel(), self.nw.win)
+        self.assertTrue(fp.listbox.winfo_ismapped())
+        self.assertGreater(fp.listbox.size(), 0)
+        self.assertGreaterEqual(fp.popup.winfo_rooty(), fp.winfo_rooty() + fp.winfo_height())
+
+    def test_font_list_click_elsewhere_closes(self):
+        fp = self.font_list()
+        head = self.nw.settings_view.heroes["set_font"][1]      # (the page's title: outside the list)
+        head.event_generate("<ButtonPress-1>", x=2, y=2, when="tail")
+        pump(self.app, lambda: fp.popup is None, timeout=0.5)
         self.assertIsNone(fp.popup)
-        fp.label.event_generate("<ButtonRelease-1>", x=5, y=5, when="tail")
-        pump(self.app, lambda: fp.popup is not None, timeout=0.5)
-        with patched(fp.popup, "focus_get", lambda: None), patched(fp, "winfo_pointerxy", lambda: (lx, ly)):
-            fp._close_if_away()                     # (another app has the focus)
+
+    def test_font_list_choice_sets_the_font(self):
+        fp = self.font_list()
+        lb = fp.listbox
+        i = min(3, lb.size() - 1)
+        lb.see(i)
+        self.settle(0.1)
+        x, y, _w, h = lb.bbox(i)
+        family = lb.get(i)
+        lb.event_generate("<ButtonPress-1>", x=x + 4, y=y + h // 2, when="tail")
+        lb.event_generate("<ButtonRelease-1>", x=x + 4, y=y + h // 2, when="tail")
+        pump(self.app, lambda: fp.popup is None, timeout=0.5)
         self.assertIsNone(fp.popup)
+        self.assertEqual(self.nw.note.font_family, family)
+
+    def test_font_list_wheel_scrolls_the_list_not_the_page(self):
+        fp = self.font_list()
+        lb, page = fp.listbox, self.nw.settings_view.detail_area.canvas
+        top, page_top = lb.yview()[0], page.yview()[0]
+        lb.event_generate("<MouseWheel>", delta=-120, x=10, y=10, when="tail")
         self.settle(0.4)
+        self.assertGreater(lb.yview()[0], top)
+        self.assertEqual(page.yview()[0], page_top)
 
     def test_settings_picture_is_shared_by_notes_alike(self):
         # (v1.2.13) the picture of Settings that stands in while a note grows is the app's: a second
