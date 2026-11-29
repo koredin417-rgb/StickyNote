@@ -29,6 +29,7 @@ from store import (BIN_DAY_CHOICES, CURSOR_COLORS, CUSTOM_COLORS, EMPTY_TITLE, I
 from texts import tr
 from caret import GlideCaret
 from rail_calm import CalmRail
+from shots import capture
 from ui_picture import *  # noqa: F401,F403  (the parts before this one)
 
 animate_ = animate                 # (minimize / restore take an ``animate`` argument of their own)
@@ -41,9 +42,37 @@ STICKER_DRAG = 4                # ... a press that moves this far is a drag, not
 STICKER_FADE_MS = anim.FAST 
 
 
-CLIP_SLACK = 0      # px at 100 %: how much bigger than the note shown a frozen note's window may be
-                    # while it resizes: none (Windows 11 draws its shadow under the whole window, and it
-                    # showed through wherever the region hid the window: even 16 px, the user, v1.2.11)
+class ClipBatch:
+    """One resize frame's frozen notes (NoteWindow.clip_to): their windows sized in one
+    DeferWindowPos, then painted in one pass, the ones that grew (a window just made bigger shows
+    white or black until painted) and the ones that shrank (their picture's pieces moved in)."""
+
+    def __init__(self):
+        self.moves, self.wins = [], []
+
+    def size(self, nw, x, y, w, h):
+        try:
+            hwnd = winapi.hwnd_of(nw.win) if nw.win.winfo_ismapped() else 0
+        except tk.TclError:
+            return
+        self.moves.append((nw, hwnd, int(x), int(y), int(w), int(h)))
+        self.wins.append(nw.win)
+
+    def run(self):
+        moves, self.moves = self.moves, []
+        wins, self.wins = self.wins, []
+        if not moves:
+            return
+        batch = [(hwnd, x, y, w, h) for _nw, hwnd, x, y, w, h in moves if hwnd]
+        if batch:
+            winapi.defer_move(batch)
+        for nw, _hwnd, x, y, w, h in moves:
+            try:
+                nw.win.geometry(f"{w}x{h}+{x}+{y}")     # (Tk's own record of it)
+            except tk.TclError:
+                pass
+        winapi.paint_now(*wins)
+
 
 class MiniSticker:
     """A minimized note stays on the desktop as a small sticker in its color, where its
@@ -137,7 +166,7 @@ TYPING_SYNC_MS = 250            # the stored memo catches up with the typing aft
 
 
 class NoteWindow:
-    def __init__(self, app: App, pad: Pad, note: Note, fade_in=False):
+    def __init__(self, app: App, pad: Pad, note: Note, fade_in=False, show=True):
         self.app, self.pad, self.note = app, pad, note
         self.look_version = 0               # bumped whenever what it shows changes (its kept picture: shots)
         if perf.ENABLED:
@@ -205,7 +234,10 @@ class NoteWindow:
         self.btn_more = rail_button(GLYPH["more"], self._more_menu, tr("tip_more"), master=rail)
         self.btn_more.pack(side="bottom", pady=(0, px(RAIL_PAD)))
         self.btn_settings = rail_button(GLYPH["gear"], self.show_settings, tr("tip_settings"), master=rail)
-        self.btn_settings.pack(side="bottom")   # (v1.2.6, the user: Settings out of the menu, at every size;
+        self.btn_settings.pack(side="bottom")
+        self.btn_settings.bind("<Enter>", lambda e: self._later(          # (resting on it: Settings made now,
+            "prefetch_settings", SETTINGS_PREFETCH_MS, self._prefetch_settings), add="+")    # not at the click)
+        self.btn_settings.bind("<Leave>", lambda e: self._drop_job("prefetch_settings"), add="+")   # (v1.2.6, the user: Settings out of the menu, at every size;
                                                 # MIN_H leaves room for it and every view button)
         # a short note gives these up first, in this order: they are in the ⋯ menu then. The format
         # buttons go first (B/I/U/S have keys); the calendar button goes last (Q3)
@@ -425,14 +457,27 @@ class NoteWindow:
         self._show_view("home")
         if fade_in:                         # a new or reopened note fades in (OPEN_FADE_MS)
             win.attributes("-alpha", 0.0)
+        self._first = (tab, fade_in)
+        if show:                            # (show False: App.new_window shows it at the next frame)
+            self.first_show()
+
+    def first_show(self):
+        """The note on the screen for the first time: laid out, painted, fading in. Opened while
+        other notes move, it comes a frame after its widgets were built (App.new_window): the two
+        cost some 9 and 10 ms, and together they missed the frame of what was moving (v1.2.12)."""
+        first, self._first = getattr(self, "_first", None), None
+        if first is None:
+            return
+        tab, fade_in = first
         self.show(focus=False)
+        note = self.note
         if note.style == "image" and 0 < tab < len(note.images):    # the picture it was showing
             self.switch_tab(tab)
         self._built = True              # (App.open_calendars / set_language open the calendar, once every window is there)
-        if pad.collapsed:                   # it was folded up when the app closed
+        if self.pad.collapsed:              # it was folded up when the app closed
             self._apply_collapsed()
         if fade_in:
-            fade(win, "fade", 0.0, self.pad.alpha, OPEN_FADE_MS)
+            fade(self.win, "fade", 0.0, self.pad.alpha, OPEN_FADE_MS)
 
     # ---- pages -----------------------------------------------------------------
     @property
@@ -462,6 +507,30 @@ class NoteWindow:
                 top.destroy()
             except tk.TclError:
                 pass
+            if getattr(top, "_see", None) is not None:  # (the note was hidden under it: back at once)
+                stop_animation(self.win, "fade")
+                try:
+                    self._apply_alpha()
+                except tk.TclError:
+                    pass
+
+    def _drop_job(self, key):
+        job = self._jobs.pop(key, None)
+        if job is not None:
+            try:
+                self.win.after_cancel(job)
+            except tk.TclError:
+                pass
+
+    def _prefetch_settings(self):
+        """The pointer rests on the gear: Settings' page is made now, while nothing moves, so the click
+        only shows it (made at the click, some 100 ms of its ~150 widgets ran before the note grew
+        and its first frames missed, the user: not smooth, v1.2.12). Kept as long as if left."""
+        if (self._settings_view is not None or self.view == "settings" or self._closing
+                or self.app.moving or self.app.clock.busy):
+            return
+        self.settings_view                  # (made: the property)
+        self._later("free_settings", SETTINGS_KEEP_MS, self._free_settings)
 
     def _free_settings(self):
         """Settings left a while ago (SETTINGS_KEEP_MS): its page goes (made again when opened)."""
@@ -503,8 +572,6 @@ class NoteWindow:
                 self.win.after_cancel(job)
         elif self._settings_view is not None:
             self._later("free_settings", SETTINGS_KEEP_MS, self._free_settings)
-        if resize:
-            self._end_wide()
         PopupMenu.close_current()
         self.list_view.hide_preview()
         for page in (self.list_view, self._settings_view, self._bin_view):
@@ -522,6 +589,8 @@ class NoteWindow:
                     else self.bin_view)     # page shown: a dict of all three made Settings at every first page,
                                             # ~150 widgets, ~300 ms, measured in the final pass)
             page.frame.pack(fill="both", expand=True)
+        if resize:                          # (the pages swapped first, then the window its own size again:
+            self._end_wide()                # shrunk first, Settings showed squeezed into it, the user, v1.2.12)
         self._arrange_chrome()              # (the format buttons are the memo's)
         self.bump_look()
         if not self.pad.collapsed:
@@ -616,9 +685,20 @@ class NoteWindow:
 
         def slide(t):
             cv.coords(item, round(-move * t), 0)
-        if move:
-            animate(top, "page", PAGE_MS, slide, kind="move")
-        fade(top, "show", alpha, 0.0, PAGE_MS, done=self._end_page_change, ease=anim.smoothstep)
+
+        def start():                        # once the new page is laid out and drawn under the picture (Tk's
+            if self._page_cover is not top:     # idle pass): drawn during the slide, Settings' ~100 widgets
+                return                          # took its first frames (3-5 missed, the user: not smooth,
+            try:                                # v1.2.12); the picture holds still that moment instead
+                self.win.update_idletasks()     # (anything still pending: done before the first frame)
+            except tk.TclError:
+                return
+            if self._page_cover is not top:
+                return
+            if move:
+                animate(top, "page", PAGE_MS, slide, kind="move")
+            fade(top, "show", alpha, 0.0, PAGE_MS, done=self._end_page_change, ease=anim.smoothstep)
+        self.win.after_idle(lambda: self.win.after(0, start))
 
     def _end_page_change(self):
         cover, self._page_cover = getattr(self, "_page_cover", None), None
@@ -698,12 +778,16 @@ class NoteWindow:
         try:
             if not self.win.winfo_ismapped() or self.win.state() != "normal":
                 return None
-            shot = self.app.shots.fresh(self, keep=False)
-            if shot is None:
-                return None
-            shot = shot.convert("RGB")
             x, y, w, h = box
-            ox, oy = old[0] - x, old[1] - y
+            pic = getattr(self, "_settings_pic", None)
+            if pic is not None and pic[0] == self._settings_pic_key(w, h):
+                shot, ox, oy = pic[1].copy(), 0, 0      # (Settings as it showed last time, this size: the click
+            else:                                       # shows it at once; the real page under it, ~150 ms of
+                shot = self.app.shots.fresh(self, keep=False)   # Tk's layout, the user: it lagged, v1.2.12)
+                if shot is None:
+                    return None
+                shot = shot.convert("RGB")
+                ox, oy = old[0] - x, old[1] - y
             px, page = self.app.px, self.colors.bg      # (the shot's corners outside DWM's rounding are black:
             fill_corners(shot, px(8) + 1, tuple(c // 257 for c in self.win.winfo_rgb(page)))   # the page's there)
             top = tk.Toplevel(self.win)
@@ -715,15 +799,42 @@ class NoteWindow:
             cv.create_image(ox, oy, anchor="nw", image=top._photo)
             top.geometry(f"{w}x{h}+{x}+{y}")
             top.attributes("-topmost", bool(self.pad.pinned))
+            alpha = self.pad.alpha
+            top._see = alpha if alpha < 0.999 else None     # (a see-through note: the card as see-through as
+            if top._see is not None:                        # it, the note hidden under it, then a cross-fade;
+                top.attributes("-alpha", alpha)             # an opaque card flashed the note solid, v1.2.12)
             top.deiconify()
             if self.edge == 0:
                 winapi.clip_box(top, w, h, px(8))
             top.lift(self.win)
             top.update_idletasks()
             winapi.paint_now(top)
+            if top._see is not None:            # (the card up and painted first: the note never shows twice)
+                stop_animation(self.win, "fade")
+                self.win.attributes("-alpha", 0.0)
             return top
         except (tk.TclError, ValueError, OSError):
             return None
+
+    def _settings_pic_key(self, w, h):
+        """What a kept picture of Settings must match to stand in for it: the note's and the theme's
+        colours, the size, the language (the values on it may be a moment old: the real page replaces
+        it at once)."""
+        prefs = self.app.prefs
+        return self.note.color, prefs.theme_color, w, h, prefs.language, self.edge
+
+    def _keep_settings_pic(self):
+        """Settings shows, still, at its grown size: its picture kept for the next opening's card."""
+        try:
+            if (self.view != "settings" or not self._wide or getattr(self, "_grow_top", None) is not None
+                    or self.app.moving or not self.win.winfo_ismapped()):
+                return
+            w, h = self.win.winfo_width(), self.win.winfo_height()
+            img = capture(self.win)
+        except tk.TclError:
+            return
+        if img is not None and img.size == (w, h):
+            self._settings_pic = (self._settings_pic_key(w, h), img)
 
     def _fade_grow_cover(self, top):
         if getattr(self, "_grow_top", None) is not top:
@@ -735,14 +846,30 @@ class NoteWindow:
                 top.destroy()
             except tk.TclError:
                 pass
-        try:
-            top.attributes("-alpha", 0.999)
+            try:                            # (once it has settled: the picture for the next time)
+                self.win.after(SETTINGS_PIC_MS, self._keep_settings_pic)
+            except tk.TclError:
+                pass
+        see = getattr(top, "_see", None)
+        try:                                # (the page under it laid out and drawn first: the fade came
+            self.win.update_idletasks()     # with Settings' rows still empty boxes, the user, v1.2.12;
+            winapi.paint_now(self.win)      # a timer, not an input handler: painting here is safe)
+            if getattr(self, "_grow_top", None) is not top:
+                return                      # (ended meanwhile)
+            top.attributes("-alpha", see if see is not None else 0.999)
             winapi.set_click_through(top, True)
             top.lift(self.win)
         except tk.TclError:
             gone()
+            self._apply_alpha()
             return
-        fade(top, "alpha", 0.999, 0.0, anim.FAST, done=gone)
+        if see is None:
+            fade(top, "alpha", 0.999, 0.0, anim.FAST, done=gone)
+            return
+
+        self._apply_alpha()                 # (see-through: the note back and the card gone at once, the page
+        gone()                              # drawn: two see-through layers cross-fading were thinner than
+                                            # the note halfway, it nearly vanished, the user, v1.2.12)
 
     def show_keys(self):
         """Keys and gestures (U1): Settings, with that page open."""
@@ -3437,9 +3564,10 @@ class NoteWindow:
                 w, h = w0 + dw, h0 + dh
             if getattr(self, "_resize_solo", False):
                 w, h = self._follow_live(a0, b0, w, h)
-            if self._cover is not None:         # (frozen: shown through a region; its window kept within
-                self.clip_to(a0, b0, w, h)      # CLIP_SLACK of that: no white strip as it grows, and no
-            else:                               # shadow round a bigger window, v1.2.11)
+            batch = ClipBatch()                 # (the frozen notes' windows sized together, painted once)
+            if self._cover is not None:         # (frozen: its picture laid out for the size, the window
+                self.clip_to(a0, b0, w, h, batch)   # that size and painted at once: no white strip)
+            else:
                 self._place(self, a0, b0, w, h)
             boxes = [(a0, b0, a0 + w, b0 + h)]
             self._now[self.pad.id] = boxes[0]
@@ -3464,11 +3592,12 @@ class NoteWindow:
                 if (ow, oh) != (r - l, b - t) or o._cover is not None:
                     o.freeze()                  # its size changes: a picture is redrawn, not its widgets
                 if o._cover is not None:
-                    o.clip_to(x, y, ow, oh)     # (shown through a region: no resize each frame, B3)
+                    o.clip_to(x, y, ow, oh, batch)  # (its picture: no layout of its widgets each frame, B3)
                 else:
                     self._place(o, x, y, ow, oh)
                 boxes.append((x, y, x + ow, y + (_shown_h(o.pad) if o.pad.collapsed else oh)))
                 self._now[o.pad.id] = (x, y, x + ow, y + oh)
+            batch.run()                         # (sized together, then one paint)
             if group:
                 self.app.ring.move(boxes)
                 self.app.space_changed()        # (a folded one's width is set on its pad)
@@ -3723,63 +3852,41 @@ class NoteWindow:
         except tk.TclError:
             return False
 
-    def clip_to(self, x, y, w, h):
-        """Frozen in a resize (B3): show the box (x, y, w, h) as the note's picture (its widgets are
-        not laid out at every frame: a group of 16 ran at 36 fps). A window region shows w x h of
-        the window, which is grown first and painted at once (a window just made bigger showed white
-        or black until painted), then the region; it is never more than CLIP_SLACK bigger (Windows 11
-        draws its shadow under the whole window: where the region hid it, the shadow showed as faint
-        boxes beside the notes, v1.2.11). The pad says the box shown (a docked calendar follows it).
-        thaw() makes the window that box again, with no region."""
+    def clip_to(self, x, y, w, h, batch=None):
+        """Frozen in a resize (B3): the note at the box (x, y, w, h) as its picture (its widgets are
+        not laid out at every frame: a group of 16 ran at 36 fps). The picture's pieces are laid out
+        for the new size first, then the window is made that size and painted at once (a window
+        just made bigger shows white or black until painted), so one paint shows it right. The
+        window is exactly the note: no bigger window shown through a region (Windows 11 draws its
+        shadow under the whole window, and it showed through as faint boxes beside the notes,
+        v1.2.11), and so no region at all: DWM rounds its corners, smooth (v1.2.12). ``batch``: a
+        ClipBatch for the frame: every note's window sized in one DeferWindowPos, then all painted
+        in one pass (each note sized and painted on its own, twice, took 12 ms a frame for three).
+        The pad says the box shown (a docked calendar follows it). thaw() lays the widgets out."""
         self._end_wide()
         cover = self._cover
         if cover is not None and not self._cover_alive():     # (its picture gone under it: the widgets back, the
-            self.thaw()                                 # window its box, no region; a resize step that
-            cover = None                                # failed here left a big window behind, v1.2.11)
+            self.thaw()                                 # window its box; a resize step that failed here
+            cover = None                                # left a big window behind, v1.2.11)
         if cover is None:
             self.app.clock.move(self.win, x, y, w, h)
             return
-        clock = self.app.clock
+        own = batch is None
+        if own:
+            batch = ClipBatch()
         real = getattr(self, "_clip_real", None) or (self.win.winfo_width(), self.win.winfo_height())
-        slack = self.app.px(CLIP_SLACK)
-
-        def fit(have, want):                    # (ahead when it must grow, cut back when far bigger)
-            return want + slack if want > have else want if have > want + slack else have
-        grow = w > real[0] or h > real[1]
-        if grow or real[0] > w + slack or real[1] > h + slack:
-            real = (fit(real[0], w), fit(real[1], h))
-            clock._moves.pop(id(self.win), None)       # (a move still due this frame: this one wins)
-            self._size_now(x, y, real[0], real[1])     # (now, before the region below: at the next frame,
-            if grow:                                    # painted at once: a window just made bigger shows
-                try:                                    # black until it is (its picture only: cheap)
-                    self.win.update_idletasks()
-                    winapi.paint_now(self.win)
-                except tk.TclError:
-                    pass
-                if self._cover is not cover:            # (thawed meanwhile: nothing more to show here)
-                    return
-                                                        # the region was wider than the window for one frame
-                                                        # and the growing edge lagged, v1.2.8)
-        else:
-            clock.move(self.win, x, y)
-        self._clip_real = real
-        if self._clip is None:                  # the cover stays as big as the window (nothing in it is
-            cover.unbind("<Configure>")         # laid out again): only its pieces move, to the size shown
+        if self._clip is None:                  # the cover stays as big as the window: its pieces are
+            cover.unbind("<Configure>")         # laid out here, for the size shown, not on <Configure>
         if self._clip is None or tuple(self._clip[2:]) != (w, h):
-            grew = self._clip is None or w > self._clip[2] or h > self._clip[3]
-            winapi.clip_box(self.win, w, h, self.app.px(8),     # (the region first: never more shows)
-                            redraw=grew)    # (grown: what it shows now was outside it, never painted: black
-            if grew:                        # at the growing edge, v1.2.8; the picture is cheap to paint, so
-                try:                        # now, not at the next turn of the event loop)
-                    winapi.paint_now(self.win)
-                    self.win.update_idletasks()
-                except tk.TclError:
-                    pass
-                if self._cover is not cover:
-                    return
             e = self.edge
-            cover.lay(w - 2 * e, h - 2 * e)
+            cover.lay(w - 2 * e, h - 2 * e)     # (first: the one paint below shows them where they go)
             self._sized_late = True             # (laid out for its size when thawed)
+        if (w, h) != tuple(real):
+            self.app.clock._moves.pop(id(self.win), None)   # (a move still due this frame: this one wins)
+            batch.size(self, x, y, w, h)
+        else:
+            self.app.clock.move(self.win, x, y)
+        self._clip_real = (w, h)
         self._clip = (x, y, w, h)
         p = self.pad
         p.x, p.y, p.width = x, y, w
@@ -3788,6 +3895,8 @@ class NoteWindow:
         self.app.space_changed()
         if self.calendar is not None and self.calendar.docked:
             self.calendar.place()
+        if own:
+            batch.run()
 
     def thaw(self):
         if self._cover is None:

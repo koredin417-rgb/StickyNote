@@ -316,7 +316,9 @@ class PageChangeTest(FeedbackCase):
         nw._show_view("list")
         cover = getattr(nw, "_page_cover", None)
         self.assertIsNotNone(cover)
-        self.assertTrue(self.app.clock.active(cover, "alpha"))      # (the old page's picture fades away)
+        self.assertFalse(self.app.clock.active(cover, "alpha"))     # (v1.2.12: still, till the new page is drawn
+        pump(self.app, lambda: self.app.clock.active(cover, "alpha"), timeout=0.3)   # under it, then it fades)
+        self.assertTrue(self.app.clock.active(cover, "alpha"))
         self.assertEqual(nw._page_move, self.app.px(12))            # forward: in from the right
         self.settle()
         self.assertIsNone(nw._page_cover)
@@ -338,7 +340,8 @@ class PageChangeTest(FeedbackCase):
         cover = nw._page_cover
         self.assertIsInstance(cover, tk.Toplevel)                   # over the note, not in it
         self.assertEqual(nw.list_view.frame.winfo_manager(), "pack")   # the new page is live under it
-        self.assertTrue(self.app.clock.active(cover, "alpha"))      # the old page fades away
+        pump(self.app, lambda: self.app.clock.active(cover, "alpha"), timeout=0.3)
+        self.assertTrue(self.app.clock.active(cover, "alpha"))      # the old page fades away (once drawn)
         self.settle()
         self.assertIsNone(nw._page_cover)
         self.assertFalse(cover.winfo_exists())

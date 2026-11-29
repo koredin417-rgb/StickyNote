@@ -43,7 +43,8 @@ def _cycles(handle) -> int:
 
 APP_DIR = str(Path(anim.__file__).resolve().parent).lower()
 SAMPLE_S = 0.0005
-SCENARIOS = ("open_20", "tidy", "group_drag", "resize", "calendar_paging", "typing", "open_close_50")
+SCENARIOS = ("open_20", "tidy", "group_drag", "resize", "calendar_paging", "typing", "open_close_50",
+             "settings_open")
 
 
 class Recorder:

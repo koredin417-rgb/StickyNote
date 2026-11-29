@@ -64,11 +64,11 @@ class RegistryMixin:
             origin = ((a[0] + a[2] - pad.width) // 2, (a[1] + a[3] - _shown_h(pad)) // 2)
             self.take_spot(pad, *self.find_spot(pad.width, _shown_h(pad), origin, exclude=(pad.id,)))
 
-    def _open(self, pad: Pad, note: Note, fade_in=False) -> NoteWindow:
+    def _open(self, pad: Pad, note: Note, fade_in=False, show=True) -> NoteWindow:
         pad.note_id = note.id
         pad.transparency = self.prefs.transparency     # one transparency for every note
         self._place(pad)
-        nw = self.windows[pad.id] = NoteWindow(self, pad, note, fade_in=fade_in)
+        nw = self.windows[pad.id] = NoteWindow(self, pad, note, fade_in=fade_in, show=show)
         self.space_changed()                        # it takes up space now
         self.close_tips()
         return nw
@@ -245,23 +245,34 @@ class RegistryMixin:
                     if w.pad.order is not None and w.pad.order > parent_pad.order:
                         w.pad.order += 1
                 pad.order = parent_pad.order + 1
-        nw = self._open(pad, note, fade_in=True)
-        nw.show()                       # on top: it keeps the pin (always on top) of the note it came from
-        if from_window is not None and not tiling:      # M2: a new note is linked to every note it touches
-            slack, reach = self._touch_reach()
-            for s in self.space({pad.id}):
-                if s.kind != "held" and any(geom.touching(q, _pad_box(pad), reach, slack) for q in (s.parts or (s.box,))):
-                    self.link(s.id, pad.id)
-        if tiling:
-            self.arrange()
-        elif from_window is not None and from_window.win.winfo_exists():
-            # it slides out from behind the note it was made from to its place, then comes on top
-            target, src = (pad.x, pad.y), (from_window.pad.x, from_window.pad.y)
-            nw.win.lower(from_window.win)
-            nw.glide_to(*target, ms=NEW_SLIDE_MS, start_at=src)
-            nw.win.after(NEW_SLIDE_MS + 20, lambda: nw.win.winfo_exists() and nw.win.lift())
-        nw.flash()                      # the top bar in the theme color, fading back
-        self.save_soon()                # once it has come out (no fsync in its first frames)
+        later = self.clock.busy             # other notes moving: built now, shown at the next frame (its
+        nw = self._open(pad, note, fade_in=True, show=not later)    # build and its first layout and paint
+                                                                    # together missed their frame, v1.2.12)
+
+        def come_out():
+            if nw._closing or not nw.win.winfo_exists():
+                return
+            nw.first_show()
+            nw.show()                       # on top: it keeps the pin (always on top) of the note it came from
+            if from_window is not None and not tiling:      # M2: a new note is linked to every note it touches
+                slack, reach = self._touch_reach()
+                for s in self.space({pad.id}):
+                    if s.kind != "held" and any(geom.touching(q, _pad_box(pad), reach, slack) for q in (s.parts or (s.box,))):
+                        self.link(s.id, pad.id)
+            if tiling:
+                self.arrange()
+            elif from_window is not None and from_window.win.winfo_exists():
+                # it slides out from behind the note it was made from to its place, then comes on top
+                target, src = (pad.x, pad.y), (from_window.pad.x, from_window.pad.y)
+                nw.win.lower(from_window.win)
+                nw.glide_to(*target, ms=NEW_SLIDE_MS, start_at=src)
+                nw.win.after(NEW_SLIDE_MS + 20, lambda: nw.win.winfo_exists() and nw.win.lift())
+            nw.flash()                      # the top bar in the theme color, fading back
+            self.save_soon()                # once it has come out (no fsync in its first frames)
+        if later:
+            self.clock.request(come_out)
+        else:
+            come_out()
         return nw
 
     def can_reopen(self) -> bool:
