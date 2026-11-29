@@ -975,18 +975,22 @@ class NoteWindow:
             if cv._after is not None or cv._run is not run:     # unchanged meanwhile, the screen never
                 return                                          # shows it
             state["tries"] += 1
-            try:
-                tk.Misc.lower(cv)
+            try:                            # drawn by Tk alone (its widgets told they show): a Windows
+                tk.Misc.lower(cv)           # repaint reached the screen as it finished, the page half
+                self.win.update_idletasks() # painted over the list (the user's screenshot, v1.2.14)
+                self._expose_all(cv)
                 self.win.update_idletasks()
-                winapi.paint_now(self.win)
                 winapi.flush_drawing()
                 shot = capture(self.win, drawn=True)   # (its own drawing: the composed copy still the old)
             except tk.TclError:
                 shot = None
             finally:
-                try:
-                    if cv.winfo_exists():
+                try:                        # (back up and redrawn at once: Windows' own repaints, handled
+                    if cv.winfo_exists():   # later, find the canvas over the page)
                         tk.Misc.tkraise(cv)
+                        cv.event_generate("<Expose>", x=0, y=0, width=cv.winfo_width(), height=cv.winfo_height())
+                        cv.update_idletasks()
+                        winapi.flush_drawing()
                 except tk.TclError:
                     pass
             if shot is None or self._page_cover is not cv or cv._run is not run:
@@ -1036,6 +1040,23 @@ class NoteWindow:
             take()
             animate(cv, "drill", DRILL_MS, step, self._end_page_change, ease=lambda t: t, kind="fade")
         self.win.after(1, start)            # (a timer: an idle callback waits while the mouse moves)
+
+    def _expose_all(self, skip):
+        """Every widget showing in the note (but ``skip``) told it shows: Tk draws it at its next idle
+        pass, itself, with no Windows repaint (which reaches a see-through window's screen at once)."""
+        todo = [self.win]
+        while todo:
+            w = todo.pop()
+            for c in w.winfo_children():
+                if c is skip or isinstance(c, (tk.Toplevel, tk.Menu)):
+                    continue
+                try:
+                    if not c.winfo_ismapped():
+                        continue
+                    c.event_generate("<Expose>", x=0, y=0, width=c.winfo_width(), height=c.winfo_height())
+                except tk.TclError:
+                    continue
+                todo.append(c)
 
     def _drill_press(self, e):
         """A press on the drill's picture: the drill ends, the page shows, and the press goes to what is

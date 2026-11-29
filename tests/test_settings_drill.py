@@ -117,6 +117,33 @@ class DrillTest(unittest.TestCase):
         self.assertTrue(during)
         self.assertTrue(all(during))
 
+    def test_see_through_new_page_taken_without_a_windows_repaint(self):
+        """(v1.2.14, the user: the page flashed, then the list once more, then the drill; their screenshot
+        showed the page half painted over the list) a Windows repaint (paint_now) reached the screen as
+        it finished, with the drill's canvas lowered for the new page's picture. The page is drawn by Tk
+        alone for it (shown only as the alpha changes), the canvas back up and redrawn at once."""
+        import winapi
+        from _support import patched
+        sv, nw = self.see_through(), self.nw
+        during = []
+        real = winapi.paint_now
+
+        def paint_now(*a, **kw):
+            during.append(nw._page_cover is not None)
+            return real(*a, **kw)
+        with patched(winapi, "paint_now", paint_now):
+            sv.open("set_color")
+            cover = nw._page_cover
+            pump(self.app, lambda: cover._after is not None, timeout=0.6)
+            after = cover._after
+            pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+        self.assertIsNotNone(after)
+        self.assertNotIn(True, during)
+        from shots import capture
+        b = cover._box
+        live = capture(nw.win, drawn=True).convert("RGB").crop((b[0], b[1], b[0] + after.width, b[1] + after.height))
+        self.assertIsNone(ImageChops.difference(after, live).getbbox())     # (the page as it shows after)
+
     def test_see_through_back_mid_drill_never_shows_the_live_note(self):
         """(v1.2.14, the user: going in and out quickly, the list showed once more before the page) a
         drill started while one runs ended it first: the note as it is (the new page already under it)
