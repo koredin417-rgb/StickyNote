@@ -117,6 +117,55 @@ class DrillTest(unittest.TestCase):
         self.assertTrue(during)
         self.assertTrue(all(during))
 
+    def test_see_through_back_mid_drill_never_shows_the_live_note(self):
+        """(v1.2.14, the user: going in and out quickly, the list showed once more before the page) a
+        drill started while one runs ended it first: the note as it is (the new page already under it)
+        was composed for a frame, then the new drill's picture came up. The new drill takes the running
+        one's canvas over: every frame composed up to the very end has a drill picture over the note."""
+        sv, nw = self.see_through(), self.nw
+        seen = []
+        real = nw.win.attributes
+
+        def attributes(*a):
+            if len(a) >= 2 and a[0] == "-alpha":
+                c = nw._page_cover
+                seen.append(c is not None and bool(c.winfo_exists()) and bool(c.winfo_ismapped()))
+            return real(*a)
+        nw.win.attributes = attributes
+        try:
+            sv.open("set_color")
+            first = nw._page_cover
+            pump(self.app, lambda: self.app.clock.active(first, "drill"), timeout=0.5)
+            pump(self.app, timeout=0.08)
+            sv.close()                                      # (back, mid-drill)
+            self.assertIsNotNone(nw._page_cover)
+            pump(self.app, lambda: self.app.clock.active(nw._page_cover, "drill"), timeout=0.5)
+            pump(self.app, timeout=0.08)
+            sv.open("set_snap")                             # (and in again, mid-drill)
+            pump(self.app, lambda: nw._page_cover is None, timeout=2.0)
+        finally:
+            nw.win.attributes = real
+        self.assertGreaterEqual(len(seen), 10)
+        self.assertNotIn(False, seen[:-2])                  # (the live note only at the very end)
+        self.assertEqual(sv.opened, "set_snap")
+        self.assertAlmostEqual(float(nw.win.attributes("-alpha")), nw.pad.alpha, places=3)
+        self.assertEqual([w for w in nw.win.winfo_children() if getattr(w, "_kind", None) == "drill"], [])
+
+    def test_back_mid_drill_old_window_goes_after_the_new_shows(self):
+        """(Solid note) the running drill's window goes only once the new one is up over the note."""
+        sv, nw = self.open_settings(), self.nw
+        sv.open("set_color")
+        first = nw._page_cover
+        pump(self.app, lambda: self.app.clock.active(first, "drill"), timeout=0.5)
+        pump(self.app, timeout=0.08)
+        at_destroy = []
+        first.bind("<Destroy>", lambda e: e.widget is first and at_destroy.append(
+            nw._page_cover is not None and nw._page_cover is not first and bool(nw._page_cover.winfo_ismapped())))
+        sv.close()
+        pump(self.app, lambda: nw._page_cover is None, timeout=2.0)
+        self.assertEqual(at_destroy, [True])
+        self.assertIsNone(sv.opened)
+
     def test_see_through_back_drills_out_inside(self):
         sv, nw = self.see_through(), self.nw
         sv.open("set_font", animated=False)

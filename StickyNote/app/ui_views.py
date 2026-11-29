@@ -1618,8 +1618,7 @@ class SettingsView(SettingsPages):
         tk.Misc.tkraise(det)                                   # own page change): one picture moves, not
         lst.place_forget()                                     # the ~150 widgets of the list (the user: it
         if animated and before is not None:                    # was very jittery; frames of 70-270 ms)
-            self.nw._end_page_change()
-            self.nw._drill(before, True)       # (drill-in: the user's pick, v1.2.14)
+            self.nw._drill(before, True)       # (one running: its picture taken over, not ended first)       # (drill-in: the user's pick, v1.2.14)
 
     def _slide_page(self, to, done):
         """The page's place, ``u`` from 0 (the list) to 1 (a setting): one tween, so a click the
@@ -1648,7 +1647,6 @@ class SettingsView(SettingsPages):
         tk.Misc.tkraise(lst)
         det.place_forget()
         if before is not None:
-            self.nw._end_page_change()
             self.nw._drill(before, False)       # (drill-in: the user's pick, v1.2.14)
         return True
 
