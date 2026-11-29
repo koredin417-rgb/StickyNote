@@ -699,7 +699,11 @@ class LayoutMixin:
             return
         offer = self._undo = {"before": dict(before), "anchor": anchor_nw.pad.id, "action": self.undo_now}
         offer["job"] = self.root.after(UNDO_MS, lambda: self._undo is offer and self._drop_undo())
-        anchor_nw.show_undo_action(tr(label), self.undo_now)
+
+        def show():                         # once the landing is over: laying the toast out flushes
+            if self._undo is offer and anchor_nw.win.winfo_exists():    # Tk's pending drawing (B4)
+                anchor_nw.show_undo_action(tr(label), self.undo_now)
+        self.clock.quiet(show)
 
     def _drop_undo(self) -> None:
         """The Undo on offer ends: its toast goes (if still showing it) and it can't be run."""

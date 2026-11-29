@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.2.8 — 2026-11-29
+
+Frame timing checked with a new probe. On a 72 Hz display, dragging, tidying, resizing, paging
+the calendar and typing already run at the display's rate. A few pieces of work that cost more
+than a frame now wait until nothing moves.
+
+### Smoother
+- **A closed note's window is taken down once nothing moves:** it is hidden at once (it has faded
+  out already). Taking a note's widgets down costs about 17 ms, more than a frame, and it ran in
+  the middle of the clock's frame, where anything else still moving waited for it.
+- **Closing a note redrew every other note's rail and date row** (about 8 ms with 20 notes open);
+  only a note whose calendar button changes is redrawn now.
+- **Saving waits for the motion to end** (at most 1 s): an autosave, and the calendar redraw it can
+  bring (about 15 ms), no longer land in the middle of a glide.
+- **The Undo toast after a move or resize rises once the notes have landed**, instead of laying
+  itself out (which flushes all of Tk's pending drawing) during the landing frames.
+
+### Tools
+- **`tools/frame_probe.py`** shows where missed frames go: it runs the perf scenarios with a loop
+  like Tk's own, records every frame of the clock, and samples the main thread every 0.5 ms
+  (with its CPU use, so waiting is told apart from Tk's own drawing). For each scenario: frames
+  missed, frames left out on purpose (half rate), and what filled the worst ones. A pause between
+  two motions is not counted as a long frame: the older numbers (`tools/baseline.py`) counted
+  those, so calendar paging seemed to have 126 ms frames, and opening and closing notes 250 ms.
+
 ## 1.2.7 — 2026-11-29
 
 The final UI/UX check and optimisation pass.

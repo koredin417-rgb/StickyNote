@@ -1,0 +1,540 @@
+{
+ "period_ms": 13.91,
+ "open_20": {
+  "frames": 108,
+  "missed": 12,
+  "half_rate": 0,
+  "late_p95": 12.6,
+  "p50": 14.2,
+  "p95": 24.7,
+  "max": 40.0,
+  "in_tick": [
+   [
+    "ui_note.step:3881 -> configure",
+    1.5
+   ],
+   [
+    "winapi.proc:743",
+    1.0
+   ],
+   [
+    "winapi.defer_move:920",
+    1.0
+   ],
+   [
+    "ui_common.<lambda>:420 -> wm_attributes [waiting on Windows]",
+    0.5
+   ],
+   [
+    "winapi.defer_move:920 [waiting on Windows]",
+    0.5
+   ],
+   [
+    "anim.<genexpr>:450",
+    0.5
+   ],
+   [
+    "ui_common.<lambda>:420 -> wm_attributes",
+    0.5
+   ]
+  ],
+  "between": [
+   [
+    "(Tcl/Tk's own work: drawing, geometry, window messages)",
+    41.5
+   ],
+   [
+    "ui_note.show:1445 -> update_idletasks",
+    13.0
+   ],
+   [
+    "(outside the app)",
+    5.0
+   ],
+   [
+    "ui_note.show:1445 -> update_idletasks [waiting on Windows]",
+    3.5
+   ],
+   [
+    "ui_note.__init__:411 -> winfo_id",
+    2.0
+   ],
+   [
+    "ui_common._paint:1580 -> configure",
+    2.0
+   ],
+   [
+    "ui_note._draw_row:2144 -> create_text",
+    2.0
+   ],
+   [
+    "ui_note.<genexpr>:2076 -> measure",
+    1.5
+   ],
+   [
+    "ui_note._arrange_chrome:2058 -> pack_forget",
+    1.5
+   ],
+   [
+    "ui_common.__init__:632 -> bind",
+    1.0
+   ],
+   [
+    "ui_note._draw_row:2117 -> metrics",
+    1.0
+   ],
+   [
+    "ui_common._paint:1575 -> metrics",
+    1.0
+   ]
+  ],
+  "callers": [
+   [
+    "-",
+    46.5
+   ],
+   [
+    "ui_note.show < ui_note.__init__ < registry._open",
+    17.0
+   ],
+   [
+    "ui_note.__init__ < registry._open < registry.new_window",
+    7.5
+   ],
+   [
+    "ui_common._paint < ui_common.configure < ui_common.recolor",
+    3.5
+   ],
+   [
+    "ui_common.__init__ < ui_views.__init__ < ui_note.__init__",
+    3.0
+   ],
+   [
+    "ui_note._draw_row < ui_note.apply_look < ui_note._load_note",
+    3.0
+   ],
+   [
+    "ui_common.__init__ < ui_note.rail_button < ui_note.__init__",
+    3.0
+   ],
+   [
+    "ui_common.__init__ < ui_note.__init__ < registry._open",
+    3.0
+   ],
+   [
+    "ui_views.__init__ < ui_note.__init__ < registry._open",
+    2.5
+   ],
+   [
+    "ui_note.apply_look < ui_note._load_note < ui_note.__init__",
+    2.0
+   ],
+   [
+    "ui_common._paint < ui_common.configure < ui_note.apply_look",
+    2.0
+   ],
+   [
+    "ui_note._draw_row < ui_note._arrange_chrome < ui_note._show_view",
+    2.0
+   ]
+  ],
+  "worst": [
+   [
+    40.0,
+    [
+     [
+      "ui_note.show < ui_note.__init__ < registry._open < registry.new_window | ui_note.show:1445 -> update_idletasks [waiting on Windows]",
+      3.5
+     ],
+     [
+      "ui_note.show < ui_note.__init__ < registry._open < registry.new_window | ui_note.show:1445 -> update_idletasks",
+      2.0
+     ],
+     [
+      "ui_common._paint < ui_common.configure < ui_common.recolor < ui_views.recolor | ui_common._paint:1574 -> measure [waiting on Windows]",
+      1.0
+     ]
+    ]
+   ],
+   [
+    33.0,
+    [
+     [
+      "- | (Tcl/Tk's own work: drawing, geometry, window messages)",
+      5.0
+     ],
+     [
+      "- | (outside the app)",
+      1.5
+     ],
+     [
+      "ui_note.show < ui_note.__init__ < registry._open < registry.new_window | ui_note.show:1445 -> update_idletasks",
+      1.5
+     ]
+    ]
+   ],
+   [
+    30.6,
+    [
+     [
+      "- | (Tcl/Tk's own work: drawing, geometry, window messages)",
+      6.5
+     ],
+     [
+      "ui_note.show < ui_note.__init__ < registry._open < registry.new_window | ui_note.show:1445 -> update_idletasks",
+      1.5
+     ],
+     [
+      "anim.<genexpr> | anim.<genexpr>:450",
+      0.5
+     ]
+    ]
+   ],
+   [
+    25.4,
+    [
+     [
+      "ui_note.show < ui_note.__init__ < registry._open < registry.new_window | ui_note.show:1445 -> update_idletasks",
+      3.0
+     ],
+     [
+      "- | (Tcl/Tk's own work: drawing, geometry, window messages)",
+      1.5
+     ],
+     [
+      "ui_note.step < anim._tick | ui_note.step:3881 -> configure",
+      0.5
+     ]
+    ]
+   ],
+   [
+    25.0,
+    [
+     [
+      "- | (Tcl/Tk's own work: drawing, geometry, window messages)",
+      2.0
+     ],
+     [
+      "winapi.proc < winapi.defer_move < anim._flush < anim._tick | winapi.proc:743",
+      0.5
+     ],
+     [
+      "registry.<lambda> | registry.<lambda>:262 -> tkraise",
+      0.5
+     ]
+    ]
+   ],
+   [
+    24.7,
+    [
+     [
+      "- | (Tcl/Tk's own work: drawing, geometry, window messages)",
+      4.0
+     ],
+     [
+      "ui_note.show < ui_note.__init__ < registry._open < registry.new_window | ui_note.show:1445 -> update_idletasks",
+      1.5
+     ],
+     [
+      "ui_note.step < anim._tick | ui_note.step:3881 -> configure",
+      0.5
+     ]
+    ]
+   ]
+  ]
+ },
+ "tidy": {
+  "frames": 53,
+  "missed": 0,
+  "half_rate": 0,
+  "late_p95": 0.5,
+  "p50": 14.1,
+  "p95": 14.2,
+  "max": 14.5,
+  "in_tick": [],
+  "between": [],
+  "callers": [],
+  "worst": []
+ },
+ "group_drag": {
+  "frames": 29,
+  "missed": 0,
+  "half_rate": 0,
+  "late_p95": 0.7,
+  "p50": 14.1,
+  "p95": 14.4,
+  "max": 14.7,
+  "in_tick": [],
+  "between": [],
+  "callers": [],
+  "worst": []
+ },
+ "resize": {
+  "frames": 44,
+  "missed": 1,
+  "half_rate": 0,
+  "late_p95": 7.4,
+  "p50": 14.0,
+  "p95": 20.3,
+  "max": 23.2,
+  "in_tick": [
+   [
+    "winapi.defer_move:920",
+    0.5
+   ],
+   [
+    "winapi.proc:806",
+    0.5
+   ]
+  ],
+  "between": [
+   [
+    "(Tcl/Tk's own work: drawing, geometry, window messages)",
+    9.0
+   ],
+   [
+    "(outside the app)",
+    1.0
+   ]
+  ],
+  "callers": [
+   [
+    "-",
+    10.0
+   ],
+   [
+    "winapi.defer_move < anim._flush < anim._tick",
+    0.5
+   ],
+   [
+    "winapi.proc < winapi.defer_move < anim._flush",
+    0.5
+   ]
+  ],
+  "worst": [
+   [
+    23.2,
+    [
+     [
+      "- | (Tcl/Tk's own work: drawing, geometry, window messages)",
+      9.0
+     ],
+     [
+      "- | (outside the app)",
+      1.0
+     ],
+     [
+      "winapi.defer_move < anim._flush < anim._tick | winapi.defer_move:920",
+      0.5
+     ]
+    ]
+   ]
+  ]
+ },
+ "calendar_paging": {
+  "frames": 126,
+  "missed": 0,
+  "half_rate": 0,
+  "late_p95": 0.6,
+  "p50": 13.9,
+  "p95": 14.5,
+  "max": 14.8,
+  "in_tick": [],
+  "between": [],
+  "callers": [],
+  "worst": []
+ },
+ "typing": {
+  "frames": 363,
+  "missed": 4,
+  "half_rate": 0,
+  "late_p95": 0.6,
+  "p50": 14.1,
+  "p95": 14.5,
+  "max": 67.4,
+  "in_tick": [],
+  "between": [
+   [
+    "(Tcl/Tk's own work: drawing, geometry, window messages)",
+    3.5
+   ],
+   [
+    "(outside the app)",
+    0.5
+   ],
+   [
+    "ui_note._later:1921 -> after_cancel",
+    0.5
+   ]
+  ],
+  "callers": [
+   [
+    "-",
+    4.0
+   ],
+   [
+    "ui_note._later < ui_note._sync_soon < ui_note._on_body_modified",
+    0.5
+   ]
+  ],
+  "worst": [
+   [
+    67.4,
+    [
+     [
+      "- | (Tcl/Tk's own work: drawing, geometry, window messages)",
+      3.5
+     ],
+     [
+      "- | (outside the app)",
+      0.5
+     ],
+     [
+      "ui_note._later < ui_note._sync_soon < ui_note._on_body_modified < perf.inner | ui_note._later:1921 -> after_cancel",
+      0.5
+     ]
+    ]
+   ]
+  ]
+ },
+ "open_close_50": {
+  "frames": 1109,
+  "missed": 3,
+  "half_rate": 0,
+  "late_p95": 1.3,
+  "p50": 14.1,
+  "p95": 14.6,
+  "max": 33.0,
+  "in_tick": [
+   [
+    "winapi.defer_move:920 [waiting on Windows]",
+    0.5
+   ],
+   [
+    "winapi.proc:806",
+    0.5
+   ],
+   [
+    "winapi.defer_move:920",
+    0.5
+   ]
+  ],
+  "between": [
+   [
+    "(Tcl/Tk's own work: drawing, geometry, window messages)",
+    9.0
+   ],
+   [
+    "winapi.proc:806 [waiting on Windows]",
+    1.0
+   ],
+   [
+    "(outside the app)",
+    1.0
+   ],
+   [
+    "ui_common.fit_text:347",
+    0.5
+   ],
+   [
+    "ui_note._arrange_chrome:2060 -> pack_forget",
+    0.5
+   ],
+   [
+    "ui_note._draw_row:2144 -> metrics",
+    0.5
+   ],
+   [
+    "(outside the app) [waiting on Windows]",
+    0.5
+   ]
+  ],
+  "callers": [
+   [
+    "-",
+    10.5
+   ],
+   [
+    "winapi.defer_move < anim._flush < anim._tick",
+    1.0
+   ],
+   [
+    "ui_common.fit_text < ui_note._draw_row < ui_note.<lambda>",
+    0.5
+   ],
+   [
+    "winapi.proc < winapi.defer_move < anim._flush",
+    0.5
+   ],
+   [
+    "winapi.proc",
+    0.5
+   ],
+   [
+    "winapi.proc < winapi.proc < winapi.proc",
+    0.5
+   ],
+   [
+    "ui_note._arrange_chrome < ui_note._focus_in",
+    0.5
+   ],
+   [
+    "ui_note._draw_row < ui_note._arrange_chrome < ui_note._focus_in",
+    0.5
+   ]
+  ],
+  "worst": [
+   [
+    33.0,
+    [
+     [
+      "winapi.defer_move < anim._flush < anim._tick | winapi.defer_move:920 [waiting on Windows]",
+      0.5
+     ],
+     [
+      "ui_common.fit_text < ui_note._draw_row < ui_note.<lambda> | ui_common.fit_text:347",
+      0.5
+     ],
+     [
+      "- | (Tcl/Tk's own work: drawing, geometry, window messages)",
+      0.5
+     ]
+    ]
+   ],
+   [
+    26.0,
+    [
+     [
+      "- | (Tcl/Tk's own work: drawing, geometry, window messages)",
+      2.0
+     ],
+     [
+      "- | (outside the app)",
+      1.0
+     ],
+     [
+      "winapi.proc < winapi.defer_move < anim._flush < anim._tick | winapi.proc:806",
+      0.5
+     ]
+    ]
+   ],
+   [
+    25.1,
+    [
+     [
+      "- | (Tcl/Tk's own work: drawing, geometry, window messages)",
+      6.5
+     ],
+     [
+      "winapi.defer_move < anim._flush < anim._tick | winapi.defer_move:920",
+      0.5
+     ],
+     [
+      "- | (outside the app) [waiting on Windows]",
+      0.5
+     ]
+    ]
+   ]
+  ]
+ }
+}
