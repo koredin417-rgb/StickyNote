@@ -299,6 +299,31 @@ class DrillTest(unittest.TestCase):
         self.assertEqual(at_destroy, [True])
         self.assertIsNone(sv.opened)
 
+    def test_row_clicked_during_back_opens_once_back_is_over(self):
+        """(v1.2.14, the user: in, out and straight in again showed the list, then the page) a row clicked
+        while going back opens its page once back is over: that drill starts from the list as it is."""
+        sv, nw = self.see_through(), self.nw
+        sv.open("set_color", animated=False)
+        self.settle(0.3)
+        sv.close()
+        cover = nw._page_cover
+        pump(self.app, lambda: self.app.clock.active(cover, "drill"), timeout=0.5)
+        at_open = []
+        real_open = sv.open
+        sv.open = lambda key, **kw: (at_open.append(nw._page_cover is None), real_open(key, **kw))
+        lst = sv.list
+        x0, y0, x1, y1 = lst.cv.bbox(lst.rows["set_font"].bg)
+        x = lst.cv.winfo_rootx() + (x0 + x1) // 2
+        y = lst.cv.winfo_rooty() + int((y0 + y1) // 2 - lst.cv.canvasy(0))
+        for kind in ("ButtonPress-1", "ButtonRelease-1"):
+            cover.event_generate(f"<{kind}>", x=x - cover.winfo_rootx(), y=y - cover.winfo_rooty(),
+                                 rootx=x, rooty=y, when="tail")
+        pump(self.app, timeout=0.02)
+        self.assertIsNone(sv.opened)                        # (not yet: back goes on)
+        pump(self.app, lambda: sv.opened == "set_font", timeout=1.5)
+        self.assertEqual(sv.opened, "set_font")
+        self.assertEqual(at_open, [True])                   # (opened with no drill running)
+
     def test_see_through_back_drills_out_inside(self):
         sv, nw = self.see_through(), self.nw
         sv.open("set_font", animated=False)
@@ -310,6 +335,8 @@ class DrillTest(unittest.TestCase):
         self.assertIsNone(sv.opened)
 
     def test_see_through_press_during_it_reaches_the_page(self):
+        """(v1.2.14, the user's interlock: a press mid-drill ended it at once, the list shown, then the
+        next drill: "the same again") the press is held while the drill runs, done as it ends."""
         sv, nw = self.see_through(), self.nw
         sv.open("set_font")
         pump(self.app, lambda: self.app.clock.active(nw._page_cover, "drill"), timeout=0.5)
@@ -320,10 +347,13 @@ class DrillTest(unittest.TestCase):
         x, y = target.winfo_rootx() + 5, target.winfo_rooty() + 5
         cover.event_generate("<ButtonPress-1>", x=x - cover.winfo_rootx(), y=y - cover.winfo_rooty(),
                              rootx=x, rooty=y, when="tail")
-        pump(self.app, timeout=0.2)
-        self.assertIsNone(nw._page_cover)
+        pump(self.app, timeout=0.02)
+        self.assertIs(nw._page_cover, cover)                # (the drill goes on ...)
+        self.assertEqual(got, [])
+        pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+        pump(self.app, timeout=0.05)
         self.assertFalse(cover.winfo_exists())
-        self.assertEqual(got, [1])
+        self.assertEqual(got, [1])                          # (... the press done as it ends)
 
     def test_cut_short_brings_the_note_back(self):
         nw = self.nw
@@ -375,7 +405,7 @@ class DrillTest(unittest.TestCase):
         self.assertGreater(sum(ImageStat.Stat(shot.convert("RGB")).mean) / 3, 30)    # (its picture, not black)
         pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
 
-    def test_a_press_during_it_ends_it_and_reaches_the_page(self):
+    def test_a_press_during_it_is_held_and_reaches_the_page(self):
         sv, nw = self.open_settings(), self.nw
         sv.open("set_font")
         pump(self.app, lambda: self.app.clock.active(nw._page_cover, "drill"), timeout=0.5)
@@ -387,8 +417,11 @@ class DrillTest(unittest.TestCase):
         cv = cover.winfo_children()[0]
         cv.event_generate("<ButtonPress-1>", x=x - cover.winfo_rootx(), y=y - cover.winfo_rooty(),
                           rootx=x, rooty=y, when="tail")
-        pump(self.app, timeout=0.2)
-        self.assertIsNone(nw._page_cover)
+        pump(self.app, timeout=0.02)
+        self.assertIs(nw._page_cover, cover)
+        self.assertEqual(got, [])
+        pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+        pump(self.app, timeout=0.05)
         self.assertFalse(cover.winfo_exists())
         self.assertEqual(got, [1])
 

@@ -820,6 +820,7 @@ class NoteWindow:
             top.attributes("-topmost", bool(self.pad.pinned))
             top.deiconify()
             cv.bind("<ButtonPress>", lambda e: self._drill_press(e))
+            cv.bind("<ButtonRelease>", lambda e: self._drill_release(e))
             self.win.update_idletasks()
             dx, dy = (0, 0) if whole else (box[0], box[1])
             holes = [(a - dx, b - dy, a2 - dx, b2 - dy) for a, b, a2, b2 in self._page_overlays()]
@@ -916,7 +917,7 @@ class NoteWindow:
             if self._page_cover is not top:
                 return
             take()
-            animate(top, "drill", DRILL_MS, step, self._end_page_change, ease=lambda t: t, kind="fade")
+            animate(top, "drill", DRILL_MS, step, lambda: self._drill_done(top), ease=lambda t: t, kind="fade")
         self.win.after(1, start)            # (a timer: an idle callback waits while the mouse moves)
 
     def _drill_inside(self, old, box, forward, full, page, moves, prev=None):
@@ -954,6 +955,7 @@ class NoteWindow:
         state = {"nudge": False, "tries": 0, "frame": 0}
         self._page_cover = cv
         cv.bind("<ButtonPress>", lambda e: self._drill_press(e))
+        cv.bind("<ButtonRelease>", lambda e: self._drill_release(e))
         blank = Image.new("RGB", (w, h), page)
 
         def present():                      # (drawn, handed over, composed anew: in this tick)
@@ -1044,7 +1046,7 @@ class NoteWindow:
             if self._page_cover is not cv or cv._run is not run:
                 return
             take()
-            animate(cv, "drill", DRILL_MS, step, self._end_page_change, ease=lambda t: t, kind="fade")
+            animate(cv, "drill", DRILL_MS, step, lambda: self._drill_done(cv), ease=lambda t: t, kind="fade")
         self.win.after(1, start)            # (a timer: an idle callback waits while the mouse moves)
 
     def _expose_all(self, skip):
@@ -1065,16 +1067,39 @@ class NoteWindow:
                 todo.append(c)
 
     def _drill_press(self, e):
-        """A press on the drill's picture: the drill ends, the page shows, and the press goes to what is
-        under it there."""
-        x, y, num = e.x_root, e.y_root, e.num
-        self._end_page_change()
+        """A press on the drill's picture: held while the drill runs, done on what is under it as it ends
+        (the user's interlock, v1.2.14: ending the drill at the press showed the list at once, then the
+        next drill, "the same again"; dropped, a click would be lost)."""
+        cover = getattr(self, "_page_cover", None)
+        if cover is not None:
+            cover._held = [e.x_root, e.y_root, e.num, None]
+        return "break"
+
+    def _drill_release(self, e):
+        held = getattr(getattr(self, "_page_cover", None), "_held", None)
+        if held is not None and held[2] == e.num:
+            held[3] = (e.x_root, e.y_root)
+        return "break"
+
+    def _drill_done(self, cover):
+        """The drill over: the note as it is, then a press held meanwhile done (and its release)."""
+        held = getattr(cover, "_held", None)
+        if self._page_cover is cover:
+            self._end_page_change()
+        if held is not None:
+            self.win.after(1, lambda: self._replay_press(*held))
+
+    def _replay_press(self, x, y, num, release):
         try:
             self.win.update_idletasks()
             under = self.win.winfo_containing(x, y)
-            if under is not None and under.winfo_toplevel() is self.win:
-                under.event_generate(f"<ButtonPress-{num}>", x=x - under.winfo_rootx(), y=y - under.winfo_rooty(),
-                                     rootx=x, rooty=y, when="now")
+            if under is None or under.winfo_toplevel() is not self.win:
+                return
+            ux, uy = under.winfo_rootx(), under.winfo_rooty()
+            under.event_generate(f"<ButtonPress-{num}>", x=x - ux, y=y - uy, rootx=x, rooty=y)
+            if release is not None:             # (to the widget pressed, as Tk sends a release)
+                rx, ry = release
+                under.event_generate(f"<ButtonRelease-{num}>", x=rx - ux, y=ry - uy, rootx=rx, rooty=ry)
         except tk.TclError:
             pass
 
