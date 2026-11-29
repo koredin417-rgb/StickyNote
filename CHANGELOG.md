@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.2.12 — 2026-11-29
+
+The two places the frame probe found choppy, and Settings.
+
+### Smoother
+- **Resizing linked notes keeps up with the display.** Each frame sized every note's window on its
+  own and painted it twice (12 ms of a 13.9 ms frame for three notes). Now the notes' pictures are
+  laid out for their new size first, their windows sized together in one call, and painted once,
+  all together: 7 ms (p50) and 9 ms at worst for three, about 3 ms for one.
+- **No window regions while resizing:** the window is the note at every frame, so Windows keeps
+  rounding its corners (smooth, anti-aliased) and drawing its border and shadow the whole time.
+- **Opening a note while others move** no longer stalls them: its widgets are built in one frame
+  and it is shown (its first layout and paint, its slide out) in the next, instead of both in one
+  (opening 20 notes in a row: 1-3 frames missed of 108, was 7 of 112).
+
+- **Note to Settings is smooth.** Settings' page (about 150 widgets) was made at the click, some
+  100 ms before the note grew, and its first frames missed: it is now made while the pointer rests on
+  the gear (0 frames missed, was 2-4). And a page change starts its slide once the new page is drawn
+  under the old page's picture, not while Tk draws it.
+
+- **Settings shows at once.** Tk takes some 150 ms to lay out and draw Settings' page (its own C code,
+  for ~150 widgets), behind a blank card. The card now shows a picture of Settings kept from the
+  last time it was open, so the click shows Settings in about 15 ms while the real page is drawn
+  under it; on a see-through note the two swap at once (a cross-fade of two see-through layers
+  thinned the note halfway). Going back, the pages swap before the window shrinks (Settings
+  showed squeezed into the small note for a frame).
+
+### Fixed
+- **Settings no longer shows half-drawn** (empty grey row boxes for a moment): the picture standing in while
+  the note grows faded out before the page under it was drawn; the page is now drawn first.
+- **The font list no longer closes by itself** a moment after it opens: when one of the app's own windows
+  takes the focus while the pointer is still on the list or its field, the list takes it back.
+- **Settings on a see-through note no longer flashes it solid.** The card that stands in while the
+  note grows for Settings was opaque; it is now as see-through as the note, the note hidden under it,
+  and the two cross-fade (never denser than the note alone).
+- **A calendar dragged or resized, let go at the very moment a frame was painting,** ended in the
+  middle of that frame (as a note's resize did, v1.2.11): its release now waits for the frame too.
+
 ## 1.2.11 — 2026-11-29
 
 Resizing and attaching, on the screen.

@@ -957,6 +957,9 @@ class CalendarPopup:
             self.draw()
 
     def _resize_end(self, _event=None):
+        if winapi.painting():               # (let go while a frame paints: after it, not in the middle, v1.2.12)
+            self.top.after(0, lambda: self._resize_end(_event))
+            return
         if not self._resize:
             return
         self._resize = None
@@ -1335,6 +1338,9 @@ class CalendarPopup:
                 self.top.geometry("+%d+%d" % (x, y))
 
     def _move_end(self, _event=None):
+        if winapi.painting():               # (let go while a frame paints: after it, not in the middle, v1.2.12)
+            self.top.after(0, lambda: self._move_end(_event))
+            return
         if self._move == "note":
             self._move = None
             self.nw._drag_end()

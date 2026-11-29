@@ -2,11 +2,12 @@
 calendar, smooth period lines, a way back to this month, menus from the keyboard, focus rings, and
 the menu and Settings trims with a Settings gear on the rail."""
 import tempfile
+import time
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
 
-from _support import close_app, make_app, pump
+from _support import close_app, make_app, patched, pump
 from texts import tr
 from ui_common import FlatButton, PopupMenu
 
@@ -522,6 +523,92 @@ class AnimationCollisionTest(Case):
         self.assertIsNone(nw._grow_top)
         self.assertFalse(card.winfo_exists())
         self.settle(0.6)
+
+    def test_see_through_grow_card_never_flashes_solid(self):
+        # (v1.2.12, the user: Settings on a see-through note flashed it solid: the card over it was
+        # opaque) the card is as see-through as the note, the note hidden under it, then they cross:
+        # at no frame is either above the note's own alpha, and the note ends at it again
+        nw = self.nw
+        nw.set_transparency(50)
+        nw.set_size(self.app.px(260), self.app.px(220))
+        self.settle()
+        a = nw.pad.alpha
+        self.assertLess(a, 0.9)
+        seen = []
+
+        nw.show_settings()
+        card = getattr(nw, "_grow_top", None)
+        if card is None:
+            self.skipTest("no grow card here")
+        end = time.perf_counter() + 1.0
+        while time.perf_counter() < end:
+            try:
+                ca = float(card.attributes("-alpha")) if card.winfo_exists() else 0.0
+            except Exception:
+                ca = 0.0
+            na = float(nw.win.attributes("-alpha"))
+            seen.append((ca, na))
+            self.assertLessEqual(ca, a + 0.01, seen[-5:])           # the card: never solid
+            self.assertLessEqual(na, a + 0.01, seen[-5:])
+            self.app.root.update()
+            time.sleep(0.005)
+        self.assertFalse(card.winfo_exists())
+        self.assertAlmostEqual(float(nw.win.attributes("-alpha")), a, places=2)    # the note as it was
+        self.assertTrue(any(ca > 0.05 and na < 0.05 for ca, na in seen))           # (it did stand in)
+
+    def test_resting_on_the_gear_makes_settings_ahead(self):
+        # (v1.2.12, the user: note -> Settings not smooth) made at the click, Settings' page ran ~100 ms
+        # before the note grew; resting on the gear makes it ahead, and the click only shows it
+        nw = self.nw
+        self.settle()
+        self.assertIsNone(nw._settings_view)
+        gear = nw.btn_settings
+        gear.event_generate("<Enter>", x=4, y=4, when="tail")
+        pump(self.app, lambda: nw._settings_view is not None, timeout=1.0)
+        self.assertIsNotNone(nw._settings_view)
+        made = nw._settings_view
+        nw.show_settings()
+        self.assertIs(nw._settings_view, made)          # (shown, not made again)
+        self.settle(0.6)
+
+    def test_passing_over_the_gear_makes_nothing(self):
+        nw = self.nw
+        self.settle()
+        gear = nw.btn_settings
+        gear.event_generate("<Enter>", x=4, y=4, when="tail")
+        gear.after(30, lambda: gear.event_generate("<Leave>", x=4, y=4, when="tail"))
+        pump(self.app, timeout=0.4)
+        self.assertIsNone(nw._settings_view)
+
+    def test_font_list_stays_when_our_window_takes_the_focus(self):
+        # (v1.2.12, the user's recording: the font list closed by itself ~0.2 s after opening, at every
+        # click: on the screen a window an animation showed took the focus) with the pointer still on
+        # the list it takes the focus back; with the pointer elsewhere, focus gone: it closes
+        nw = self.nw
+        nw.show_settings()
+        self.settle(0.6)
+        nw.settings_view.open("set_font", animated=False)
+        self.settle(0.4)
+        fp = nw.settings_view.font_picker
+        fp.label.event_generate("<ButtonRelease-1>", x=5, y=5, when="tail")
+        pump(self.app, lambda: fp.popup is not None, timeout=0.5)
+        self.assertIsNotNone(fp.popup)
+        lx, ly = fp.listbox.winfo_rootx() + 10, fp.listbox.winfo_rooty() + 10
+        popup = fp.popup
+        refocused = []
+        with patched(popup, "focus_get", lambda: nw.body),                 patched(fp, "winfo_pointerxy", lambda: (lx, ly)),                 patched(fp.listbox, "focus_force", lambda: refocused.append(1)):
+            fp._close_if_away()                     # (one of the app's own windows took it, pointer on the list)
+        self.assertIs(fp.popup, popup)              # still open ...
+        self.assertEqual(refocused, [1])            # ... and it takes the focus back
+        with patched(popup, "focus_get", lambda: nw.body), patched(fp, "winfo_pointerxy", lambda: (5, 5)):
+            fp._close_if_away()                     # (the pointer elsewhere: a click there)
+        self.assertIsNone(fp.popup)
+        fp.label.event_generate("<ButtonRelease-1>", x=5, y=5, when="tail")
+        pump(self.app, lambda: fp.popup is not None, timeout=0.5)
+        with patched(fp.popup, "focus_get", lambda: None), patched(fp, "winfo_pointerxy", lambda: (lx, ly)):
+            fp._close_if_away()                     # (another app has the focus)
+        self.assertIsNone(fp.popup)
+        self.settle(0.4)
 
     def test_stopping_show_stops_the_fade(self):
         import tkinter as tk

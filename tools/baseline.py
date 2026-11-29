@@ -103,6 +103,15 @@ class Driver:
             self.pump(0.016)
         nw._drag_end(self.event(x + 180, y + 180))
 
+    def settings_open(self):
+        """Note -> Settings and back, four times (the first builds the page)."""
+        nw = self.first()
+        for _ in range(4):
+            nw.show_settings()
+            self.pump(0.6)
+            nw.show_home()
+            self.pump(0.5)
+
     def calendar_paging(self):
         nw = self.first()
         if nw.calendar is None:

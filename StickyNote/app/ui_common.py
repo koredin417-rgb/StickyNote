@@ -84,6 +84,8 @@ TOAST_RADIUS, TOAST_INSET = 9, 3   # the bottom bar: a rounded card this round, 
 SETTINGS_MIN_W, SETTINGS_MIN_H = 320, 420     # Settings opens at least this big (the window only: D)
 SETTINGS_KEEP_MS = 60_000       # a note's Settings page is kept this long after it is left (back again: at
                                 # once), then freed: some 2-3 MB of widgets a note, made again when opened
+SETTINGS_PREFETCH_MS = 120      # resting on the gear this long makes Settings' page ahead of the click
+SETTINGS_PIC_MS = 400           # Settings shown and still this long: its picture kept for the next opening's card
 SAVE_DELAY_MS = 400
 SAVE_SOON_MS = 1000              # save_soon: once the motion an action started is over, at most this late
 SIGNAL_POLL_MS = 10_000          # the signal files (an older launcher or installer): the port is the way now
@@ -1814,14 +1816,36 @@ class FontPicker(tk.Frame):
             self.choose(self.listbox.get(index))
 
     def _close_if_away(self):
+        """The list lost the focus: closed, unless one of the app's own windows took it while the
+        pointer is still on the list or its field (a window an animation shows can take the focus on
+        the screen: the list closed by itself ~0.2 s after opening, again at every click, the user,
+        v1.2.12); then the list takes it back. Another app, or the pointer elsewhere: closed."""
         if self.popup is None:
             return
         try:
             focus = self.popup.focus_get()
         except (KeyError, tk.TclError):
             focus = None
-        if focus is None or focus.winfo_toplevel() is not self.popup:
-            self.close()
+        if focus is not None and focus.winfo_toplevel() is self.popup:
+            return
+        if focus is not None and self._pointer_on_us():
+            try:
+                self.listbox.focus_force()
+                return
+            except tk.TclError:
+                pass
+        self.close()
+
+    def _pointer_on_us(self) -> bool:
+        try:
+            x, y = self.winfo_pointerxy()
+            for w in (self.popup, self):
+                if (w.winfo_rootx() <= x < w.winfo_rootx() + w.winfo_width()
+                        and w.winfo_rooty() <= y < w.winfo_rooty() + w.winfo_height()):
+                    return True
+        except tk.TclError:
+            pass
+        return False
 
     def close(self):
         if self.popup is not None:

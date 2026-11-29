@@ -230,16 +230,19 @@ def painting() -> bool:
     return _PAINTING[0] > 0
 
 
-def paint_now(win):
-    """Paint ``win`` now (it just grew): Windows' paint request reaches Tk as window events,
-    which are handled here, and Tk draws at once (idle tasks) instead of a frame later, so the
-    part just uncovered never shows unpainted. (painting() is true meanwhile.)"""
+def paint_now(win, *more):
+    """Paint ``win`` (and ``more``) now (they just grew): Windows' paint requests reach Tk as window
+    events, which are handled here, and Tk draws at once (idle tasks) instead of a frame later, so
+    the part just uncovered never shows unpainted. Several windows: asked together, drawn in one
+    pass (a group resize painted each note on its own, twice a frame, v1.2.12). (painting() is true
+    meanwhile.)"""
     _PAINTING[0] += 1
     try:
         import _tkinter
-        hwnd = hwnd_of(win) if IS_WINDOWS else 0
-        if hwnd:
-            user32.RedrawWindow(ctypes.c_void_p(hwnd), None, None, 0x0001 | 0x0100 | 0x0080)  # INVALIDATE|UPDATENOW|ALLCHILDREN
+        for w in (win,) + more:
+            hwnd = hwnd_of(w) if IS_WINDOWS else 0
+            if hwnd:
+                user32.RedrawWindow(ctypes.c_void_p(hwnd), None, None, 0x0001 | 0x0100 | 0x0080)  # INVALIDATE|UPDATENOW|ALLCHILDREN
         for _ in range(64):                 # (only window events: no timers run in between)
             if not win.tk.dooneevent(_tkinter.WINDOW_EVENTS | _tkinter.DONT_WAIT):
                 break
