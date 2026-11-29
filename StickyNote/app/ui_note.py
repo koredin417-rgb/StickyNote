@@ -804,6 +804,10 @@ class NoteWindow:
             top.update_idletasks()
             winapi.paint_now(top)
             winapi.flush_drawing()
+            own0 = round(top._alpha * 255)              # shown anew now: Windows shows a layered window's
+            top.attributes("-alpha", max(0.0, (own0 - DRILL_NUDGE + 0.25) / 255))  # picture only when its
+            top.attributes("-alpha", top._alpha)        # alpha changes (the note went blank for frames, the
+                                                        # user's recording, hidden before this showed)
             if top._see is not None and whole:          # (up and painted first: the note never shows twice;
                 stop_animation(self.win, "fade")        # 1/255, not 0: still hit by the pointer, a click never
                 self.win.attributes("-alpha", 1 / 255)  # falls through to the app behind it)
@@ -1020,9 +1024,13 @@ class NoteWindow:
             top.lift(self.win)
             top.update_idletasks()
             winapi.paint_now(top)
-            if top._see is not None:            # (the card up and painted first: the note never shows twice)
+            winapi.flush_drawing()
+            if top._see is not None:            # (the card up, painted and shown first: the note never shows
+                own = round(alpha * 255)        # twice, nor is it blank a few frames: Windows shows a layered
+                top.attributes("-alpha", max(0.0, (own - DRILL_NUDGE + 0.25) / 255))   # window's picture only
+                top.attributes("-alpha", alpha)  # when its alpha changes, v1.2.14)
                 stop_animation(self.win, "fade")
-                self.win.attributes("-alpha", 0.0)
+                self.win.attributes("-alpha", 1 / 255)  # (1/255: still hit by the pointer)
             return top
         except (tk.TclError, ValueError, OSError):
             return None

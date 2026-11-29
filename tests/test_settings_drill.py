@@ -151,6 +151,30 @@ class DrillTest(unittest.TestCase):
         self.assertIsNotNone(cover._chrome)
         pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
 
+    def test_its_picture_is_shown_before_the_note_hides(self):
+        """(v1.2.14, the user's recording: the note went blank for a few frames as a drill began.) Windows
+        shows a layered window's picture only when its alpha changes; the note hid at once, the drill's
+        window not shown yet. Its alpha is changed (shown) before the note is hidden."""
+        import tkinter as tk
+        from _support import patched
+        nw = self.nw
+        nw.set_transparency(40)
+        self.settle()
+        sv = self.open_settings()
+        seen = []
+        real = tk.Wm.wm_attributes
+
+        def attributes(w, *a, **k):
+            if len(a) >= 2 and a[0] == "-alpha":
+                seen.append(("note" if w is nw.win else "other", round(float(a[1]) * 255)))
+            return real(w, *a, **k)
+        with patched(tk.Wm, "wm_attributes", attributes), patched(tk.Wm, "attributes", attributes):
+            sv.open("set_font")
+        hide = next(i for i, (who, v) in enumerate(seen) if who == "note" and v <= 1)
+        cover = [v for who, v in seen[:hide] if who == "other"]
+        self.assertGreaterEqual(len(set(cover)), 2, seen)       # (set, then a byte off: shown anew)
+        pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+
     def test_motion_off_no_cover(self):
         self.app.set_motion("off")
         sv = self.open_settings()
