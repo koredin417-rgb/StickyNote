@@ -110,9 +110,9 @@ class ShotCache:
 
     def _warm(self) -> None:
         self._armed = False
-        if self.app.moving:                 # a drag or resize runs: never a picture in its frames
-            self._armed = True
-            self.app.clock.idle(self._warm)
+        if self.app.moving:                 # a drag or resize runs: never a picture in its frames; looked at
+            self._armed = True              # again a while later (the clock's idle came back at once while
+            self.app.root.after(WARM_AGAIN_MS, self._again)    # nothing animated: a busy loop, v1.2.10)
             return
         taken = 0
         for pid in list(self._stale):
@@ -133,7 +133,9 @@ class ShotCache:
             self.app.root.after(WARM_AGAIN_MS, self._again)
 
     def _again(self) -> None:
-        if self.app.clock.busy or self.app.moving:      # (moving again: once it is quiet)
+        if self.app.moving:                 # (still moving: later again, never at once)
+            self.app.root.after(WARM_AGAIN_MS, self._again)
+        elif self.app.clock.busy:           # (animating: once it is quiet)
             self.app.clock.idle(self._warm)
         else:
             self._warm()

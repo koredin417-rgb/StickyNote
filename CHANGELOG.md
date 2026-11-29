@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.10 — 2026-11-29
+
+The rail, on the screen.
+
+### Fixed
+- **A resize grabbed while the rail slides** follows the pointer and ends. The press landed on the
+  slide's picture, which went at once, and the rest of the drag went nowhere: the note stayed as a
+  still picture. The picture now passes the drag on until the button is let go.
+- **No freeze after it:** a note stuck mid-resize made the pictures kept for animations look again
+  without a pause, and the app stopped answering. They now wait while anything moves.
+- **No second rail sliding in:** coming back just after the rail went, it slid in from a picture
+  of the note taken before the note was painted again, with the old rail still in it. A swap this
+  soon after the last one now happens at once.
+- **No doubled date or text on a see-through note:** after the rail goes or comes back at once, the
+  whole note is painted again, now and once its layout has settled (the rail's strip kept the old
+  text).
+
 ## 1.2.9 — 2026-11-29
 
 Frame timing checked with a new probe. On a 72 Hz display, dragging, tidying, resizing, paging

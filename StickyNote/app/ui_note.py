@@ -3360,6 +3360,8 @@ class NoteWindow:
         self._resize_box = _pad_box(self.pad)
         self._resize_group = [(w, _pad_box(w.pad)) for w in self.app.group_windows(self.pad.id, ids)
                               if w is not self]
+        calm = self.rail_calm                           # (its rail mid-slide, or laid out anew just now)
+        sliding = calm._cover is not None or time.monotonic() - getattr(calm, "laid_at", 0.0) < 0.3
         for w in [self] + [w for w, _b in self._resize_group]:
             w.end_covers()
         # the boxes at the start: what Undo goes back to, and what the one plan at the release is made from
@@ -3379,7 +3381,8 @@ class NoteWindow:
             for o, (l, t, r, b) in self._resize_group:  # those in its row or column will change size: their
                 if min(r, a1) - max(l, a0) > 0 or min(b, b1) - max(t, b0) > 0:     # pictures go in now, at
                     o.freeze()              # the press, where nothing moves yet (not at the first frame)
-        elif not self.pad.collapsed:
+        elif not self.pad.collapsed and not sliding:    # (a picture taken as the rail's slide ended showed
+                                            # its strip unpainted, the old text twice: then it resizes live)
             self.freeze()                   # alone too: Tk laid the note's ~70 widgets out again at every step,
                                             # a frame's time on its own (measured, v1.2.8: ~28 ms a step); its
                                             # picture stands in, and it is laid out once, at the release
