@@ -59,19 +59,66 @@ class DrillTest(unittest.TestCase):
         self.assertIsNone(sv.opened)
         self.assertFalse(cover.winfo_exists())
 
-    def test_see_through_note_hidden_under_it(self):
-        nw = self.nw
-        nw.set_transparency(40)
+    def see_through(self, t=40):
+        self.nw.set_transparency(t)
         self.settle()
-        sv = self.open_settings()
-        sv.open("set_font")
+        return self.open_settings()
+
+    def test_see_through_drill_is_inside_the_note(self):
+        """(v1.2.14, the user's recordings: on a see-through note a second window over it blanked at its
+        hand-overs, the note hidden under it.) On a see-through note the drill is drawn in the note's own
+        window (as the rail): the note never hides; each frame shows by its alpha nudged under and back."""
+        sv, nw = self.see_through(), self.nw
+        own = round(nw.pad.alpha * 255)
+        sets = []
+        real = nw.win.attributes
+
+        def attributes(*a):
+            if len(a) >= 2 and a[0] == "-alpha":
+                sets.append(round(float(a[1]) * 255))
+            return real(*a)
+        nw.win.attributes = attributes
+        try:
+            sv.open("set_font")
+            cover = nw._page_cover
+            self.assertIs(cover.winfo_toplevel(), nw.win)       # (in the note's own window)
+            pump(self.app, lambda: cover._after is not None, timeout=0.6)
+            self.assertIsNotNone(cover._after)                  # (the new page's picture, taken unseen)
+            self.assertIsNotNone(ImageChops.difference(cover._after, cover._before).getbbox())
+            pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
+        finally:
+            nw.win.attributes = real
+        self.assertGreaterEqual(len(sets), 8)                   # (a frame: shown anew)
+        self.assertGreaterEqual(min(sets), own - 2)             # (never hidden, never dimmer than 2 bytes)
+        self.assertAlmostEqual(float(nw.win.attributes("-alpha")), nw.pad.alpha, places=3)
+        self.assertFalse(cover.winfo_exists())
+        self.assertEqual(sv.opened, "set_font")
+
+    def test_see_through_back_drills_out_inside(self):
+        sv, nw = self.see_through(), self.nw
+        sv.open("set_font", animated=False)
+        self.settle(0.3)
+        sv.close()
         cover = nw._page_cover
-        hidden = float(nw.win.attributes("-alpha"))     # (the note: hidden under it, at 1/255: still hit by
-        self.assertGreater(hidden, 0.0)                 # the pointer, a click never falls to the app behind)
-        self.assertLessEqual(hidden, 1.5 / 255)
-        self.assertAlmostEqual(float(cover.attributes("-alpha")), nw.pad.alpha, places=2)   # (at its level)
+        self.assertIs(cover.winfo_toplevel(), nw.win)
         pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
-        self.assertAlmostEqual(float(nw.win.attributes("-alpha")), nw.pad.alpha, places=3)  # (back, exactly)
+        self.assertIsNone(sv.opened)
+
+    def test_see_through_press_during_it_reaches_the_page(self):
+        sv, nw = self.see_through(), self.nw
+        sv.open("set_font")
+        pump(self.app, lambda: self.app.clock.active(nw._page_cover, "drill"), timeout=0.5)
+        cover = nw._page_cover
+        target = sv.font_picker.label
+        got = []
+        target.bind("<ButtonPress-1>", lambda e: got.append(1), add="+")
+        x, y = target.winfo_rootx() + 5, target.winfo_rooty() + 5
+        cover.event_generate("<ButtonPress-1>", x=x - cover.winfo_rootx(), y=y - cover.winfo_rooty(),
+                             rootx=x, rooty=y, when="tail")
+        pump(self.app, timeout=0.2)
+        self.assertIsNone(nw._page_cover)
+        self.assertFalse(cover.winfo_exists())
+        self.assertEqual(got, [1])
 
     def test_cut_short_brings_the_note_back(self):
         nw = self.nw
@@ -149,30 +196,6 @@ class DrillTest(unittest.TestCase):
         pump(self.app, timeout=0.05)
         self.assertEqual((cover.winfo_width(), cover.winfo_height()), (nw.win.winfo_width(), nw.win.winfo_height()))
         self.assertIsNotNone(cover._chrome)
-        pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
-
-    def test_its_picture_is_shown_before_the_note_hides(self):
-        """(v1.2.14, the user's recording: the note went blank for a few frames as a drill began.) Windows
-        shows a layered window's picture only when its alpha changes; the note hid at once, the drill's
-        window not shown yet. Its alpha is changed (shown) before the note is hidden."""
-        import tkinter as tk
-        from _support import patched
-        nw = self.nw
-        nw.set_transparency(40)
-        self.settle()
-        sv = self.open_settings()
-        seen = []
-        real = tk.Wm.wm_attributes
-
-        def attributes(w, *a, **k):
-            if len(a) >= 2 and a[0] == "-alpha":
-                seen.append(("note" if w is nw.win else "other", round(float(a[1]) * 255)))
-            return real(w, *a, **k)
-        with patched(tk.Wm, "wm_attributes", attributes), patched(tk.Wm, "attributes", attributes):
-            sv.open("set_font")
-        hide = next(i for i, (who, v) in enumerate(seen) if who == "note" and v <= 1)
-        cover = [v for who, v in seen[:hide] if who == "other"]
-        self.assertGreaterEqual(len(set(cover)), 2, seen)       # (set, then a byte off: shown anew)
         pump(self.app, lambda: nw._page_cover is None, timeout=1.5)
 
     def test_motion_off_no_cover(self):
