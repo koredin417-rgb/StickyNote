@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.15 — 2026-11-30
+
+A timer left by a closed window can no longer run something else.
+
+### Fixed
+- **A closed window's pending timer could run an unrelated action in its place.** tkinter gave the
+  same internal name to one callback after another (2000 in a row, one name), and a timer outliving
+  its window found whichever callback held that name now: in the tests, a button's hover handler ran
+  with nothing to act on (the stray TypeError in their logs). Every name is unique now; such a timer
+  finds nothing and does nothing.
+
 ## 1.2.14 — 2026-11-30
 
 Settings at once, at any note size; Settings drills into its pages; the rail never blinks.
