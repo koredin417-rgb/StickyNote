@@ -123,18 +123,64 @@ class SettingsPages:
     def has_page(self, key) -> bool:
         return key in self._builders
 
+    # what a page's widgets go into (SettingsView.recolor colours them all)
+    _MADE_LISTS = ("rows", "labels", "muted", "cards", "segs", "flat", "on_card", "card_labels", "card_muted")
+
     def _make_page(self, key):
         build = self._builders.get(key)
         if build is None:
             return None
+        marks = {n: len(getattr(self, n)) for n in self._MADE_LISTS}
         p = self._page_frame(key)
         dict.__setitem__(self.pages, key, p)
         build(p)
         try:
-            self.recolor(self.nw.colors)        # (its widgets take the note's colours, and sync)
+            self._recolor_made(key, marks)      # (its own widgets only: v1.2.16, see _recolor_made)
         except tk.TclError:
             pass
         return p
+
+    def _recolor_made(self, key, marks):
+        """A page just made takes the note's colours and its own sync, as a whole recolour would give
+        it (SettingsView.recolor, for its widgets only). The whole recolour and sync, at every page made,
+        did every page made before too: 76 of the 100 ms a page took, made ahead one by one while the
+        list showed (v1.2.16, traced)."""
+        c, k, px = self.nw.colors, self._card_colors(), self.app.px
+        new = {n: getattr(self, n)[marks[n]:] for n in self._MADE_LISTS}
+        for w in new["rows"]:
+            w.configure(bg=c.bg)
+        for lbl in new["labels"]:
+            lbl.configure(bg=c.bg, fg=c.fg)
+        for lbl in new["muted"]:
+            lbl.configure(bg=c.bg, fg=c.muted_text)
+        for card, strips in new["cards"]:
+            card.configure(bg=k.rest, highlightthickness=px(1), highlightbackground=k.edge, highlightcolor=k.edge)
+            for strip, color in zip(strips, k.rest_strips):
+                strip.configure(bg=color)
+        for seg in new["segs"]:
+            seg.configure(bg=k.rest)
+        if key in self.heroes:              # (_recolor_pages, for this page)
+            from ui_views import SETTING_ICONS
+            icon = self.heroes[key][0]
+            ink = readable(self.frame, c.muted, k.rest, MARK_CONTRAST)
+            icon._photo = hero_photo(self.app, SETTING_ICONS[key], ink, k.rest, k.edge, px(HERO_PX))
+            icon.configure(image=icon._photo or "", bg=c.bg)
+        for w in new["on_card"]:
+            w.configure(bg=k.rest)
+        for w in new["card_labels"]:
+            w.configure(bg=k.rest, fg=c.fg)
+        for w in new["card_muted"]:
+            w.configure(bg=k.rest, fg=readable(self.frame, c.muted, k.rest, TEXT_CONTRAST))
+        own = self.page_recolors.get(key)
+        if own is not None:
+            own(c, k)
+        self._recolor_hex(c)
+        for b in new["flat"]:
+            b.recolor(c)
+        self._sync_choices(c, k)            # (SettingsView.sync, for this page)
+        own = self.page_syncs.get(key)
+        if own is not None:
+            own()
 
     def _wrap(self, label, least=120):
         px = self.app.px

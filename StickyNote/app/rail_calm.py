@@ -439,41 +439,63 @@ class CalmRail:
             top.withdraw()
             top.overrideredirect(True)
             top.geometry(f"{max(widths)}x{h * len(widths)}+{b.winfo_rootx()}+{b.winfo_rooty()}")
-            for i, width in enumerate(widths):
+            top.attributes("-alpha", 1 / 255)   # (drawn as any window, never seen: 0.4 %, under the note; a
+            top.deiconify()                     # cloaked copy gave a picture of the screen there on the
+            top.lower(nw.win)                   # user's, a second rail, v1.2.13)
+        except tk.TclError:
+            return
+        self._wrap_top = top
+        made = [0]
+
+        def gone():
+            if self._wrap_top is top:
+                self._wrap_top = None
+            try:
+                top.destroy()
+            except tk.TclError:
+                pass
+
+        def add_next():                     # one copy laid out a quiet moment (v1.2.16: all 19 at once held
+            if self._wrap_top is not top:   # the app 94-122 ms, traced); input runs between them
+                return
+            if self._cover is not None or self.app.moving or (self._wrap_target() or (None,))[0] != key:
+                gone()
+                return
+            i = made[0]
+            if i == len(widths):
+                try:
+                    nw.win.after(RAIL_WRAP_PAINT_MS, lambda: self.app.clock.quiet(take))   # (never in a motion's frames)
+                except tk.TclError:
+                    gone()
+                return
+            try:
                 path = top._w + f".wrap{i}"
                 b.peer_create(path)
                 for opt in ("font", "padx", "pady", "spacing1", "spacing2", "spacing3", "wrap", "bg", "fg",
                             "borderwidth", "highlightthickness", "relief", "tabs"):
                     top.tk.call(path, "configure", f"-{opt}", b.cget(opt))
                 top.tk.call(path, "configure", "-insertwidth", 0)
-                top.tk.call("place", path, "-x", 0, "-y", i * h, "-width", width, "-height", h)
+                top.tk.call("place", path, "-x", 0, "-y", i * h, "-width", widths[i], "-height", h)
                 top.tk.call(path, "yview", key[7])
-            top.attributes("-alpha", 1 / 255)   # (drawn as any window, never seen: 0.4 %, under the note; a
-            top.deiconify()                     # cloaked copy gave a picture of the screen there on the
-            top.lower(nw.win)                   # user's, a second rail, v1.2.13)
-            top.update_idletasks()
-        except tk.TclError:
-            return
-        self._wrap_top = top
+                top.update_idletasks()
+            except tk.TclError:
+                gone()
+                return
+            made[0] = i + 1
+            self.app.clock.quiet(add_next)
 
         def take():
-            self._wrap_top = None
+            if self._wrap_top is not top:
+                return
             try:
                 if self._wrap_target() is not None and self._wrap_target()[0] == key:
-                    img = capture(top)
+                    img = capture(top, drawn=True)      # (its own drawing: ~4x quicker than PrintWindow)
                     if img is not None and img.size == (max(widths), h * len(widths)):
                         pics = [(width, img.crop((0, i * h, width, (i + 1) * h))) for i, width in enumerate(widths)]
                         self._wrap_pics = (key, pics)
             finally:
-                try:
-                    top.destroy()
-                except tk.TclError:
-                    pass
-        try:
-            nw.win.after(RAIL_WRAP_PAINT_MS, lambda: self.app.clock.quiet(take))   # (never in a motion's frames)
-        except tk.TclError:
-            self._wrap_top = None
-            top.destroy()
+                gone()
+        add_next()
 
     def _reflowed(self, reflow, k):
         """Live re-flow: the text as it breaks at this frame's width (pictures made ahead). A word moving to
