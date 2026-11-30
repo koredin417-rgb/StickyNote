@@ -87,7 +87,6 @@ SETTINGS_KEEP_MS = 60_000       # a note's Settings page is kept this long after
 SETTINGS_AHEAD_MS = 2500        # a note's Settings made this long after it shows, once the app is quiet (v1.2.14:
                                 # the first opening only shows it; its list is a dozen widgets, kept)
 SETTINGS_PREFETCH_MS = 120      # resting on the gear this long makes Settings' page ahead of the click
-SETTINGS_PIC_MS = 400           # Settings shown and still this long: its picture kept for the next opening's card
 SAVE_DELAY_MS = 400
 SAVE_SOON_MS = 1000              # save_soon: once the motion an action started is over, at most this late
 SIGNAL_POLL_MS = 10_000          # the signal files (an older launcher or installer): the port is the way now

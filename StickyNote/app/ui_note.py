@@ -4,7 +4,6 @@ from __future__ import annotations
 import calendar as _calendar
 import colorsys
 import gc
-from collections import OrderedDict
 import os
 import sys
 import time
@@ -40,15 +39,6 @@ STICKER_H = 34                  # a minimized note's sticker on the desktop (px 
 STICKER_W = (96, 180)           # ... its width fits the title, within these (px at 100 %)
 STICKER_DRAG = 4                # ... a press that moves this far is a drag, not a click (px at 100 %)
 STICKER_FADE_MS = anim.FAST 
-
-
-def _settings_pics(app) -> OrderedDict:
-    """Pictures of Settings as it last showed, by what it looks like (NoteWindow._settings_pic_key): the
-    card that stands in while a note grows for Settings (some 0.4 MB each, SETTINGS_PICS_KEPT kept)."""
-    pics = getattr(app, "_settings_pics", None)
-    if pics is None:
-        pics = app._settings_pics = OrderedDict()
-    return pics
 
 
 class ClipBatch:
@@ -1204,12 +1194,14 @@ class NoteWindow:
             old = (self.win.winfo_rootx(), self.win.winfo_rooty())     # size, not at the note's and then again
             box = self._settings_box()      # (measured: most of the open), under a card of its new size. The
             self._end_grow_cover()          # card first, the note's picture taken at its own size: made after,
-            cover = self._grow_top = self._grow_cover(box, old) if box is not None else None   # its picture
-            self._widen_for_settings()      # laid the grown window out first, ~190 ms of black (the user, v1.2.7)
+            see = self.pad.alpha < 0.999    # its picture laid the grown window out first, ~190 ms of black
+            grower = self._grow_hold if see else self._grow_cover       # (the user, v1.2.7). See-through: in
+            cover = self._grow_top = grower(box, old) if box is not None else None   # the note's own window
+            self._widen_for_settings()      # (a card window over a hidden note was a hand-over: v1.2.16)
             if cover is not None and (not self._wide or tuple(self._wide_box) != tuple(box)):
                 self._end_grow_cover()      # (it grew elsewhere after all: no card in the wrong place)
                 cover = None
-            if cover is not None:
+            if cover is not None and not see:
                 try:
                     cover.lift(self.win)    # (growing lifted the note: the card over it again, at once)
                     x, y, w, h = self._wide_box
@@ -1221,9 +1213,8 @@ class NoteWindow:
                                             # up first: the note answers the click at once, v1.2.8)
         self._show_view("settings", animate=not grow)      # (growing: no slide over the old size)
         self.settings_view.reset()
-        if cover is not None:               # once Settings is laid out and drawn under it (Tk's idle pass, not
-            self.win.after_idle(lambda: self.win.after(0, lambda: self._fade_grow_cover(cover)))   # forced:
-                                            # forcing the window's events put the grown window back in place)
+        if cover is not None:               # the drill into Settings from the card, at once (it faded after an
+            self._drill_from_card(cover)    # idle pass: 193 ms to its first frame, none while the mouse moved)
         if grow and not early:
             self._widen_when_still()
 
@@ -1237,30 +1228,20 @@ class NoteWindow:
             if not self.win.winfo_ismapped() or self.win.state() != "normal":
                 return None
             x, y, w, h = box
-            pic = _settings_pics(self.app).get(self._settings_pic_key(w, h))
-            if pic is not None:
-                shot, ox, oy = pic.copy(), 0, 0         # (Settings as it showed last time, this size: the click
-            else:                                       # shows it at once; the real page under it, ~150 ms of
-                shot = self.app.shots.fresh(self, keep=False)   # Tk's layout, the user: it lagged, v1.2.12)
-                if shot is None:
-                    return None
-                shot = shot.convert("RGB")
-                ox, oy = old[0] - x, old[1] - y
-            px, page = self.app.px, self.colors.bg      # (the shot's corners outside DWM's rounding are black:
-            fill_corners(shot, px(8) + 1, tuple(c // 257 for c in self.win.winfo_rgb(page)))   # the page's there)
+            card = self._card_picture(box, old, self.app.shots.fresh(self, keep=False, drawn=True))
+            if card is None:
+                return None
+            px, page = self.app.px, self.colors.bg
             top = tk.Toplevel(self.win)
             top.withdraw()
             top.overrideredirect(True)
             cv = tk.Canvas(top, bd=0, highlightthickness=0, width=w, height=h, bg=page)
             cv.pack(fill="both", expand=True)
-            top._photo = ImageTk.PhotoImage(shot, master=top)
-            cv.create_image(ox, oy, anchor="nw", image=top._photo)
+            top._photo = ImageTk.PhotoImage(card, master=top)
+            cv.create_image(0, 0, anchor="nw", image=top._photo)
+            top._img, top._see = card, None
             top.geometry(f"{w}x{h}+{x}+{y}")
             top.attributes("-topmost", bool(self.pad.pinned))
-            alpha = self.pad.alpha
-            top._see = alpha if alpha < 0.999 else None     # (a see-through note: the card as see-through as
-            if top._see is not None:                        # it, the note hidden under it, then a cross-fade;
-                top.attributes("-alpha", alpha)             # an opaque card flashed the note solid, v1.2.12)
             top.deiconify()
             if self.edge == 0:
                 winapi.clip_box(top, w, h, px(8))
@@ -1268,74 +1249,70 @@ class NoteWindow:
             top.update_idletasks()
             winapi.paint_now(top)
             winapi.flush_drawing()
-            if top._see is not None:            # (the card up, painted and shown first: the note never shows
-                own = round(alpha * 255)        # twice, nor is it blank a few frames: Windows shows a layered
-                top.attributes("-alpha", max(0.0, (own - DRILL_NUDGE + 0.25) / 255))   # window's picture only
-                top.attributes("-alpha", alpha)  # when its alpha changes, v1.2.14)
-                stop_animation(self.win, "fade")
-                self.win.attributes("-alpha", 1 / 255)  # (1/255: still hit by the pointer)
             return top
         except (tk.TclError, ValueError, OSError):
             return None
 
-    def _settings_pic_key(self, w, h):
-        """What a kept picture of Settings must match to stand in for it: the note's and the theme's
-        colours, the size, the language (the values on it may be a moment old: the real page replaces
-        it at once)."""
-        prefs = self.app.prefs
-        return self.note.color, prefs.theme_color, w, h, prefs.language, self.edge
+    def _card_picture(self, box, old, shot):
+        """The note grown to ``box``: its picture where it is (``old``: its top left now) on a card of the
+        page's colour, the size of the grown window. None without a picture."""
+        if shot is None:
+            return None
+        x, y, w, h = box
+        page = tuple(c // 257 for c in self.win.winfo_rgb(self.colors.bg))
+        shot = shot.convert("RGB")
+        fill_corners(shot, self.app.px(8) + 1, page)    # (outside DWM's rounding: black; the page's there)
+        card = Image.new("RGB", (w, h), page)
+        card.paste(shot, (old[0] - x, old[1] - y))
+        return card
 
-    def _keep_settings_pic(self):
-        """Settings shows, still, at its grown size: its picture kept for the next opening's card."""
+    def _grow_hold(self, box, old):
+        """A see-through note grows for Settings: the card's picture on a canvas in the note's own window
+        (no window over a hidden note: a hand-over between two windows blanked, v1.2.14), placed so its
+        note part lies where the note is now; the drill into Settings takes it over (_drill_from_card) as
+        the window has grown. None: nothing to show."""
+        if box is None or self.app.clock.mode == "off":
+            return None
         try:
-            if (self.view != "settings" or not self._wide or getattr(self, "_grow_top", None) is not None
-                    or self.app.moving or not self.win.winfo_ismapped()):
-                return
-            w, h = self.win.winfo_width(), self.win.winfo_height()
-            img = capture(self.win)
-        except tk.TclError:
-            return
-        if img is not None and img.size == (w, h):     # (kept for the app: a note of the same colour and
-            pics = _settings_pics(self.app)              # size opening Settings shows it too, v1.2.13)
-            pics[self._settings_pic_key(w, h)] = img
-            pics.move_to_end(self._settings_pic_key(w, h))
-            while len(pics) > SETTINGS_PICS_KEPT:
-                pics.popitem(last=False)
+            if not self.win.winfo_ismapped() or self.win.state() != "normal":
+                return None
+            card = self._card_picture(box, old, capture(self.win, drawn=True))
+            if card is None:
+                return None
+            x, y, w, h = box
+            hold = tk.Canvas(self.win, bd=0, highlightthickness=0, bg=self.colors.bg, width=w, height=h)
+            hold._photo = ImageTk.PhotoImage(card, master=hold)
+            hold.create_image(0, 0, anchor="nw", image=hold._photo)
+            hold.place(x=x - old[0], y=y - old[1], width=w, height=h)
+            tk.Misc.tkraise(hold)
+        except (tk.TclError, ValueError, OSError):
+            return None
+        hold._img, hold._see, hold._inside, hold._kind = card, None, True, "hold"
+        return hold
 
-    def _fade_grow_cover(self, top):
-        if getattr(self, "_grow_top", None) is not top:
-            return                          # (ended meanwhile: end_covers, Esc, a close)
-        def gone():
-            if getattr(self, "_grow_top", None) is top:
-                self._grow_top = None
-            try:
-                top.destroy()
-            except tk.TclError:
-                pass
-            try:                            # (once it has settled: the picture for the next time)
-                self.win.after(SETTINGS_PIC_MS, self._keep_settings_pic)
-            except tk.TclError:
-                pass
-        see = getattr(top, "_see", None)
-        try:                                # (the page under it laid out and drawn first: the fade came
-            self.win.update_idletasks()     # with Settings' rows still empty boxes, the user, v1.2.12;
-            winapi.paint_now(self.win)      # a timer, not an input handler: painting here is safe)
-            if getattr(self, "_grow_top", None) is not top:
-                return                      # (ended meanwhile)
-            top.attributes("-alpha", see if see is not None else 0.999)
-            winapi.set_click_through(top, True)
-            top.lift(self.win)
+    def _drill_from_card(self, card):
+        """The grown window laid out under the card: the drill into Settings from the card's picture
+        (the card window, or the see-through note's own canvas, taken over by the drill's cover)."""
+        if getattr(self, "_grow_top", None) is not card:
+            return
+        self._grow_top = None
+        self._end_page_change()
+        try:
+            self.win.update_idletasks()     # (the grown size and Settings laid out: under the card)
+            W, H = self.win.winfo_width(), self.win.winfo_height()
         except tk.TclError:
-            gone()
+            W = H = 0
+        img = card._img
+        if img.size != (W, H):              # (not the size it grew to: Settings as it is)
+            try:
+                card.destroy()
+            except tk.TclError:
+                pass
             self._apply_alpha()
             return
-        if see is None:
-            fade(top, "alpha", 0.999, 0.0, anim.FAST, done=gone)
-            return
-
-        self._apply_alpha()                 # (see-through: the note back and the card gone at once, the page
-        gone()                              # drawn: two see-through layers cross-fading were thinner than
-                                            # the note halfway, it nearly vanished, the user, v1.2.12)
+        self._page_cover = card
+        self._full_shot = None
+        self._drill((img, (0, 0, W, H)), True, style="drill")
 
     def show_keys(self):
         """Keys and gestures (U1): Settings, with that page open."""
