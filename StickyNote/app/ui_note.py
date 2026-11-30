@@ -34,6 +34,75 @@ from ui_picture import *  # noqa: F401,F403  (the parts before this one)
 animate_ = animate                 # (minimize / restore take an ``animate`` argument of their own)
 
 
+# --------------------------------------------------------------------------- a page change's frames
+def fade_to(img, rgb, k):
+    """``img`` faded ``k`` (0..1) of the way to the colour ``rgb``: one table, no picture of it (a blend
+    with a page of the colour read twice as many pixels, v1.2.17)."""
+    if k <= 0:
+        return img
+    if k >= 1:
+        return Image.new("RGB", img.size, rgb)
+    lut = []
+    for c in rgb:
+        lut.extend(round(v + (c - v) * k) for v in range(256))
+    return img.point(lut)
+
+
+def scaled_page(img, s, rgb):
+    """``img`` scaled ``s`` about its middle, its own size, on the colour ``rgb`` (smaller): grown, only
+    the part that shows is drawn (it was drawn whole and cut by pasting, v1.2.17)."""
+    if abs(s - 1.0) < 1e-3:
+        return img
+    w, h = img.size
+    sw, sh = max(1, round(w * s)), max(1, round(h * s))
+    if s > 1:                               # (placed as the whole grown picture was: the same look)
+        x, y = (sw - w) - (sw - w) // 2, (sh - h) - (sh - h) // 2
+        kx, ky = w / sw, h / sh
+        return img.resize((w, h), Image.BILINEAR, box=(x * kx, y * ky, (x + w) * kx, (y + h) * ky))
+    out = Image.new("RGB", (w, h), rgb)
+    out.paste(img.resize((sw, sh), Image.BILINEAR), ((w - sw) // 2, (h - sh) // 2))
+    return out
+
+
+class WholeFrame:
+    """A page change's whole-note picture, kept for its drill: the page area pasted in a frame, its rail
+    and top bar going from the old page's (``full``) to the new one's (``chrome``) in the parts that
+    differ only (the title, a mark), the Undo bar (``holes``) as it showed. One picture for the drill:
+    it copied and blended the whole note a frame, 5-7 MB at its peak (v1.2.17)."""
+
+    def __init__(self, full, area, holes=()):
+        self.full, self.area = full, area             # (area: the page area's box in it)
+        self.pic = full.copy()
+        self.holes = [(full.crop(b), b[:2]) for b in holes]
+        self.chrome, self.parts, self.t = full, [], 0.0
+
+    def _parts_of(self, chrome):
+        """The boxes outside the page area where ``chrome`` differs from the old page's picture."""
+        W, H = self.full.size
+        a, b, a2, b2 = self.area
+        out = []
+        for band in ((0, 0, W, b), (0, b2, W, H), (0, b, a, b2), (a2, b, W, b2)):
+            if band[2] <= band[0] or band[3] <= band[1]:
+                continue
+            box = ImageChops.difference(self.full.crop(band), chrome.crop(band)).getbbox()
+            if box is not None:
+                out.append((band[0] + box[0], band[1] + box[1], band[0] + box[2], band[1] + box[3]))
+        return out
+
+    def frame(self, img, t, chrome):
+        if chrome is not None and chrome is not self.chrome and chrome.size == self.full.size:
+            self.chrome, self.parts = chrome, self._parts_of(chrome)
+        if self.chrome is not self.full and t != self.t:
+            self.t = t
+            for box in self.parts:
+                part = Image.blend(self.full.crop(box), self.chrome.crop(box), t) if t < 1 else self.chrome.crop(box)
+                self.pic.paste(part, box[:2])
+        self.pic.paste(img, self.area[:2])
+        for part, at in self.holes:
+            self.pic.paste(part, at)
+        return self.pic
+
+
 # --------------------------------------------------------------------------- minimized sticker
 STICKER_H = 34                  # a minimized note's sticker on the desktop (px at 100 %)
 STICKER_W = (96, 180)           # ... its width fits the title, within these (px at 100 %)
@@ -859,14 +928,7 @@ class NoteWindow:
         blank = Image.new("RGB", (w, h), page)
         own = round(top._alpha * 255)
         state = {"nudge": False, "tries": 0, "frame": 0}
-
-        def scaled(img, s):
-            if abs(s - 1.0) < 1e-3:
-                return img
-            sw, sh = max(1, round(w * s)), max(1, round(h * s))
-            out = blank.copy()
-            out.paste(img.resize((sw, sh), Image.BILINEAR), ((w - sw) // 2, (h - sh) // 2))
-            return out
+        whole_frame = WholeFrame(full, (ox, oy, ox + w, oy + h)) if whole else None
 
         def take():                         # the new page's picture, from the note (laid out under the cover)
             if top._after is not None:
@@ -911,15 +973,12 @@ class NoteWindow:
             state["frame"] += 1
             if top._after is None and state["tries"] < 6 and state["frame"] % 2 == 0:
                 take()
-            img, t = self._page_frame(style, forward, moves, ms, total, old, top._after, blank, scaled)
+            img, t = self._page_frame(style, forward, moves, ms, total, old, top._after, blank)
             top._t = t                       # (how far the new page has come in)
             top._last, top._last_full = img, None
-            if top._chrome is not None:     # (the whole note: its rail and top bar round the page area; the
-                frame = (full.copy() if t <= 0 or top._chrome is full   # list's title till the page comes,
-                         else Image.blend(full, top._chrome, t))       # then the page's with it, v1.2.14)
-                frame.paste(img, (ox, oy))
-                img = top._last_full = frame
-            photo.paste(img)
+            if whole_frame is not None:     # (the whole note: its rail and top bar round the page area; the
+                img = top._last_full = whole_frame.frame(img, t, top._chrome)  # list's title till the page
+            photo.paste(img)                # comes, then the page's with it, v1.2.14)
             try:                            # (on the screen in this tick: drawn, handed over, composed anew)
                 cv.update_idletasks()
                 winapi.flush_drawing()
@@ -966,6 +1025,7 @@ class NoteWindow:
         cv.bind("<ButtonPress>", lambda e: self._drill_press(e))
         cv.bind("<ButtonRelease>", lambda e: self._drill_release(e))
         blank = Image.new("RGB", (w, h), page)
+        whole_frame = WholeFrame(full, (ox, oy, ox + w, oy + h), holes) if full is not None else None
 
         def present():                      # (drawn, handed over, composed anew: in this tick)
             try:
@@ -976,14 +1036,6 @@ class NoteWindow:
             except tk.TclError:
                 pass
         present()
-
-        def scaled(img, k):
-            if abs(k - 1.0) < 1e-3:
-                return img
-            sw, sh = max(1, round(w * k)), max(1, round(h * k))
-            out = blank.copy()
-            out.paste(img.resize((sw, sh), Image.BILINEAR), ((w - sw) // 2, (h - sh) // 2))
-            return out
 
         def take():                         # the new page, under the canvas lowered a moment: the alpha
             if cv._after is not None or cv._run is not run:     # unchanged meanwhile, the screen never
@@ -1037,16 +1089,12 @@ class NoteWindow:
             state["frame"] += 1
             if cv._after is None and state["tries"] < 6 and state["frame"] % 2 == 0:
                 take()
-            img, t = self._page_frame(style, forward, moves, ms, total, old, cv._after, blank, scaled)
+            img, t = self._page_frame(style, forward, moves, ms, total, old, cv._after, blank)
             cv._t = t                       # (how far the new page has come in)
             cv._last, cv._last_full = img, None
-            if cv._chrome is not None:      # (the list's title till the page comes, then the page's with it:
-                frame = (full.copy() if t <= 0 or cv._chrome is full    # the list under the new title read
-                         else Image.blend(full, cv._chrome, t))        # as Settings again, v1.2.14)
-                frame.paste(img, (ox, oy))
-                for a, b, a2, b2 in holes:
-                    frame.paste(full.crop((a, b, a2, b2)), (a, b))
-                img = cv._last_full = frame
+            if whole_frame is not None:     # (the list's title till the page comes, then the page's with it:
+                img = cv._last_full = whole_frame.frame(img, t, cv._chrome)    # the list under the new title
+                                            # read as Settings again, v1.2.14)
             try:
                 photo.paste(img)
             except tk.TclError:
@@ -1054,7 +1102,7 @@ class NoteWindow:
             present()
         animate(cv, "drill", total, step, lambda: self._drill_done(cv), ease=lambda t: t, kind="fade")
 
-    def _page_frame(self, style, forward, moves, ms, total, old, after, blank, scaled):
+    def _page_frame(self, style, forward, moves, ms, total, old, after, blank):
         """One frame of a page change's page area at ``ms`` of ``total``, and how far the new page is
         in (0..1). "drill": the old page grows a little (shrinks, going back) and fades into the page's
         colour while the new one comes up from 94 % (from 104 %, back). "slide": the old page slides
@@ -1067,15 +1115,21 @@ class NoteWindow:
             moved = base.copy()
             moved.paste(old, (dx, 0))
             return Image.blend(moved, base, fade), (fade if after is not None else 0.0)
+        page = blank.getpixel((0, 0))
         out = anim.ease_out(min(1.0, ms / DRILL_OUT_MS))
-        g = (1 + DRILL_GROW * out if forward else 1 - (1 - DRILL_FROM) * out) if moves else 1.0
-        img = Image.blend(scaled(old, g), blank, out)
         t = 0.0
         if after is not None and ms >= DRILL_IN_AT_MS:
             t = anim.ease_out((ms - DRILL_IN_AT_MS) / (total - DRILL_IN_AT_MS))
+        if out < 1:                         # (the old page: only while it shows, a third of the drill)
+            g = (1 + DRILL_GROW * out if forward else 1 - (1 - DRILL_FROM) * out) if moves else 1.0
+            img = fade_to(scaled_page(old, g, page), page, out)
+        else:
+            img = None
+        if t > 0:
             z = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
-            img = Image.blend(img, scaled(after, z), t)
-        return img, t
+            new = scaled_page(after, z, page)
+            img = Image.blend(img, new, t) if img is not None else fade_to(new, page, 1 - t)
+        return (img if img is not None else blank), t
 
     def _expose_all(self, skip):
         """Every widget showing in the note (but ``skip``) told it shows: Tk draws it at its next idle
