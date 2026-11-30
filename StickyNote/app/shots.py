@@ -18,9 +18,10 @@ WARM_PER_RUN = 2            # pictures taken per idle run (some 8 ms each: typin
 WARM_AGAIN_MS = 300         # ... then the next ones, if the app is still quiet
 
 
-def capture(win, drawn=False) -> Image.Image | None:
-    """``win`` as it shows now (PrintWindow, that window only), or None. ``drawn``: what is drawn in
-    it this moment (winapi.snapshot)."""
+def capture(win, drawn=True) -> Image.Image | None:
+    """``win`` as it shows now, that window only, or None: copied from its own drawing (``drawn``,
+    winapi.snapshot), ~1 ms; PrintWindow (drawn False) took 10-16 ms and gave the same picture on the
+    user's screen, a solid note or a see-through one, half covered or not (measured, v1.2.16)."""
     try:
         shot = (winapi.snapshot(win, drawn=True) if drawn else winapi.snapshot(win)) if win.winfo_ismapped() else None
     except tk.TclError:
@@ -68,7 +69,7 @@ class ShotCache:
             self._stale.discard(nw.pad.id)
         return img
 
-    def fresh(self, nw, keep=True, drawn=False) -> Image.Image | None:
+    def fresh(self, nw, keep=True, drawn=True) -> Image.Image | None:
         """Its picture taken now (it shows, painted), kept for later. Fold, minimize and the fly
         take this: something not counted in the look version may have changed since. ``keep``
         False (a slide's cover: the rail, a page): kept only for a note in a linked group (a group
