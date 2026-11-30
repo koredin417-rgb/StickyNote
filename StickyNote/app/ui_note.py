@@ -603,9 +603,10 @@ class NoteWindow:
         if calm is not None and calm.hidden and view != "home":    # pages keep the rail: back at once, before
             calm.show(cover=False)          # the page change takes its picture (phase 11)
         resize = self._wide and view != "settings"          # (the window changes size: no slide)
+        held = self._hold_for_shrink() if resize and animate and view != old_view else None
         before = self._page_area_picture() if view != old_view and animate and not resize else None
-        if before is None:                  # (a change running: its picture taken over by the next, v1.2.16)
-            self._end_page_change()
+        if before is None and held is None:     # (a change running: its picture taken over by the next,
+            self._end_page_change()             # v1.2.16; a held picture: the drill back takes it over)
         forward = PAGE_DEPTH.get(view, 1) >= PAGE_DEPTH.get(old_view, 0)
         self.view = view
         if view == "settings":              # (kept while it is used; freed a while after it is left)
@@ -643,6 +644,82 @@ class NoteWindow:
         self.rail_calm.check_soon()         # (pages: it shows; back on the memo: it may rest again)
         if before is not None:              # (the drill's pipeline: in the note's own window when see-through,
             self._drill(before, forward, style="slide")    # each frame shown in its tick, v1.2.16)
+        elif held is not None:
+            self._drill_from_held(held)
+
+    def _hold_for_shrink(self):
+        """Leaving Settings on a small note (its window grown for it): Settings' picture, cropped to the
+        note's own box, put up where the note will be before the window shrinks, so the shrink shows it,
+        not the memo being drawn; the drill back to the memo takes it over (_drill_from_held). It was a
+        cut (v1.2.16, transition_bench). None: a cut still (Animations off, folded, a cover up...)."""
+        if (not getattr(self, "_built", False) or self.app.clock.mode == "off" or self.pad.collapsed
+                or self._cover is not None or getattr(self, "_page_cover", None) is not None
+                or getattr(self, "_grow_top", None) is not None or self.app.moving
+                or self.app.motion.drives(self.pad.id)):
+            return None
+        try:
+            if not self.win.winfo_ismapped() or self.win.state() != "normal":
+                return None
+            wx, wy = self.win.winfo_rootx(), self.win.winfo_rooty()
+            shot = capture(self.win, drawn=True)
+        except tk.TclError:
+            return None
+        x0, y0, x1, y1 = _pad_box(self.pad)
+        w, h = x1 - x0, y1 - y0
+        if shot is None or w < 2 or h < 2:
+            return None
+        whole = shot.convert("RGB").crop((x0 - wx, y0 - wy, x0 - wx + w, y0 - wy + h))
+        c = self.colors
+        try:
+            if self.pad.alpha < 0.999:      # (see-through: in the note's own window, as the drill's)
+                hold = tk.Canvas(self.win, bd=0, highlightthickness=0, bg=c.bg, width=w, height=h)
+                hold._photo = ImageTk.PhotoImage(whole, master=hold)
+                hold.create_image(0, 0, anchor="nw", image=hold._photo)
+                hold.place(x=0, y=0, width=w, height=h)
+                tk.Misc.tkraise(hold)
+                hold._inside = True
+            else:                           # (solid: a window of its own, up and painted first)
+                hold = tk.Toplevel(self.win)
+                hold.withdraw()
+                hold.overrideredirect(True)
+                cv = tk.Canvas(hold, bd=0, highlightthickness=0, bg=c.bg, width=w, height=h)
+                cv.pack(fill="both", expand=True)
+                hold._photo = ImageTk.PhotoImage(whole, master=hold)
+                cv.create_image(0, 0, anchor="nw", image=hold._photo)
+                hold.geometry(f"{w}x{h}+{x0}+{y0}")
+                hold.attributes("-topmost", bool(self.pad.pinned))
+                hold.deiconify()
+                if self.edge == 0:
+                    winapi.clip_box(hold, w, h, self.app.px(8))
+                hold.lift(self.win)
+                hold.update_idletasks()
+                winapi.paint_now(hold)
+                winapi.flush_drawing()
+            hold._kind = "hold"
+        except tk.TclError:
+            return None
+        self._page_cover = hold
+        return hold, whole
+
+    def _drill_from_held(self, held):
+        """The window the note's size again (Settings left): the drill back to the memo from Settings'
+        picture, taking the held picture over."""
+        hold, whole = held
+        if getattr(self, "_page_cover", None) is not hold:
+            return
+        try:
+            self.win.update_idletasks()     # (the memo laid out at its size, under the picture)
+            v = self.views
+            bx, by = v.winfo_rootx() - self.win.winfo_rootx(), v.winfo_rooty() - self.win.winfo_rooty()
+            box = (bx, by, bx + v.winfo_width(), by + v.winfo_height())
+        except tk.TclError:
+            self._end_page_change()
+            return
+        if whole.size != (self.win.winfo_width(), self.win.winfo_height()) or box[2] - box[0] < 2:
+            self._end_page_change()
+            return
+        self._full_shot = whole
+        self._drill((whole.crop(box), box), False, style="drill")
 
     # ---- moving between pages: the new one slides in 12 px and fades (picked option D) -------
     def _page_area_picture(self):
