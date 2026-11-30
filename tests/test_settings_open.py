@@ -21,6 +21,9 @@ class SettingsOpenTest(unittest.TestCase):
         self.nw.win.geometry(f"{px(260)}x{px(300)}+200+150")
         self.nw.body.insert("1.0", chr(10).join(f"line {i}" for i in range(20)))
         self.settle(0.6)
+        if self._testMethodName.endswith("_see_through"):   # (see-through as it shows: Settings made so)
+            self.nw.set_transparency(40)
+            self.settle()
         self.nw._ready_settings()                   # (made ahead, as 2.5 s after a note shows)
         self.settle(0.3)
 
@@ -86,6 +89,40 @@ class SettingsOpenTest(unittest.TestCase):
         self.assertGreaterEqual(min(alphas), own - 2)           # (never 1/255 under a card)
         self.assertIs(self.cover_top, self.nw.win)              # (drawn in the note: no second window)
         self.assertAlmostEqual(float(self.nw.win.attributes("-alpha")), self.nw.pad.alpha, places=3)
+
+    def laid_out_at(self, see):
+        """The widths Settings' list was laid out for while it opened in the grown window."""
+        import settings_list
+        from _support import patched
+        self.assertEqual(self.nw.pad.alpha < 0.999, see)
+        widths = []
+        real = settings_list.SettingsList.layout
+
+        def layout(sl, width=None):         # (laid out anew: one asked again as it is returns at once)
+            was = sl._laid
+            out = real(sl, width)
+            if sl._laid != was:
+                widths.append(sl._laid[0])
+            return out
+        with patched(settings_list.SettingsList, "layout", layout):
+            self.nw.show_settings()
+            pump(self.app, lambda: self.nw._page_cover is None, timeout=1.5)
+        final = self.nw.settings_view.list.cv.winfo_width()
+        return widths, final
+
+    def test_laid_out_once_at_its_size(self):
+        """(v1.2.17) Tk hands a window's new size to its frames only as it handles the window's own
+        <Configure>, later: Settings put in meanwhile was laid out and drawn at the old width, then the
+        rail's, then its own (260, 222, 282 px: ~70 ms of every opening). Its frames take the grown size
+        first, under the card; Settings is laid out once, at its own width."""
+        widths, final = self.laid_out_at(False)
+        self.assertTrue(widths)
+        self.assertEqual(set(widths), {final}, widths)
+
+    def test_laid_out_once_at_its_size_see_through(self):
+        widths, final = self.laid_out_at(True)
+        self.assertTrue(widths)
+        self.assertEqual(set(widths), {final}, widths)
 
     def test_first_frame_without_an_idle_pass(self):
         import time

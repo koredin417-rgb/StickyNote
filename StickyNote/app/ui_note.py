@@ -1263,6 +1263,8 @@ class NoteWindow:
                     self.win.geometry(f"{w}x{h}+{x}+{y}")   # there, not the place; the place asked again)
                 except tk.TclError:
                     cover = None
+            if cover is not None:
+                self._frames_to_size()
         self.settings_view.sync()           # (made now, the first time: ~200 ms; growing, under the card, which is
                                             # up first: the note answers the click at once, v1.2.8)
         self._show_view("settings", animate=not grow)      # (growing: no slide over the old size)
@@ -1271,6 +1273,24 @@ class NoteWindow:
             self._drill_from_card(cover)    # idle pass: 193 ms to its first frame, none while the mouse moved)
         if grow and not early:
             self._widen_when_still()
+
+    def _frames_to_size(self):
+        """The grown window's frames at its new size before Settings goes in, the memo out first (under
+        the card: nothing of it shows). Tk hands a window's new size to its frames only as it handles
+        the window's own <Configure>, later: Settings put in meanwhile was laid out and drawn at the old
+        width, then the rail's, then its own (260, 222, 282 px: some 70 ms of every opening, v1.2.17)."""
+        try:
+            self.home.pack_forget()         # (not laid out at the grown size for nothing)
+            calm = getattr(self, "rail_calm", None)
+            if calm is not None and calm.hidden:
+                calm.show(cover=False)      # (the rail, as on every page but the memo: its room taken now)
+            self.win.update_idletasks()     # (the window's size taken; its frames still the old one's)
+            W, H = self.win.winfo_width(), self.win.winfo_height()
+            if (W, H) == tuple(self._wide_box[2:]):     # (handed on now: _on_configure reads the window)
+                self.win.event_generate("<Configure>", width=W, height=H, when="now")
+                self.win.update_idletasks()     # (the frames, empty, to that size: Settings put in after)
+        except tk.TclError:
+            pass
 
     def _grow_cover(self, box, old):
         """The note grows for Settings: a card of the new size in the note's colour, the note's picture
