@@ -580,16 +580,34 @@ class Review2Test(Case):
         nw.body.insert("1.0", chr(10).join("line %d: " % i + "word " * 12 for i in range(40)))
         self.settle()
         self.rail._wrap_pics = None
-        t0 = _t.perf_counter()
-        self.rail._warm_wrap()
-        longest = _t.perf_counter() - t0
-        end = _t.perf_counter() + 4
-        while _t.perf_counter() < end and getattr(self.rail, "_wrap_pics", None) is None:
-            a = _t.perf_counter()
-            self.app.root.dooneevent(2)
-            longest = max(longest, _t.perf_counter() - a)
+        pieces = []                         # (each of its own pieces timed: other idle work, and a busy
+        clock = self.app.clock              # machine between them, are not the rail's; v1.2.17)
+        real_quiet = clock.quiet
+
+        def timed(fn):
+            def run():
+                a = _t.perf_counter()
+                try:
+                    return fn()
+                finally:
+                    pieces.append(_t.perf_counter() - a)
+            return run
+
+        def quiet(fn):
+            return real_quiet(timed(fn) if "_warm_wrap" in getattr(fn, "__qualname__", "") else fn)
+        clock.quiet = quiet
+        try:
+            t0 = _t.perf_counter()
+            self.rail._warm_wrap()
+            pieces.append(_t.perf_counter() - t0)
+            end = _t.perf_counter() + 4
+            while _t.perf_counter() < end and getattr(self.rail, "_wrap_pics", None) is None:
+                self.app.root.dooneevent(2)
+        finally:
+            clock.quiet = real_quiet
         self.assertIsNotNone(self.rail._wrap_pics)
-        self.assertLess(longest * 1000, 30)
+        self.assertGreater(len(pieces), 5)                  # (in pieces)
+        self.assertLess(max(pieces) * 1000, 30, [round(x * 1000, 1) for x in pieces])
         key, pics = self.rail._wrap_pics
         self.assertGreater(len(pics), 5)                    # (a picture every few px, as before)
 
