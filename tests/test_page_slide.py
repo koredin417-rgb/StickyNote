@@ -62,6 +62,10 @@ class PageSlideTest(unittest.TestCase):
 
     def test_first_frame_soon_and_with_the_new_page(self):
         nw = self.nw
+        nw.show_list()                      # (the process's first change paid Python's and Tk's first-use
+        self.settle()                       # costs: ~75 ms alone, 80-110 on 4 busy desktops, on v1.2.16
+        nw.show_home()                      # and v1.2.17 alike; before v1.2.16 every change waited for an
+        self.settle()                       # idle pass, 0.15-0.17 s: what this guards)
         frames = []
         t0 = time.perf_counter()
         nw.show_list()
@@ -80,8 +84,7 @@ class PageSlideTest(unittest.TestCase):
             nw.win.event_generate("<Motion>", x=10 + i % 40, y=80, when="tail")
             self.app.root.dooneevent(4 | 16 | 2)
         self.assertTrue(frames)
-        self.assertLess(frames[0][0], 0.1)                      # (was 0.15-0.17 s, idle-started; the first change
-                                                                # in a process ~0.075 s, 0.08 too close on 4 desktops)
+        self.assertLess(frames[0][0], 0.08)                     # (was 0.15-0.17 s, idle-started)
         self.assertTrue(frames[0][1])                           # (the new page's picture in it)
 
     def test_slides_forward_and_back(self):
