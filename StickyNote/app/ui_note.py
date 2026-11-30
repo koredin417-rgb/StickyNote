@@ -596,7 +596,6 @@ class NoteWindow:
     def _show_view(self, view, animate=True):
         if self.pad.collapsed and getattr(self, "_built", False):   # e.g. a day clicked in the calendar
             self.toggle_collapse()
-        self._end_page_change()
         old_view = getattr(self, "view", view)
         if view != old_view and getattr(self, "_tip_up", False):   # (a one-time tip is for the page it
             self.hide_undo()                                        # came on: it covered other pages' rows)
@@ -605,6 +604,8 @@ class NoteWindow:
             calm.show(cover=False)          # the page change takes its picture (phase 11)
         resize = self._wide and view != "settings"          # (the window changes size: no slide)
         before = self._page_area_picture() if view != old_view and animate and not resize else None
+        if before is None:                  # (a change running: its picture taken over by the next, v1.2.16)
+            self._end_page_change()
         forward = PAGE_DEPTH.get(view, 1) >= PAGE_DEPTH.get(old_view, 0)
         self.view = view
         if view == "settings":              # (kept while it is used; freed a while after it is left)
@@ -640,8 +641,8 @@ class NoteWindow:
         self._place_toast()
         self.caret.follow_soon(jump=True)
         self.rail_calm.check_soon()         # (pages: it shows; back on the memo: it may rest again)
-        if before is not None:
-            self._page_change(before, forward)
+        if before is not None:              # (the drill's pipeline: in the note's own window when see-through,
+            self._drill(before, forward, style="slide")    # each frame shown in its tick, v1.2.16)
 
     # ---- moving between pages: the new one slides in 12 px and fades (picked option D) -------
     def _page_area_picture(self):
@@ -690,63 +691,7 @@ class NoteWindow:
             pass
         return out
 
-    def _page_change(self, before, forward):
-        """The new page is live under a picture of the old one: the picture, in a click-through
-        window over the page area, slides PAGE_SHIFT px away (forward: to the left; back: to the
-        right) and fades out over PAGE_MS, so the new page comes through it. Only the old page is
-        photographed (it shows, painted): the new one is never captured before Windows paints it
-        (spec, Phase 4). Reduced: the fade only."""
-        old, box = before
-        clock, c = self.app.clock, self.colors
-        shift = 0 if clock._instant("move") else self.app.px(PAGE_SHIFT)
-        self._page_move = shift if forward else -shift
-        w, h = old.size
-        try:
-            x0, y0 = self.win.winfo_rootx() + box[0], self.win.winfo_rooty() + box[1]
-            top = tk.Toplevel(self.win)
-            top.withdraw()
-            top.overrideredirect(True)
-            top.configure(bg=c.bg)
-            cv = tk.Canvas(top, bd=0, highlightthickness=0, bg=c.bg, width=w, height=h)
-            cv.pack(fill="both", expand=True)
-            photo = ImageTk.PhotoImage(old, master=top)
-            item = cv.create_image(0, 0, anchor="nw", image=photo)
-            cv._photo = photo
-            top._old, top._box = old, box
-            top.geometry(f"{w}x{h}+{x0}+{y0}")
-            alpha = min(self.pad.alpha, 0.999)      # (click-through: below 1.0, see winapi.set_click_through)
-            top.attributes("-alpha", alpha)
-            top.attributes("-topmost", bool(self.pad.pinned))
-            top.deiconify()
-            winapi.set_click_through(top, True)          # (clicks reach the new page under it)
-            self.win.update_idletasks()                 # (the Undo bar's place on the new page)
-            holes = [(x0 - box[0], y0 - box[1], x1 - box[0], y1 - box[1]) for x0, y0, x1, y1 in self._page_overlays()]
-            if self.edge == 0 or holes:                 # its corners rounded as the note's (DWM's are off),
-                winapi.clip_box(top, w, h, self.app.px(8) if self.edge == 0 else 0, holes=holes)  # and the
-            top.lift(self.win)                          # live Undo bar / tips show through it
-        except tk.TclError:
-            return
-        self._page_cover = top
-        move = self._page_move
-
-        def slide(t):
-            cv.coords(item, round(-move * t), 0)
-
-        def start():                        # once the new page is laid out and drawn under the picture (Tk's
-            if self._page_cover is not top:     # idle pass): drawn during the slide, Settings' ~100 widgets
-                return                          # took its first frames (3-5 missed, the user: not smooth,
-            try:                                # v1.2.12); the picture holds still that moment instead
-                self.win.update_idletasks()     # (anything still pending: done before the first frame)
-            except tk.TclError:
-                return
-            if self._page_cover is not top:
-                return
-            if move:
-                animate(top, "page", PAGE_MS, slide, kind="move")
-            fade(top, "show", alpha, 0.0, PAGE_MS, done=self._end_page_change, ease=anim.smoothstep)
-        self.win.after_idle(lambda: self.win.after(0, start))
-
-    def _drill(self, before, forward):
+    def _drill(self, before, forward, style="drill"):
         """Settings' list <-> a setting's page, drilled (the user's pick C among five previews, v1.2.14):
         the page shown grows a little (shrinks, going back) and fades into the page's colour, then the
         new one comes up from 94 % (from 104 %, back) and grows to its place. One picture a frame in a
@@ -760,12 +705,15 @@ class NoteWindow:
         as the rail's; the new page's picture is taken with that canvas lowered, the alpha unchanged
         (a layered window shows nothing new till then). A solid note: a window of its own over it."""
         old, box = before
+        if style == "slide":                # (the memo, list and bin pages: the old one slides PAGE_SHIFT px
+            shift = 0 if self.app.clock._instant("move") else self.app.px(PAGE_SHIFT)   # away and fades)
+            self._page_move = shift if forward else -shift
         prev, self._page_cover = getattr(self, "_page_cover", None), None   # (one running: kept up till
         if prev is not None:                                                # this one shows, then gone)
             for key in ("page", "alpha", "drill"):
                 stop_animation(prev, key)
         try:
-            return self._drill_now(old, box, forward, prev)
+            return self._drill_now(old, box, forward, prev, style)
         finally:
             if prev is not None and self._page_cover is not prev:
                 if self._page_cover is None:
@@ -776,7 +724,7 @@ class NoteWindow:
                     except tk.TclError:
                         pass
 
-    def _drill_now(self, old, box, forward, prev):
+    def _drill_now(self, old, box, forward, prev, style="drill"):
         c, clock = self.colors, self.app.clock
         moves = not clock._instant("move")
         w, h = old.size
@@ -794,7 +742,7 @@ class NoteWindow:
                 fill_corners(full, corner + 1, page)
         ox, oy = (box[0], box[1]) if whole else (0, 0)     # (where the page area sits in the window's picture)
         if self.pad.alpha < 0.999:
-            return self._drill_inside(old, box, forward, full if whole else None, page, moves, prev)
+            return self._drill_inside(old, box, forward, full if whole else None, page, moves, prev, style)
         try:
             x0, y0 = self.win.winfo_rootx(), self.win.winfo_rooty()
             if not whole:
@@ -812,6 +760,7 @@ class NoteWindow:
             photo = ImageTk.PhotoImage(first, master=top)
             cv.create_image(0, 0, anchor="nw", image=photo)
             top._photo, top._kind, top._before, top._after, top._box = photo, "drill", old, None, box
+            top._style = style
             top._chrome = full if whole else None   # (the rail and top bar: the new page's once taken)
             top._last, top._last_full = old, first      # (the frame showing: where a next drill starts)
             top.geometry(f"{cw}x{ch}+{x0}+{y0}")
@@ -858,7 +807,7 @@ class NoteWindow:
             state["tries"] += 1
             try:
                 self.win.update_idletasks()
-                shot = capture(self.win)
+                shot = capture(self.win, drawn=True)    # (its own drawing: ~2 ms, PrintWindow 14, v1.2.16)
             except tk.TclError:
                 return
             if shot is None:
@@ -875,21 +824,27 @@ class NoteWindow:
                     fill_corners(chrome, corner + 1, page)
                 top._chrome = chrome
 
+        total = PAGE_MS if style == "slide" else DRILL_MS
+        state["started"] = False
+
         def step(k):
             if self._page_cover is not top:
                 return
-            ms = min(DRILL_MS, k * DRILL_MS + DRILL_LEAD_MS)    # (drawn where it is as it lands: a frame on)
+            if not state["started"]:        # (its first frame: the new page laid out and painted under it,
+                state["started"] = True     # its picture taken; in a frame of the clock's, which so stays
+                try:                        # busy: quiet-time work never runs before the first frame)
+                    self.win.update_idletasks()
+                    winapi.paint_now(self.win)
+                except tk.TclError:
+                    return
+                if self._page_cover is not top:
+                    return
+                take()
+            ms = min(total, k * total + DRILL_LEAD_MS)      # (drawn where it is as it lands: a frame on)
             state["frame"] += 1
             if top._after is None and state["tries"] < 6 and state["frame"] % 2 == 0:
                 take()
-            out = anim.ease_out(min(1.0, ms / DRILL_OUT_MS))
-            g = (1 + DRILL_GROW * out if forward else 1 - (1 - DRILL_FROM) * out) if moves else 1.0
-            img = Image.blend(scaled(old, g), blank, out)
-            t = 0.0
-            if top._after is not None and ms >= DRILL_IN_AT_MS:
-                t = anim.ease_out((ms - DRILL_IN_AT_MS) / (DRILL_MS - DRILL_IN_AT_MS))
-                s = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
-                img = Image.blend(img, scaled(top._after, s), t)
+            img, t = self._page_frame(style, forward, moves, ms, total, old, top._after, blank, scaled)
             top._t = t                       # (how far the new page has come in)
             top._last, top._last_full = img, None
             if top._chrome is not None:     # (the whole note: its rail and top bar round the page area; the
@@ -905,22 +860,9 @@ class NoteWindow:
                 top.attributes("-alpha", max(0.0, (own - (DRILL_NUDGE if state["nudge"] else 0) + 0.25) / 255))
             except tk.TclError:
                 pass
+        animate(top, "drill", total, step, lambda: self._drill_done(top), ease=lambda t: t, kind="fade")
 
-        def start():                        # the new page laid out and painted under it first
-            if self._page_cover is not top:
-                return
-            try:
-                self.win.update_idletasks()
-                winapi.paint_now(self.win)
-            except tk.TclError:
-                return
-            if self._page_cover is not top:
-                return
-            take()
-            animate(top, "drill", DRILL_MS, step, lambda: self._drill_done(top), ease=lambda t: t, kind="fade")
-        self.win.after(1, start)            # (a timer: an idle callback waits while the mouse moves)
-
-    def _drill_inside(self, old, box, forward, full, page, moves, prev=None):
+    def _drill_inside(self, old, box, forward, full, page, moves, prev=None, style="drill"):
         """The drill on a see-through note, in its own window (see _drill): a canvas over its widgets,
         the whole note's picture on it (``full``; None: the page area's only), shown a frame at a time
         by the note's alpha nudged DRILL_NUDGE under and back. The note never hides, no second window
@@ -945,7 +887,7 @@ class NoteWindow:
         except tk.TclError:
             return
         cv._photo, cv._kind, cv._before, cv._after, cv._box = photo, "drill", old, None, box
-        cv._chrome, cv._see, cv._inside = full, None, True
+        cv._chrome, cv._see, cv._inside, cv._style = full, None, True, style
         cv._last, cv._last_full = old, (first if full is not None else None)
         run = cv._run = object()
         holes = [(a - (box[0] - ox), b - (box[1] - oy), a2 - (box[0] - ox), b2 - (box[1] - oy))
@@ -1013,21 +955,22 @@ class NoteWindow:
                     chrome.paste(full.crop((a, b, a2, b2)), (a, b))
                 cv._chrome = chrome
 
+        total = PAGE_MS if style == "slide" else DRILL_MS
+        state["started"] = False
+
         def step(k):
             if self._page_cover is not cv or cv._run is not run:
                 return
-            ms = min(DRILL_MS, k * DRILL_MS + DRILL_LEAD_MS)    # (drawn where it is as it lands: a frame on)
+            if not state["started"]:        # (its first frame: the new page's picture taken, in a frame of
+                state["started"] = True     # the clock's: it stays busy, quiet-time work waits)
+                take()
+                if self._page_cover is not cv or cv._run is not run:
+                    return
+            ms = min(total, k * total + DRILL_LEAD_MS)      # (drawn where it is as it lands: a frame on)
             state["frame"] += 1
             if cv._after is None and state["tries"] < 6 and state["frame"] % 2 == 0:
                 take()
-            out = anim.ease_out(min(1.0, ms / DRILL_OUT_MS))
-            g = (1 + DRILL_GROW * out if forward else 1 - (1 - DRILL_FROM) * out) if moves else 1.0
-            img = Image.blend(scaled(old, g), blank, out)
-            t = 0.0
-            if cv._after is not None and ms >= DRILL_IN_AT_MS:
-                t = anim.ease_out((ms - DRILL_IN_AT_MS) / (DRILL_MS - DRILL_IN_AT_MS))
-                z = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
-                img = Image.blend(img, scaled(cv._after, z), t)
+            img, t = self._page_frame(style, forward, moves, ms, total, old, cv._after, blank, scaled)
             cv._t = t                       # (how far the new page has come in)
             cv._last, cv._last_full = img, None
             if cv._chrome is not None:      # (the list's title till the page comes, then the page's with it:
@@ -1042,13 +985,30 @@ class NoteWindow:
             except tk.TclError:
                 return
             present()
+        animate(cv, "drill", total, step, lambda: self._drill_done(cv), ease=lambda t: t, kind="fade")
 
-        def start():
-            if self._page_cover is not cv or cv._run is not run:
-                return
-            take()
-            animate(cv, "drill", DRILL_MS, step, lambda: self._drill_done(cv), ease=lambda t: t, kind="fade")
-        self.win.after(1, start)            # (a timer: an idle callback waits while the mouse moves)
+    def _page_frame(self, style, forward, moves, ms, total, old, after, blank, scaled):
+        """One frame of a page change's page area at ``ms`` of ``total``, and how far the new page is
+        in (0..1). "drill": the old page grows a little (shrinks, going back) and fades into the page's
+        colour while the new one comes up from 94 % (from 104 %, back). "slide": the old page slides
+        _page_move px away and fades over the new one (the memo, list and bin pages, option D)."""
+        if style == "slide":
+            s = min(1.0, ms / total)
+            fade = anim.smoothstep(s)
+            base = after if after is not None else blank
+            dx = -round(self._page_move * anim.ease_out(s))
+            moved = base.copy()
+            moved.paste(old, (dx, 0))
+            return Image.blend(moved, base, fade), (fade if after is not None else 0.0)
+        out = anim.ease_out(min(1.0, ms / DRILL_OUT_MS))
+        g = (1 + DRILL_GROW * out if forward else 1 - (1 - DRILL_FROM) * out) if moves else 1.0
+        img = Image.blend(scaled(old, g), blank, out)
+        t = 0.0
+        if after is not None and ms >= DRILL_IN_AT_MS:
+            t = anim.ease_out((ms - DRILL_IN_AT_MS) / (total - DRILL_IN_AT_MS))
+            z = (DRILL_FROM + (1 - DRILL_FROM) * t if forward else 1 + DRILL_GROW * (1 - t)) if moves else 1.0
+            img = Image.blend(img, scaled(after, z), t)
+        return img, t
 
     def _expose_all(self, skip):
         """Every widget showing in the note (but ``skip``) told it shows: Tk draws it at its next idle
