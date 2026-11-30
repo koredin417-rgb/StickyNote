@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.2.16 — 2026-11-30
+
+Every page change moves, on every note, and starts at once.
+
+### Smoother
+- **The memo, list and bin pages change on a see-through note too** (they cut before: no frame
+  reached the screen), and on a solid one the slide starts at once: 150-170 ms after the click
+  before, 35-40 ms now. Clicks during a change are kept and done as it ends.
+- **Leaving Settings on a small note drills back to the memo** (it was a cut), and **opening it**
+  drills in from the note itself, at once (it faded after an idle moment: never while the mouse
+  moved), on a see-through note inside the note's own window, never hidden under a second one.
+- **No 0.1 s holds after a change:** the rail's pictures made ahead are made a little at a time
+  (94-122 ms in one go before), and a Settings page made ahead colours only itself.
+
+### Faster
+- **Every picture a change takes is copied from the window's own drawing** (~1 ms; 10-16 ms
+  before, the same picture): folding, minimizing, the calendar's grow and the page changes start
+  sooner.
+- **Less memory:** no pictures of Settings are kept for its next opening.
+
 ## 1.2.15 — 2026-11-30
 
 A timer left by a closed window can no longer run something else.
