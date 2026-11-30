@@ -8,6 +8,7 @@ SettingsView (ui_views) takes this in; ``sync`` and ``recolor`` there run each m
 """
 from __future__ import annotations
 
+import time
 import tkinter as tk
 import tkinter.font as tkfont
 from datetime import date, datetime
@@ -65,12 +66,36 @@ def _middle_cut(text: str, room: int, measure) -> str:
     return head + "…" + tail
 
 
+AHEAD_PIECE_MS = 6                  # a page made ahead: this much of it a quiet moment (at least a step)
+KEY_ROWS_A_STEP = 3                 # keys page rows made a step, made ahead
+KEYCAPS_A_STEP = 8                  # keycap pictures drawn a step, made ahead (each ~0.6 ms)
+SWATCHES_A_STEP = 5                 # colour swatches painted a step, made ahead
+
+
+def run_out(steps):
+    """Every step of ``steps`` (a generator), now."""
+    for _ in steps:
+        pass
+
+
 class _Pages(dict):
-    """key -> its page; a page not made yet is made when asked for (``pages[key]``)."""
+    """key -> its page; a page not made yet is made when asked for (``pages[key]``). A page made ahead
+    a little at a time (SettingsPages.make_some) is half made meanwhile: asked for, the rest of it is
+    made at once (v1.2.17)."""
 
     def __init__(self, make):
         super().__init__()
         self._make = make
+        self.half: dict = {}                # key -> the rest of its making (a generator)
+
+    def __getitem__(self, key):
+        rest = self.half.pop(key, None)
+        if rest is not None:
+            run_out(rest)
+        return super().__getitem__(key)
+
+    def made(self, key) -> bool:
+        return dict.__contains__(self, key) and key not in self.half
 
     def __missing__(self, key):
         page = self._make(key)
@@ -107,6 +132,8 @@ class SettingsPages:
         self.pages = _Pages(self._make_page)
         self.page_syncs: dict = {}              # key -> its sync (made pages only)
         self.page_recolors: dict = {}           # key -> its recolor
+        self.page_sync_steps: dict = {}         # key -> its sync, a step at a time (a generator; v1.2.17)
+        self.page_recolor_steps: dict = {}      # key -> its recolor, a step at a time
         self.heroes: dict = {}                  # key -> (icon, title, words)
         self.on_card: list = []                 # page widgets on a card: the card's colour
         self.card_labels: list = []             # ... text in the note's ink
@@ -127,22 +154,59 @@ class SettingsPages:
     _MADE_LISTS = ("rows", "labels", "muted", "cards", "segs", "flat", "on_card", "card_labels", "card_muted")
 
     def _make_page(self, key):
-        build = self._builders.get(key)
-        if build is None:
+        """``key``'s page made now, all of it (asked for: ``pages[key]``)."""
+        steps = self._page_steps(key)
+        if steps is None:
             return None
+        run_out(steps)
+        return dict.get(self.pages, key)
+
+    def page_made(self, key) -> bool:
+        return self.pages.made(key)
+
+    def make_some(self, key, ms) -> bool:
+        """Some of ``key``'s page made (ahead, the app quiet): its steps for about ``ms`` (at least one);
+        True once it is all made. The keys page was ~65 ms in one go, a press meanwhile waiting that
+        long (v1.2.17, timed)."""
+        pages = self.pages
+        rest = pages.half.pop(key, None)
+        if rest is None:
+            if dict.__contains__(pages, key):
+                return True
+            rest = self._page_steps(key)
+            if rest is None:
+                return True
+        end = time.perf_counter() + ms / 1000
+        for _ in rest:                      # (out of the dict while it runs: asked for meanwhile, by its own
+            if time.perf_counter() >= end:  # making, it is the page as it is so far)
+                pages.half[key] = rest
+                return False
+        return True
+
+    def _page_steps(self, key):
+        build = self._builders.get(key)
+        return None if build is None else self._steps(key, build)
+
+    def _steps(self, key, build):
+        """Making ``key``'s page, a step at a time (a generator): its frame and widgets (a builder that
+        is a generator, between its parts too), then its colours and sync (_recolor_made)."""
         marks = {n: len(getattr(self, n)) for n in self._MADE_LISTS}
         p = self._page_frame(key)
         dict.__setitem__(self.pages, key, p)
-        build(p)
+        parts = build(p)
+        if parts is not None:               # (built in parts: the keys' cards, the colours' swatches ...)
+            yield
+            yield from parts
+        yield
         try:
-            self._recolor_made(key, marks)      # (its own widgets only: v1.2.16, see _recolor_made)
+            yield from self._recolor_made(key, marks)  # (its own widgets only: v1.2.16)
         except tk.TclError:
             pass
-        return p
 
     def _recolor_made(self, key, marks):
         """A page just made takes the note's colours and its own sync, as a whole recolour would give
-        it (SettingsView.recolor, for its widgets only). The whole recolour and sync, at every page made,
+        it (SettingsView.recolor, for its widgets only), a step at a time (a generator: the colours
+        read anew at each, a recolour meanwhile kept). The whole recolour and sync, at every page made,
         did every page made before too: 76 of the 100 ms a page took, made ahead one by one while the
         list showed (v1.2.16, traced)."""
         c, k, px = self.nw.colors, self._card_colors(), self.app.px
@@ -171,16 +235,30 @@ class SettingsPages:
             w.configure(bg=k.rest, fg=c.fg)
         for w in new["card_muted"]:
             w.configure(bg=k.rest, fg=readable(self.frame, c.muted, k.rest, TEXT_CONTRAST))
-        own = self.page_recolors.get(key)
-        if own is not None:
-            own(c, k)
+        yield
+        c, k = self.nw.colors, self._card_colors()
+        steps = self.page_recolor_steps.get(key)
+        if steps is not None:
+            yield from steps(c, k)
+        else:
+            own = self.page_recolors.get(key)
+            if own is not None:
+                own(c, k)
+        c, k = self.nw.colors, self._card_colors()
         self._recolor_hex(c)
         for b in new["flat"]:
             b.recolor(c)
+        yield
+        c, k = self.nw.colors, self._card_colors()
         self._sync_choices(c, k)            # (SettingsView.sync, for this page)
-        own = self.page_syncs.get(key)
-        if own is not None:
-            own()
+        yield
+        steps = self.page_sync_steps.get(key)
+        if steps is not None:
+            yield from steps()
+        else:
+            own = self.page_syncs.get(key)
+            if own is not None:
+                own()
 
     def _wrap(self, label, least=120):
         px = self.app.px
@@ -271,9 +349,20 @@ class SettingsPages:
     def _choice_rows(self, inner, items, choose):
         """Rows to choose one of (date format, minimize): each ``(value, parts builder)``; the chosen
         one raised with a ✓. Returns value -> (row, [its widgets], check)."""
+        steps = self._choice_row_steps(inner, items, choose)
+        while True:
+            try:
+                next(steps)
+            except StopIteration as done:
+                return done.value
+
+    def _choice_row_steps(self, inner, items, choose):
+        """_choice_rows a row at a step (a generator; its rows are what it returns)."""
         px = self.app.px
         rows = {}
-        for value, build in items:
+        for i, (value, build) in enumerate(items):
+            if i:
+                yield
             row = tk.Frame(inner, bd=0, cursor="hand2", highlightthickness=px(1))
             row.pack(fill="x", pady=(0, px(2)))
             check = tk.Label(row, bd=0, cursor="hand2")
@@ -315,6 +404,7 @@ class SettingsPages:
             cv.bind("<ButtonRelease-1>", lambda e, c=color: self._pick(which, c))
             Tooltip(cv, tr(f"color_{name.lower()}"))
             basic.append((cv, color))
+        yield
         self._card_text(inner, tr("my_colors"), muted=True, font=(UI_FONT, 8)).pack(anchor="w", pady=(px(4), px(4)))
         mine = self._on_card(tk.Frame(inner, bd=0))
         mine.pack(anchor="w")
@@ -326,6 +416,7 @@ class SettingsPages:
             Tooltip(cv, tr("tip_custom_color"))
             custom.append(cv)
         self.palettes[which] = (basic, custom)
+        yield
         self._hex_row(inner, which)
         warn = self._on_card(tk.Frame(inner, bd=0))       # a colour too strong for text: what happens
         words = self._card_text(warn, muted=True, wrap=True)
@@ -334,6 +425,7 @@ class SettingsPages:
         switch.pack(anchor="w", pady=(px(3), px(2)))
         self.flat.append(switch)
         self.warnings[which] = (warn, words, switch, Tooltip(words, ""), mine, dict(padx=0))
+        yield
         prev = self._card(p, tr("preview"))
         if which == "theme":                # the calendar's today and the text cursor in that colour
             row = self._on_card(tk.Frame(prev, bd=0))
@@ -358,7 +450,10 @@ class SettingsPages:
             parts = (note, day, line)
 
         def sync():
-            self._sync_palette(which)
+            run_out(sync_steps())
+
+        def sync_steps():                   # (its swatches a few at a step: made ahead, v1.2.17)
+            yield from self._sync_palette_steps(which)
             key = {"memo": "set_color", "default": "set_default_color", "theme": "set_theme_color"}[which]
             self.heroes[key][1].configure(text=f"{tr(key)} · {self._value_text(key)}")
             color = self._shown_color(which)
@@ -378,7 +473,8 @@ class SettingsPages:
                 day.configure(fg=pc.fg)
                 line.configure(fg=pc.fg)
                 note.configure(highlightbackground=pc.border, highlightcolor=pc.border)
-        self.page_syncs[{"memo": "set_color", "default": "set_default_color", "theme": "set_theme_color"}[which]] = sync
+        key = {"memo": "set_color", "default": "set_default_color", "theme": "set_theme_color"}[which]
+        self.page_syncs[key], self.page_sync_steps[key] = sync, sync_steps
 
     def _hex_row(self, inner, which):
         """A colour by its hex code (v1.2.6, the user: "#FFF1DE" or "FFF1DE"): a swatch that shows the
@@ -661,14 +757,19 @@ class SettingsPages:
                 return (pic, words, name, desc)
             return build
         self._min_pics = {}
-        self.min_rows = self._choice_rows(inner, [(s, maker(s)) for s in MIN_STYLES], self.app.set_minimize_style)
+        self.min_rows = yield from self._choice_row_steps(inner, [(s, maker(s)) for s in MIN_STYLES],
+                                                          self.app.set_minimize_style)
 
         def sync():
+            run_out(sync_steps())
+
+        def sync_steps():                   # (a picture a step: made ahead, v1.2.17)
             self._paint_rows(self.min_rows, self.app.prefs.minimize_style)
             for style, pic in self._min_pics.items():
+                yield
                 pic._photo = self._min_photo(style)
                 pic.configure(image=pic._photo)
-        self.page_syncs["set_minimize"] = sync
+        self.page_syncs["set_minimize"], self.page_sync_steps["set_minimize"] = sync, sync_steps
 
     def _min_photo(self, style):
         """What − does, drawn small (smooth): the desk, and the note as it is left on it."""
@@ -758,9 +859,13 @@ class SettingsPages:
         words_of = dict(KEY_ROWS)
         self.key_rows = {}
         self._keycaps = []
-        for head, combos in KEY_GROUPS:
+        for i, (head, combos) in enumerate(KEY_GROUPS):
+            if i:
+                yield                       # (a card a step: made ahead, v1.2.17)
             inner = self._card(p, tr(head))
-            for combo in combos:
+            for j, combo in enumerate(combos):
+                if j and j % KEY_ROWS_A_STEP == 0:
+                    yield
                 row = self._on_card(tk.Frame(inner, bd=0))
                 row.pack(fill="x", pady=px(3))
                 caps = self._on_card(tk.Frame(row, bd=0))
@@ -773,6 +878,7 @@ class SettingsPages:
                     labels.append(cap)
                 self._card_text(row, tr(words_of[combo]), wrap=True).pack(side="left", fill="x", expand=True)
                 self.key_rows[combo] = labels
+        yield
         inner = self._card(p, tr("keys_mouse"))
         for first, words in GESTURE_ROWS:
             row = self._on_card(tk.Frame(inner, bd=0))
@@ -781,13 +887,18 @@ class SettingsPages:
             self._card_text(row, tr(first), muted=True, font=(UI_FONT, 8), wrap=True).pack(fill="x")
 
         def recolor(c, k):
+            run_out(recolor_steps(c, k))
+
+        def recolor_steps(c, k):            # (its keycaps a few at a step: made ahead, v1.2.17)
             dark = luminance(self.frame, k.rest) < 0.18
             fill = _mix(self.frame, k.rest, "#FFFFFF", 0.12 if dark else 0.75)
             edge = _mix(self.frame, k.rest, c.fg, 0.28)
-            for cap in self._keycaps:
+            for i, cap in enumerate(self._keycaps):
+                if i and i % KEYCAPS_A_STEP == 0:
+                    yield
                 cap._photo = keycap_photo(self.app, cap.cget("text"), c.fg, fill, edge, px(KEYCAP_PX))
                 cap.configure(image=cap._photo, bg=k.rest)
-        self.page_recolors["set_keys"] = recolor
+        self.page_recolors["set_keys"], self.page_recolor_steps["set_keys"] = recolor, recolor_steps
 
     # -- update: the version large, its state with an icon, when it was checked, the notes
     def _b_update(self, p):
