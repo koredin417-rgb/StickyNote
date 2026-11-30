@@ -308,17 +308,17 @@ class CalendarSizeTest(FeedbackCase):
 
 
 class PageChangeTest(FeedbackCase):
-    """Pages (D): moving between the memo, list, settings and bin pages, the new page comes in with
-    a 12 px slide and a fade (180 ms) over the old one: forward from the right, back from the left."""
+    """Pages (D): moving between the memo, list, settings and bin pages, the old page slides 12 px away
+    and fades (180 ms) over the new one: forward to the left, back to the right. v1.2.16: on the drill's
+    pipeline (test_page_slide.py), its frames from the start, the new page's picture in the first."""
 
     def test_page_change_slides_and_fades(self):
         nw = self.nw
         nw._show_view("list")
         cover = getattr(nw, "_page_cover", None)
         self.assertIsNotNone(cover)
-        self.assertFalse(self.app.clock.active(cover, "alpha"))     # (v1.2.12: still, till the new page is drawn
-        pump(self.app, lambda: self.app.clock.active(cover, "alpha"), timeout=0.3)   # under it, then it fades)
-        self.assertTrue(self.app.clock.active(cover, "alpha"))
+        self.assertTrue(self.app.clock.active(cover, "drill"))      # (v1.2.16: going from the click on; the
+        self.assertEqual(cover._style, "slide")                     # new page drawn in its first frame)
         self.assertEqual(nw._page_move, self.app.px(12))            # forward: in from the right
         self.settle()
         self.assertIsNone(nw._page_cover)
@@ -329,19 +329,17 @@ class PageChangeTest(FeedbackCase):
         self.settle()
         self.assertTrue(nw.home.winfo_ismapped())
 
-    def test_one_picture_and_the_new_page_live_under_it(self):    # (review: the second picture was unpainted)
-        import shots
+    def test_new_page_photographed_once_drawn_and_live_under_it(self):   # (review: an unpainted second picture)
         import tkinter as tk
-        nw, taken = self.nw, []
-        real_capture = shots.capture
-        with patched(shots, "capture", lambda win, **kw: (taken.append(1), real_capture(win, **kw))[1]):
-            nw._show_view("list")
-        self.assertEqual(len(taken), 1)                             # the old page only
+        from PIL import ImageChops
+        nw = self.nw
+        nw._show_view("list")
         cover = nw._page_cover
-        self.assertIsInstance(cover, tk.Toplevel)                   # over the note, not in it
+        self.assertIsInstance(cover, tk.Toplevel)                   # (a solid note: over it, not in it)
         self.assertEqual(nw.list_view.frame.winfo_manager(), "pack")   # the new page is live under it
-        pump(self.app, lambda: self.app.clock.active(cover, "alpha"), timeout=0.3)
-        self.assertTrue(self.app.clock.active(cover, "alpha"))      # the old page fades away (once drawn)
+        pump(self.app, lambda: cover._after is not None, timeout=0.3)
+        self.assertIsNotNone(cover._after)                          # (its picture: taken once it was drawn,
+        self.assertIsNotNone(ImageChops.difference(cover._after, cover._before).getbbox())   # not the old one)
         self.settle()
         self.assertIsNone(nw._page_cover)
         self.assertFalse(cover.winfo_exists())
@@ -447,7 +445,7 @@ class MinorFixesTest(FeedbackCase):
         with patched(winapi, "clip_box", clip):
             nw._show_view("list")
         cover = nw._page_cover
-        img, box = cover._old, cover._box                  # (the page's picture, its box in the window)
+        img, box = cover._before, cover._box               # (the page's picture, its box in the window)
         wx, wy = nw.win.winfo_rootx(), nw.win.winfo_rooty()
         x0, y0 = old[0] - wx - box[0], old[1] - wy - box[1]
         bg = img.getpixel((max(0, x0 - 1), max(0, y0 - 1))) if x0 > 0 and y0 > 0 else None

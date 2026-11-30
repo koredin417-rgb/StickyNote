@@ -571,6 +571,28 @@ class Review2Test(Case):
             diff = ImageStat.Stat(ImageChops.difference(last.convert("L"), live.convert("L"))).mean[0]
             self.assertLess(diff, 0.5, (hover, diff))
 
+    def test_warming_never_holds_the_app_long(self):
+        """v1.2.16 (traced: the picture of the text at the other width, made ahead, laid out 19 copies of
+        the text in one go, 94-122 ms in which a click waited): one copy at a time, each in a quiet
+        moment of its own, and the result is the same pictures."""
+        import time as _t
+        nw = self.nw
+        nw.body.insert("1.0", chr(10).join("line %d: " % i + "word " * 12 for i in range(40)))
+        self.settle()
+        self.rail._wrap_pics = None
+        t0 = _t.perf_counter()
+        self.rail._warm_wrap()
+        longest = _t.perf_counter() - t0
+        end = _t.perf_counter() + 4
+        while _t.perf_counter() < end and getattr(self.rail, "_wrap_pics", None) is None:
+            a = _t.perf_counter()
+            self.app.root.dooneevent(2)
+            longest = max(longest, _t.perf_counter() - a)
+        self.assertIsNotNone(self.rail._wrap_pics)
+        self.assertLess(longest * 1000, 30)
+        key, pics = self.rail._wrap_pics
+        self.assertGreater(len(pics), 5)                    # (a picture every few px, as before)
+
     def test_a_wrong_text_picture_is_never_blended(self):
         """v1.2.13 (the user's screenshot: a second rail beside the first): a picture made ahead that is
         not of the text (here: the whole note, its rail at the left) is turned down."""

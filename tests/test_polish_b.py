@@ -517,22 +517,24 @@ class AnimationCollisionTest(Case):
         self.settle(0.6)
 
     def test_the_grow_card_goes_with_the_covers(self):
+        # (v1.2.16: the card is taken over by the drill into Settings at the click; ending the covers
+        # ends that drill, its window gone)
         nw = self.nw
         nw.set_size(self.app.px(260), self.app.px(220))
         self.settle()
         nw.show_settings()
-        if getattr(nw, "_grow_top", None) is None:
-            self.skipTest("no grow card here")
-        card = nw._grow_top
+        cover = getattr(nw, "_page_cover", None)
+        self.assertIsNotNone(cover)
         nw.end_covers()
-        self.assertIsNone(nw._grow_top)
-        self.assertFalse(card.winfo_exists())
+        self.assertIsNone(nw._page_cover)
+        self.assertIsNone(getattr(nw, "_grow_top", None))
+        self.assertFalse(cover.winfo_exists())
         self.settle(0.6)
 
-    def test_see_through_grow_card_never_flashes_solid(self):
+    def test_see_through_grow_never_flashes_solid_nor_hides(self):
         # (v1.2.12, the user: Settings on a see-through note flashed it solid: the card over it was
-        # opaque) the card is as see-through as the note, the note hidden under it, then they cross:
-        # at no frame is either above the note's own alpha, and the note ends at it again
+        # opaque. v1.2.16: no card window over a hidden note any more, the drill in the note's own
+        # window) the note is never above its own alpha, nor hidden under anything, and ends at it
         nw = self.nw
         nw.set_transparency(50)
         nw.set_size(self.app.px(260), self.app.px(220))
@@ -540,26 +542,20 @@ class AnimationCollisionTest(Case):
         a = nw.pad.alpha
         self.assertLess(a, 0.9)
         seen = []
-
         nw.show_settings()
-        card = getattr(nw, "_grow_top", None)
-        if card is None:
-            self.skipTest("no grow card here")
+        cover = nw._page_cover
+        self.assertIsNotNone(cover)
+        self.assertIs(cover.winfo_toplevel(), nw.win)                # (in the note: no second window)
         end = time.perf_counter() + 1.0
         while time.perf_counter() < end:
-            try:
-                ca = float(card.attributes("-alpha")) if card.winfo_exists() else 0.0
-            except Exception:
-                ca = 0.0
             na = float(nw.win.attributes("-alpha"))
-            seen.append((ca, na))
-            self.assertLessEqual(ca, a + 0.01, seen[-5:])           # the card: never solid
-            self.assertLessEqual(na, a + 0.01, seen[-5:])
+            seen.append(na)
+            self.assertLessEqual(na, a + 0.01, seen[-5:])            # never solid
+            self.assertGreaterEqual(na, a - 3 / 255, seen[-5:])      # never hidden
             self.app.root.update()
             time.sleep(0.005)
-        self.assertFalse(card.winfo_exists())
+        self.assertIsNone(nw._page_cover)
         self.assertAlmostEqual(float(nw.win.attributes("-alpha")), a, places=2)    # the note as it was
-        self.assertTrue(any(ca > 0.05 and na < 0.05 for ca, na in seen))           # (it did stand in)
 
     def test_resting_on_the_gear_makes_settings_ahead(self):
         # (v1.2.12, the user: note -> Settings not smooth) made at the click, Settings' page ran ~100 ms
@@ -637,36 +633,21 @@ class AnimationCollisionTest(Case):
         self.assertGreater(lb.yview()[0], top)
         self.assertEqual(page.yview()[0], page_top)
 
-    def test_settings_picture_is_shared_by_notes_alike(self):
-        # (v1.2.13) the picture of Settings that stands in while a note grows is the app's: a second
-        # note of the same colour and size shows it at its own first opening (no blank card)
-        import inspect
-        import ui_note
+    def test_growing_card_is_the_note_not_a_kept_settings_picture(self):
+        # (v1.2.16) the card a small note grows under is the note's own picture, and Settings drills in
+        # from it (a kept picture of Settings drilled into Settings only pulsed); no Settings picture is
+        # kept for it any more (one a colour and size, ~0.5 MB each)
         a = self.nw
         a.set_size(self.app.px(260), self.app.px(220))
         self.settle()
         a.show_settings()
-        if getattr(a, "_grow_top", None) is None:
+        cover = a._page_cover
+        if cover is None:
             self.skipTest("no grow card here")
-        pump(self.app, lambda: ui_note._settings_pics(self.app), timeout=2.0)
-        self.assertTrue(ui_note._settings_pics(self.app))         # kept, once it showed still
-        a.show_home()
+        self.assertEqual(getattr(cover, "_kind", None), "drill")
+        self.assertFalse(hasattr(self.app, "_settings_pics"))
         self.settle(0.6)
-        b = self.app.new_window(a)
-        b.set_size(self.app.px(260), self.app.px(220))
-        self.settle(0.6)
-        self.assertIsNone(b._settings_view)
-        taken = []
-        real = self.app.shots.fresh
-        def fresh(nw, *args, **kw):
-            if any(f.function == "_grow_cover" for f in inspect.stack()[1:4]):
-                taken.append(nw)
-            return real(nw, *args, **kw)
-        with patched(self.app.shots, "fresh", fresh):
-            b.show_settings()
-        self.assertIsNotNone(b._grow_top)
-        self.assertEqual(taken, [])                               # its card: the kept picture of Settings
-        self.settle(0.6)
+        self.assertEqual(a.view, "settings")
 
     def test_stopping_show_stops_the_fade(self):
         import tkinter as tk

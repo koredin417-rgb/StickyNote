@@ -1784,11 +1784,7 @@ class SettingsView(SettingsPages):
             c = self.nw.colors
             prefs = self.app.prefs
             k = self._card_colors()
-            well = self._well(c, k)
-            for buttons, now in ((self.lang_buttons, texts.language()),
-                                 (self.__dict__.get("cursor_buttons", {}), prefs.cursor_color),   # (theme page)
-                                 (self.bin_buttons, prefs.bin_days), (self.motion_buttons, self.app.clock.mode)):
-                self._paint_choices(buttons, now, well)
+            self._sync_choices(c, k)
             self.pin_step.set(prefs.pin_limit)
             accent = readable(self.frame, accent_color(self.frame, self.nw.note.color, k.rest),
                               k.rest, MARK_CONTRAST)    # on: the note's own colour, deep (v1.2.7, the user's
@@ -1804,6 +1800,15 @@ class SettingsView(SettingsPages):
             self.frame.after_idle(self.list.layout)      # (a bold choice is wider: it may not fit now)
         finally:
             self._syncing = False
+
+    def _sync_choices(self, c, k):
+        """The chosen one of each row of choices marked (language, cursor, bin, animations)."""
+        prefs = self.app.prefs
+        well = self._well(c, k)
+        for buttons, now in ((self.lang_buttons, texts.language()),
+                             (self.__dict__.get("cursor_buttons", {}), prefs.cursor_color),   # (theme page)
+                             (self.bin_buttons, prefs.bin_days), (self.motion_buttons, self.app.clock.mode)):
+            self._paint_choices(buttons, now, well)
 
     def recolor(self, c):
         self.frame.configure(bg=c.bg)

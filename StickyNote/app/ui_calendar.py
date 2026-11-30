@@ -1121,7 +1121,7 @@ class CalendarPopup:
         snap = None
         if shown and not getattr(self, "_closing", False) and self.app.clock.mode != "off":
             try:
-                snap = winapi.snapshot(top)
+                snap = winapi.snapshot(top, drawn=True)     # (its own drawing: ~1 ms, PrintWindow ~10)
             except Exception:               # (no picture: the plain switch)
                 snap = None
         if not snap:

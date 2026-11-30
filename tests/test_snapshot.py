@@ -59,6 +59,15 @@ class SnapshotTest(unittest.TestCase):
             winapi.snapshot(self.top, drawn=True)                # is up to ~25, then flat (measured, v1.2.14)
         self.assertLess(winapi.gui_handles()[0] - before, 30)
 
+    def test_pictures_are_the_windows_own_drawing_by_default(self):
+        """(v1.2.16, measured on the user's screen: the same picture as PrintWindow, solid or see-through,
+        half covered or not, in ~1 ms against 10-16) shots.capture copies the window's own drawing."""
+        import shots
+        from _support import Spy, patched
+        with patched(winapi, "snapshot", Spy(wraps=winapi.snapshot)) as spy:
+            shots.capture(self.top)
+        self.assertEqual([kw.get("drawn") for _a, kw in spy.calls], [True])
+
 
 if __name__ == "__main__":
     unittest.main()
