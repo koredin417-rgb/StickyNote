@@ -40,6 +40,12 @@ that failed first).
 - **A docked calendar changing sides** while it still glides no longer sweeps across its note.
 - **A calendar day clicked while its note is minimized and folded** shows the note unfolded at that
   day (it came back folded, the day's list out of sight).
+- **A note folding or unfolding while it glides** (the note above it folded too, and the column
+  closed up) no longer jumps back to where it was, frame after frame and as it ends: the fold takes
+  its spot from the glide.
+- The rail's pictures of the text, made ahead for its slide, are taken once the text is laid out at
+  each width (taken at once, a busy app could take one a little scrolled, and the slide's last frame
+  then differed from the note).
 - Closing the calendar during a month's slide shows no error.
 - A closed note's border settings are forgotten (a new window given its handle could show Windows'
   default border).
