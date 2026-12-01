@@ -6,7 +6,14 @@
 - **The memo list opens sooner the first time.** It is made ahead, unseen, once the app has been quiet
   a few seconds (as Settings is): its first opening from a memo took 69 ms to its first frame, now
   55 ms; later ones stay ~18 ms. (What is left the first time is Windows making the list's own
-  windows as they first show.)
+  windows as they first show.) It is also laid out and shown once out of sight then, so the first
+  click costs about what a later one does: with the rail showing, as when you click, 42 → 34 ms
+  (later clicks 28-30).
+- **A rail button shows pressed the moment it is pressed.** It showed nothing until the release
+  (a click is held ~100 ms). Pressing the list or Settings button also starts making its page, and
+  the release shows it; let go off the button and nothing happens, as before.
+- **Resting the pointer on the list button or the bin link makes that page ahead**, as resting on
+  the gear already did for Settings.
 
 ### Looked into, nothing to fix
 - The new note's "139 ms hitch" in the benchmarks is the pause between its opening blink and the
