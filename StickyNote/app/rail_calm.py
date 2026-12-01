@@ -475,7 +475,10 @@ class CalmRail:
             i = len(pics)
             try:
                 top.tk.call("place", path, "-x", 0, "-y", 0, "-width", widths[i], "-height", h)
-                top.tk.call(path, "yview", key[7])
+                top.update_idletasks()
+                top.tk.call(path, "sync")       # (its line heights at this width now: Tk updates them on a
+                top.tk.call(path, "yview", key[7])  # timer, which idle tasks do not run; taken at once,
+                                                    # a busy app scrolled it a little off, v1.2.26)
                 top.update_idletasks()
                 winapi.paint_now(top)
                 img = capture(top, drawn=True)          # (its own drawing: ~4x quicker than PrintWindow)

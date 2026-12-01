@@ -1465,14 +1465,25 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
         """The date row's height: with the window's edge, a folded note is DATE_ROW_H tall."""
         return self.app.px(DATE_ROW_H) - 2 * self.edge
 
+    def _roll_xy(self):
+        """Where the rolling window's top-left goes: its pad's, or, while a plan glides it, where the glide
+        has it (the glide writes the pad only as it lands: v1.2.26, the roll put it back each frame)."""
+        p = self.pad
+        if self.app.motion.drives(p.id):
+            b = self.app.clock.box_now(self.win)
+            if b is not None:
+                return b[0], b[1]
+        return p.x, p.y
+
     def _roll_geometry(self, h, dy=0):
         p = self.pad
+        x, y = self._roll_xy()
         cover = getattr(self, "_rolling_cover", None)
         if cover is not None and winapi.clip_height(self.win, p.width, round(h)):
             # rolling with its picture: the window stays as big as the picture, its region shows the
             # top h px (the region first, so the window never shows more than h, even as it grows);
             # ``dy`` slides it down (minimize: as it rolls, B5)
-            geo = f"{p.width}x{cover.full_h}+{p.x}+{p.y + round(dy)}"
+            geo = f"{p.width}x{cover.full_h}+{x}+{y + round(dy)}"
             if getattr(self, "_roll_geo", None) != geo:
                 self._roll_geo = geo
                 self.win.geometry(geo)
@@ -1480,7 +1491,7 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
         if getattr(self, "_roll_geo", None) is not None:
             winapi.clip_height(self.win)
             self._roll_geo = None
-        self.win.geometry(f"{p.width}x{round(h)}+{p.x}+{p.y + round(dy)}")
+        self.win.geometry(f"{p.width}x{round(h)}+{x}+{y + round(dy)}")
 
     def _shot(self):
         """A picture of the whole note as it shows now (taken now: shots.fresh), or None."""
@@ -1512,8 +1523,8 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             return
         self._rolling_cover = None
         if height is not None:
-            p = self.pad
-            self._size_now(p.x, p.y, p.width, round(height))
+            x, y = self._roll_xy()
+            self._size_now(x, y, self.pad.width, round(height))
         if getattr(self, "_roll_geo", None) is not None:
             winapi.clip_height(self.win)
             self._roll_geo = None
