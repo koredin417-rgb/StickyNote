@@ -307,7 +307,7 @@ class NoteWindow:
         self.btn_more.pack(side="bottom", pady=(0, px(RAIL_PAD)))
         self.btn_settings = rail_button(GLYPH["gear"], self.show_settings, tr("tip_settings"), master=rail)
         self.btn_settings.pack(side="bottom")
-        self.btn_settings.badge = bool(getattr(app, "update_waiting", None))    # (a newer version: v1.2.19)
+        self.btn_settings.badge = bool(getattr(app, "update_dot", False))   # (a newer version, not now: v1.2.21)
         self.update_card = None             # its popup beside the gear (update_card.py)
         self.btn_settings.bind("<Enter>", lambda e: self._later(          # (resting on it: Settings made now,
             "prefetch_settings", SETTINGS_PREFETCH_MS, self._prefetch_settings), add="+")    # not at the click)

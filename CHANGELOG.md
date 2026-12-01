@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.21 — 2026-12-01
+
+### Changed
+- **A newer version asks "Update now?"** in its popup beside the Settings button, with Update and
+  Later. Update installs at once, no page opened, and the popup shows how it goes (downloading,
+  installing, or what went wrong, with Update again). Later (or ×) closes it, and the red dot on
+  the Settings button reminds until the update is in; no dot while the popup asks.
+
+### Fixed
+- **A calendar goes back to its own side.** A note made wide put its calendar below (no room on
+  the right or the left), and it stayed below once the note was small again. It keeps the side it
+  was put on, and comes back to it as soon as there is room; locked beside the note's other side,
+  that side is its own.
+- **Update now / Not now above the release notes** on the Update page: long notes pushed them
+  down out of reach.
+
 ## 1.2.20 — 2026-12-01
 
 ### Fixed

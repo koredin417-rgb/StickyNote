@@ -1,6 +1,8 @@
-"""A newer version is out (v1.2.19, the user's ask): a small card beside the note's Settings (gear) button,
-once per version. It says which version, and its button opens Settings > Update. It never takes the keys
-(it comes on its own, maybe while the user types), and it follows the note when the note moves."""
+"""A newer version is out: a small card beside the note's Settings (gear) button, once per version. It asks
+"Update now?" (v1.2.21, the user's ask): Update installs at once, no page opened, and the card says how it
+goes (downloading, installing, or what went wrong, with Update again); Later (or x) closes it and puts the
+red dot on the gear until the update is in. It never takes the keys (it comes on its own, maybe while
+the user types), and it follows the note when the note moves."""
 from __future__ import annotations
 
 import tkinter as tk
@@ -17,6 +19,7 @@ class UpdateCard:
     def __init__(self, nw, new_version: str):
         self.nw, self.app = nw, nw.app
         px, c = self.app.px, self.app.theme_colors()      # (the main theme colour, as the menus)
+        self.colors = c
         top = self.top = tk.Toplevel(nw.win)
         top.withdraw()
         top.overrideredirect(True)
@@ -25,21 +28,23 @@ class UpdateCard:
         body.pack(fill="both", expand=True, padx=1, pady=1)
         head = tk.Frame(body, bg=c.bg, bd=0)
         head.pack(fill="x", padx=(px(12), px(4)), pady=(px(8), 0))
-        self.close_button = IconButton(head, self.app, GLYPH["close"], self.close, tr("upd_card_close"),
+        self.close_button = IconButton(head, self.app, GLYPH["close"], self.later, tr("upd_card_close"),
                                        width=22, height=22, box=10)
         self.close_button.recolor(c)
         self.close_button.pack(side="right", anchor="n")
         self.title = tk.Label(head, text=tr("upd_card_title", v=new_version), bg=c.bg, fg=c.fg, anchor="w",
                               justify="left", font=ui_font(10, True), wraplength=px(CARD_W - 50))
         self.title.pack(side="left", fill="x", expand=True)
-        self.words = tk.Label(body, text=tr("upd_card_words", v=version.VERSION), bg=c.bg, fg=c.muted_text,
+        self.words = tk.Label(body, text=tr("upd_card_ask", v=version.VERSION), bg=c.bg, fg=c.muted_text,
                               anchor="w", justify="left", font=(UI_FONT, 9), wraplength=px(CARD_W - 24))
         self.words.pack(fill="x", padx=px(12), pady=(px(2), px(8)))
-        row = tk.Frame(body, bg=c.bg, bd=0)
-        row.pack(fill="x", padx=px(12), pady=(0, px(10)))
-        self.go = FlatButton(row, tr("upd_card_go"), self._go)
-        self.go.recolor(c)
-        self.go.pack(side="left")
+        self.buttons = tk.Frame(body, bg=c.bg, bd=0)
+        self.buttons.pack(fill="x", padx=px(12), pady=(0, px(10)))
+        self.update_button = FlatButton(self.buttons, tr("upd_card_update"), self.update)
+        self.later_button = FlatButton(self.buttons, tr("upd_later"), self.later)
+        for b in (self.update_button, self.later_button):
+            b.recolor(c)
+            b.pack(side="left", padx=(0, px(6)))
         top.update_idletasks()
         self.w, self.h = max(px(CARD_W), top.winfo_reqwidth()), top.winfo_reqheight()
         x, y = self._spot()
@@ -73,18 +78,57 @@ class UpdateCard:
         if self.top is None:
             return
         try:
+            self.top.update_idletasks()     # (its words may have grown: a longer error)
+            self.h = self.top.winfo_reqheight()
             x, y = self._spot()
-            self.top.geometry(f"+{x}+{y}")
+            self.top.geometry(f"{self.w}x{self.h}+{x}+{y}")
         except tk.TclError:
             pass
 
-    def _go(self):
+    def update(self):
+        """Update: installs at once (the installer closes the app and opens the new version). A copy that
+        cannot update itself (run from the repo or an unzipped folder) opens the Update page, which
+        says so."""
+        u = self.app.updater
+        if not u.can_install:
+            self.close()
+            self.nw.show_update()
+            return
+        if self._sync not in u.listeners:
+            u.listeners.append(self._sync)
+        self.app.update_install()
+        self._sync()
+
+    def _sync(self):
+        """How the install goes: downloading n %, installing, or what went wrong (Update again)."""
+        if self.top is None:
+            return
+        u = self.app.updater
+        text = {"downloading": lambda: tr("upd_downloading", pct=round(u.progress * 100)),
+                "installing": lambda: tr("upd_installing"),
+                "error": lambda: tr(u.error, e=u.error_detail) if u.error else ""}.get(u.state, lambda: None)()
+        if text is None:
+            return
+        busy = u.state in ("downloading", "installing")
+        self.words.configure(text=text, fg=self.colors.danger if u.state == "error" else self.colors.muted_text)
+        if busy and self.buttons.winfo_manager():
+            self.buttons.pack_forget()
+        elif not busy and not self.buttons.winfo_manager():
+            self.buttons.pack(fill="x", padx=self.app.px(12), pady=(0, self.app.px(10)))
+        self._follow()
+
+    def later(self):
+        """Later (or x): it goes, and the gear's red dot reminds until the update is in."""
         self.close()
-        self.nw.show_update()
+        self.app.update_later()
 
     def close(self):
         top, self.top = self.top, None
         if self.nw.update_card is self:
             self.nw.update_card = None
+        try:
+            self.app.updater.listeners.remove(self._sync)
+        except ValueError:
+            pass
         if top is not None:
             menu_out(top)
