@@ -132,6 +132,21 @@ class SettingsMixin:
         self.refresh_lists()
         self.request_save()
 
+    def calendar_colors(self, nw) -> Colors:
+        """The colours of ``nw``'s calendar: its memo's ("Calendar in its memo's colour", v1.2.18), else
+        the main theme colour."""
+        return nw.colors if self.prefs.calendar_memo_color else self.theme_colors()
+
+    def set_calendar_memo_color(self, on):
+        """Settings > main theme colour: every calendar in its memo's colour (``on``) or the theme's."""
+        self.prefs.calendar_memo_color = bool(on)
+        for w in self.windows.values():
+            if w.calendar:
+                w.calendar.recolor(self.calendar_colors(w))
+            if w.view == "settings":
+                w.settings_view.sync()
+        self.request_save()
+
     def set_theme_color(self, color):
         """Main theme color for every note: their calendars, and the text cursor."""
         self.prefs.theme_color = color.upper()

@@ -388,7 +388,7 @@ class CalendarPopup:
         self._rows = 6
         self._show_state()
 
-        self.recolor(self.app.theme_colors())   # the main theme color (Settings), not the memo's
+        self.recolor(self.app.calendar_colors(self.nw))    # the main theme color (Settings), or its memo's
         self._sizes()                       # now that the top bar exists: the days fill its width
         self.detail_text.configure(wraplength=self.cell_w * 7)
         self.draw()

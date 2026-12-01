@@ -108,7 +108,7 @@ class _Pages(dict):
 class SettingsPages:
     # the widgets a page owns: asked for by name, the page is made (older callers and tests)
     PAGE_ATTRS = {
-        "alpha": "set_transparency", "alpha_box": "set_transparency",
+        "alpha": "set_transparency", "alpha_box": "set_transparency", "calendar_switch": "set_theme_color",
         "font_picker": "set_font", "size_box": "set_font",
         "date_rows": "set_date_format", "snap_buttons": "set_snap", "snap_unit": "set_snap",
         "min_rows": "set_minimize", "folder_path": "set_folder", "key_rows": "set_keys",
@@ -445,6 +445,13 @@ class SettingsPages:
             parts = (today, caret)
             cur = self._card(p, tr("set_cursor"))      # (v1.2.6: its own row in the list before)
             self._choice_seg(cur, "set_cursor").pack(anchor="w")
+            from ui_views import Switch
+            cal = self._card(p, tr("calendar"))        # calendars in their memo's colour (v1.2.18)
+            row = self._on_card(tk.Frame(cal, bd=0))
+            row.pack(fill="x")
+            self.calendar_switch = Switch(row, self.app, self.app.set_calendar_memo_color)
+            self.calendar_switch.pack(side="right")
+            self._card_text(row, tr("calendar_memo_color"), wrap=True).pack(side="left", fill="x", expand=True)
         else:                               # a small note in that colour
             note = tk.Frame(prev, bd=0, highlightthickness=1)
             note.pack(fill="x")
@@ -468,6 +475,7 @@ class SettingsPages:
             if which == "theme":
                 today, caret = parts
                 k = self._card_colors()
+                self.paint_switch(self.calendar_switch, self.app.prefs.calendar_memo_color)
                 self._paint_choices(self.cursor_buttons, self.app.prefs.cursor_color, self._well(self.nw.colors, k))
                 today._photo = dot_photo(self.app, color, readable(self.frame, Colors.of(today, color, solid=True).border,
                                                                    k.rest, MARK_CONTRAST), px(18), 1)
@@ -605,6 +613,14 @@ class SettingsPages:
             box.recolor(c)
             check.set(check.on, readable(self.frame, c.fg, k.rest, TEXT_CONTRAST), k.rest)
         return recolor
+
+    def paint_switch(self, switch, on):
+        """A Switch on a page's card, as the list paints its own (on: the note's colour, deep)."""
+        k = self._card_colors()
+        accent = readable(self.frame, accent_color(self.frame, self.nw.note.color, k.rest), k.rest, MARK_CONTRAST)
+        knob = "#FFFFFF" if contrast(self.frame, accent, "#FFFFFF") >= MARK_CONTRAST else "#202020"
+        off = readable(self.frame, self.nw.colors.muted, k.rest, MARK_CONTRAST)
+        switch.set(on, ink=accent if on else off, pale=knob if on else k.rest, bg=k.rest)
 
     def sync_alpha(self):
         """Every transparency slider, number and "Apply to all notes" on this Settings' pages as they

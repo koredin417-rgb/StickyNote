@@ -2947,7 +2947,7 @@ class NoteWindow:
         self.win.attributes("-topmost", p.pinned)
         self.btn_pin.set_active(p.pinned)       # (icons C: on, it sits on its chip)
         if self.calendar:
-            self.calendar.recolor(self.app.theme_colors())
+            self.calendar.recolor(self.app.calendar_colors(self))
             self.calendar.apply_alpha()
             self.calendar.top.attributes("-topmost", p.pinned)
         self.bump_look()

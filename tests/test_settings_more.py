@@ -133,5 +133,56 @@ class TransparencyTest(Case):
         self.assertEqual(o.pad.transparency, self.nw.pad.transparency)
 
 
+
+class CalendarColourTest(Case):
+    """"Calendar in its memo's colour" (Settings > main theme colour): off, the calendar is in the
+    main theme colour (as before); on, in its own note's colours, and a new memo colour repaints it."""
+
+    def setUp(self):
+        super().setUp()
+        self.app.set_theme_color("#CFE6FF")
+        self.nw.set_color("#FFD6E7")
+        self.nw.make_calendar()
+        self.settle()
+        self.cal = self.nw.calendar
+
+    def switch_on_page(self):
+        sv = self.page("set_theme_color")
+        return sv, sv.calendar_switch
+
+    def test_off_the_calendar_is_in_the_theme_colour(self):
+        self.assertFalse(self.app.prefs.calendar_memo_color)
+        self.assertEqual(self.cal.colors.bg, self.app.theme_colors().bg)
+
+    def test_switched_on_it_takes_its_memo_colour(self):
+        sv, switch = self.switch_on_page()
+        self.assertFalse(switch.on)
+        self.click(switch)
+        self.assertTrue(self.app.prefs.calendar_memo_color)
+        self.assertTrue(switch.on)
+        self.assertEqual(self.cal.colors.bg, self.nw.colors.bg)
+        self.assertNotEqual(self.cal.colors.bg, self.app.theme_colors().bg)
+        self.assertEqual(self.cal.grid.cget("bg"), self.nw.colors.bg)
+
+    def test_a_new_memo_colour_repaints_it(self):
+        sv, switch = self.switch_on_page()
+        self.click(switch)
+        self.nw.set_color("#D7F5D0")
+        self.settle(0.1)
+        self.assertEqual(self.cal.colors.bg, self.nw.colors.bg)
+
+    def test_switched_off_back_to_the_theme_colour(self):
+        sv, switch = self.switch_on_page()
+        self.click(switch)
+        self.click(switch)
+        self.assertFalse(self.app.prefs.calendar_memo_color)
+        self.assertEqual(self.cal.colors.bg, self.app.theme_colors().bg)
+
+    def test_only_true_is_on_in_the_file(self):
+        from store import Prefs
+        self.assertFalse(Prefs.from_dict({"calendar_memo_color": "yes"}).calendar_memo_color)
+        self.assertTrue(Prefs.from_dict({"calendar_memo_color": True}).calendar_memo_color)
+
+
 if __name__ == "__main__":
     unittest.main()

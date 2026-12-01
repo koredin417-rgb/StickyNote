@@ -573,6 +573,7 @@ class Prefs(_Tracked):
     snap_gap: int | None = 8        # dragged notes snap to each other with this gap (SNAP_GAPS); None = off
     transparency: int | None = None     # percent 0..90, the same for every note; None = take the first window's
     transparency_all: bool = True   # the transparency is every note's (else each window keeps its own, v1.2.18)
+    calendar_memo_color: bool = False   # calendars in their memo's colour (else the main theme colour, v1.2.18)
     theme_color: str | None = None  # main theme (#RRGGBB): the calendar's colors, the text cursor; None = not chosen yet
     list_sort: str = "date"         # the list's memos (not the pinned ones): one of LIST_SORTS
     list_collapsed: list[str] = field(default_factory=list)    # list sections folded shut: "pinned", "others"
@@ -608,6 +609,7 @@ class Prefs(_Tracked):
         self.last_setup = self.last_setup if _is_key(self.last_setup) else None
         self.links_migrated = _flag(self.links_migrated)
         self.transparency_all = _flag(self.transparency_all)
+        self.calendar_memo_color = _flag(self.calendar_memo_color)
         size = _ints(self.note_size, 2, -PX_MAX, PX_MAX)
         self.note_size = [max(100, size[0]), max(80, size[1])] if size else None
         for name in ("default_color", "theme_color"):

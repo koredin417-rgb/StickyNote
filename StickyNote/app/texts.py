@@ -433,6 +433,8 @@ TEXTS = {
     "auto_full": ("화면에 다 들어가지 않아요 · 노트를 접거나 닫아 보세요", "They do not all fit · fold up or close some notes"),
     "today": ("오늘", "Today"),
     "set_cursor": ("글 커서 색", "Text cursor color"),
+    "calendar": ("캘린더", "Calendar"),
+    "calendar_memo_color": ("캘린더에 메모 색 쓰기", "Calendar in its memo's colour"),
     "cursor_opposite": ("테마 보색", "Theme's opposite"),
     "cursor_text": ("글자색", "Text color"),
     "set_bin_days": ("휴지통 보관 기간", "Keep memos in the bin for"),
