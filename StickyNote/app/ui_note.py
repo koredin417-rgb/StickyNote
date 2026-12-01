@@ -415,6 +415,7 @@ class NoteWindow:
                                    padx=px(8), pady=px(4))
         self.toast_text.pack(side="left")
         self._undo_action = None
+        self._made = None                   # (memo, its undo): made just now here, Ctrl+Z takes it back
         self.undo_button = FlatButton(self.toast_box, "", self._toast_undo)       # an undo icon
         self.undo_button.configure(padx=px(7))
         self.undo_button.pack(side="left", padx=(0, px(4)))
@@ -442,6 +443,9 @@ class NoteWindow:
         self.body.bind("<BackSpace>", self.backspace)
         self._key_binds: list = []          # (widget, sequence) bound for the keys of shortcuts.ACTIONS
         self.bind_keys()                    # (bold ... reopen: the keys the user chose, v1.2.18)
+        self.body.bind("<Control-z>", self._ctrl_z)
+        self.body.bind("<Control-Lock-Z>", lambda e: self._ctrl_z(e) or (self.body.event_generate("<<Undo>>"),
+                                                                          "break")[1])
         for w in (self.body, self.header_entry):     # Caps Lock: copy, cut and select all as without it
             for k, virtual in (("C", "<<Copy>>"), ("X", "<<Cut>>"), ("A", "<<SelectAll>>")):
                 w.bind(f"<Control-Lock-{k}>", lambda e, w=w, v=virtual: (w.event_generate(v), "break")[1])
@@ -1544,6 +1548,7 @@ class NoteWindow:
 
     # ---- memos -------------------------------------------------------------------
     def _load_note(self, note: Note):
+        self._made = None                   # (another memo: none just made here)
         self._loading = True
         if self._dot_state != "failed":         # (phase 10 K: another memo, no dot of the last one's)
             self._dot_due, self._dot_state = False, None
@@ -1790,16 +1795,74 @@ class NoteWindow:
         """Keep the current memo in the list and start a blank one in this window."""
         self.sync_from_widgets()
         if self.note.is_empty:          # nothing to keep: reuse the blank memo
+            note, day, end = self.note, self.note.date, self.note.end_date
             if self.note.end_date:      # (a period it was made for is not this one's)
                 self.note.end_date = None
             if date and date != self.note.date:
                 self.note.date = date
                 self._touch()
+            if (day, end) != (note.date, note.end_date):
+                self.offer_unmake(note, lambda: self._day_back(note, day, end))
             self.show_home()
             return self.note
+        before = self.note
         note = self.app.blank_note(self.note, date=date)
         self.open_note(note)
+        self.offer_unmake(note, lambda: self._unmake(note, before))
         return note
+
+    def offer_unmake(self, note, undo, text=None):
+        """``note`` was just made here: Ctrl+Z in it, before anything is typed, runs ``undo`` (v1.2.18);
+        with ``text`` the bottom bar offers the same Undo. Either one, once."""
+        def run():
+            if self._made is not None and self._made[0] is note:
+                self._made = None
+            undo()
+        self._made = (note, run)
+        if text:
+            self.show_undo_action(text, run)
+
+    def _ctrl_z(self, _event=None):
+        """Ctrl+Z in the text: a memo just made, nothing typed in it yet, is taken back; else the
+        text's own undo."""
+        made = self._made
+        if made is None or made[0] is not self.note:
+            return None
+        self.sync_from_widgets()
+        n = self.note                       # (nothing written: a period's days are not its words)
+        written = any(t.strip() for t in n.texts) or n.header.strip() or n.images or n.all_inline
+        if written or self.body.edit("canundo") or self.body.edit("canredo"):
+            self._made = None               # (typed in: its own undo from now on)
+            return None
+        if self._undo_action is made[1]:
+            self.hide_undo()                # (its Undo in the bar is done)
+        made[1]()
+        return "break"
+
+    def _unmake(self, note, before):
+        """A blank memo made here goes; the memo shown before comes back (or, up in another note now,
+        the latest one no note shows)."""
+        if self.note is not note or not note.is_empty:
+            return
+        app = self.app
+        free = (before is not note and not before.deleted and before.id in app.notes
+                and app.window_for(before.id) is None)
+        back = before if free else app._latest_unshown()
+        if back is None:
+            return
+        self.open_note(back)                # (the blank memo it leaves is forgotten: open_note)
+        if self.calendar:
+            self.calendar.draw()
+
+    def _day_back(self, note, day, end):
+        """A blank memo given a day (or a period) here gets its own back."""
+        if self.note is not note or not note.is_empty:
+            return
+        note.date, note.end_date = day, end
+        self._touch()
+        self.app.refresh_lists()
+        if self.calendar:
+            self.calendar.draw()
 
     # ---- bin -----------------------------------------------------------------------
     def trash_current(self):

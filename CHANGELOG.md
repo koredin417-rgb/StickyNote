@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.2.18 — 2026-12-01
+
+Keys you choose, transparency on the memo colour page, calendars in their memo's colour, and a
+memo made by mistake taken back.
+
+### New
+- **Keys you choose** (Settings > Keys): click a function's name, press the keys and see them,
+  Enter to keep them, Esc to stop. Keys a text box or Windows uses (copy, paste, undo ...) and keys
+  another function has are refused, with the reason. A changed one has **Restore** beside it, and
+  tooltips and menus name the keys in force.
+- **One row a function** on the keys page (bold, italic, underline, strikethrough ... each with its
+  own keys), and the keys go under the names when a small note has no room for both.
+- **Transparency on the memo colour page**, with a check box: apply it to every note, or to this
+  note only.
+- **Calendars in their memo's colour** (Settings > Main theme colour, a switch): off, the main
+  theme colour as before.
+- **A memo made by mistake is taken back:** a period dragged across the calendar's days offers
+  Undo in the bottom bar, and Esc during the drag makes nothing. Ctrl+Z in a memo just made
+  (Ctrl+N, a day's new memo, a period), before anything is typed, takes it back and shows the memo
+  before. Typed in once, Ctrl+Z is the text's own undo; a new note window is never closed by it.
+
 ## 1.2.17 — 2026-12-01
 
 Page changes cost half as much a frame, Settings opens sooner, and making its pages ahead never

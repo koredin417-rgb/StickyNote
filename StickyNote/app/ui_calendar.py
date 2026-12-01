@@ -1776,8 +1776,8 @@ class CalendarPopup:
         nw._touch()
         self.app.refresh_lists()
         nw.body.focus_force()
-        nw.show_undo_action(tr("period_made", span=_span_label(note)),
-                            lambda: self._undo_period(note, before, before_date))
+        nw.offer_unmake(note, lambda: self._undo_period(note, before, before_date),       # (Ctrl+Z too)
+                        tr("period_made", span=_span_label(note)))
         return note
 
     def _undo_period(self, note, before, before_date):
