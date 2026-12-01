@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.2.23 — 2026-12-01
+
+The UI's shared code tidied (the clean-up's second area). Nothing you see changes.
+
+### Code
+- `ui_common.py` (2,800 lines) split by role into a chain of parts: `ui_tokens.py` (constants, text
+  helpers), `ui_color.py`, `ui_pictures.py` (the smooth pictures), `ui_motion.py` (animation,
+  menus in and out, scrolling) and `ui_widgets.py`; `ui_common.py` keeps the text and entry helpers
+  and the menus (500 lines) and passes every name on as before.
+- The 13 picture makers share one cache decorator (`@_kept`) instead of each repeating its steps;
+  every picture checked byte for byte the same.
+- Gone: imports nothing used, a + badge on icon buttons nothing asked for, a menu helper nothing
+  called, a second copy of an easing.
+
 ## 1.2.22 — 2026-12-01
 
 The note window's code tidied (the first area of the clean-up, one area a release).
