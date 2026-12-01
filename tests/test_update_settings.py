@@ -127,6 +127,20 @@ class UpdateSettingsTest(unittest.TestCase):
         self.assertEqual(notes[:12], [f"line {i}" for i in range(12)])
         self.assertEqual(notes[12:], ["…"])
 
+    def test_buttons_above_the_notes(self):
+        """v1.2.21 (the user: long release notes pushed Update now / Not now down out of reach): the
+        buttons first, the notes under them."""
+        nw = self.start()
+        body = json.loads(reply())
+        body["body"] = "\n".join(f"line {i}" for i in range(20))
+        self.get.wraps = lambda url, headers: json.dumps(body).encode()
+        sv = self.open_page(nw)
+        self.check(sv)
+        packed = [w for w in sv.update_box.pack_slaves()]
+        self.assertLess(packed.index(sv.update_buttons), packed.index(sv.update_notes))
+        pump(self.app, timeout=0.2)
+        self.assertLess(sv.update_buttons.winfo_y(), sv.update_notes.winfo_y())
+
     def test_closed_window_drops_its_listener(self):
         first = self.start()
         second = self.app.new_window(from_window=first)

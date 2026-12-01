@@ -1255,12 +1255,12 @@ class SettingsPages:
             lines = release.notes.split("\n") if release.notes else []
             if len(lines) > UPDATE_NOTE_LINES:
                 lines = lines[:UPDATE_NOTE_LINES] + ["…"]
+            if u.can_install:                   # (first: long notes never push them out of reach, v1.2.21)
+                self.update_buttons.pack(anchor="w", pady=(px(4), px(8)))
+            else:                               # (a run from the repo or an unzipped folder)
+                self.update_elsewhere.pack(fill="x", pady=(px(4), px(8)))
             if lines:
                 self.update_notes.configure(text="\n".join(lines))
-                self.update_notes.pack(fill="x", pady=(px(2), 0))
-            if u.can_install:
-                self.update_buttons.pack(anchor="w", pady=(px(8), px(10)))
-            else:                               # (a run from the repo or an unzipped folder)
-                self.update_elsewhere.pack(fill="x", pady=(px(8), px(10)))
+                self.update_notes.pack(fill="x", pady=(0, px(10)))
         busy = u.state in ("checking", "downloading", "installing")     # Check does nothing then
         self.update_check.configure(fg=c.muted if busy else c.fg, cursor="" if busy else "hand2")
