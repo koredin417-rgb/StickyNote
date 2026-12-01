@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.25 — 2026-12-01
+
+The list, bin and Settings views' code tidied (the clean-up's fourth area). Nothing you see changes.
+
+### Code
+- `ui_views.py` (2,100 lines) split by role: the memo cards' colours and lift (`list_cards.py`),
+  Settings' view and its tables (`settings_view.py`) and the bin's view (`bin_view.py`); the list
+  and the memo preview stay (1,170 lines).
+- Gone: Settings' old page slide (the drill replaced it), an unused icon helper, an old table of
+  key rows (the keys page reads shortcuts.py), two unused methods, and unused imports.
+
 ## 1.2.24 — 2026-12-01
 
 ### Fixed
