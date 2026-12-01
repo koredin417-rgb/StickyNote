@@ -956,15 +956,26 @@ class CalendarPopup:
         mw, mh = min(mw, self._most[0]), min(mh, self._most[1])     # and at its most size
         w, h = max(min(b[2] - b[0] + dx, mw), lw), max(min(b[3] - b[1] + event.y_root - y0, mh), lh)
         self._grip_size = (w, h)
-        self.fit_size = (w, h)
-        clock = self.app.clock                  # the size and the redraw: once a display frame
-        clock.move(self.top, b[2] - w if left else b[0], b[1], w, h)
-        clock.request(self._draw_live)
+        self._grip_box = (b[2] - w if left else b[0], b[1], w, h)
+        self.app.clock.request(self._draw_live)     # the size and the redraw: once a display frame
 
     def _draw_live(self):
+        """A frame of the grip's drag: drawn for the new size first, then the window made that size and
+        painted at once, as its grow and shrink do (motion._resize_calendar). Sized a frame before its
+        paint, the part just uncovered showed black (the user, v1.2.24: black boxes while it grew)."""
         self._resize_job = None
-        if self.top.winfo_exists():
-            self.draw()
+        box, self._grip_box = getattr(self, "_grip_box", None), None
+        if box is None or not self.top.winfo_exists():
+            return
+        x, y, w, h = box
+        self.fit_size = (w, h)
+        self.draw()
+        try:
+            self.top.geometry(f"{w}x{h}+{x}+{y}")
+            self.top.update_idletasks()
+        except tk.TclError:
+            return
+        winapi.paint_now(self.top)
 
     def _resize_end(self, _event=None):
         if winapi.painting():               # (let go while a frame paints: after it, not in the middle, v1.2.12)
@@ -974,7 +985,7 @@ class CalendarPopup:
             return
         self._resize = None
         if self.app.clock.take(self._draw_live):    # (let go before the frame: its size first)
-            self.app.clock.flush_moves()
+            self._draw_live()
         size, self._grip_size = self._grip_size, None
         b0 = self._resize_from
         if size is not None and size != (b0[2] - b0[0], b0[3] - b0[1]):
