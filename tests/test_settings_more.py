@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 
 from _support import close_app, make_app, pump
-from ui_common import PopupMenu
+from texts import tr
+from ui_common import CheckBox, PopupMenu, Slider
 
 
 class Case(unittest.TestCase):
@@ -36,10 +37,12 @@ class Case(unittest.TestCase):
         return sv
 
     def slide(self, slider, frac):
-        """A real click on ``slider``'s track at ``frac`` of it (through Tk's queue)."""
+        """A real click on ``slider``'s track at ``frac`` of it (through Tk's queue), pressed and let go
+        (a press alone keeps the pointer: the next click elsewhere would go to the slider)."""
         x0, x1 = slider._span()
         x = round(x0 + frac * (x1 - x0))
         slider.event_generate("<Button-1>", x=x, y=slider.winfo_height() // 2, when="tail")
+        slider.event_generate("<ButtonRelease-1>", x=x, y=slider.winfo_height() // 2, state=0x100, when="tail")
         self.settle(0.1)
 
     def click(self, w):
@@ -48,32 +51,68 @@ class Case(unittest.TestCase):
 
 
 class TransparencyTest(Case):
-    """The memo colour page has the transparency slider; "apply to all notes" (checked) sets every
-    note, unchecked only this one; the Transparency page has the same and they move together."""
+    """v1.2.19 (the user: under the memo colour palette, with a check box; the Settings colour page's
+    card rolled back): the colour dot's palette has the transparency slider and "Apply to all notes"
+    under the colours. Checked, it sets every note; unchecked, only this one. The menu stays open
+    while it is used."""
 
     def other(self):
         o = self.app.new_window(from_window=self.nw)
         self.settle()
         return o
 
-    def test_colour_page_slider_sets_every_note_when_all(self):
+    def palette(self, nw=None):
+        menu = (nw or self.nw).color_menu()
+        self.settle(0.1)
+        return menu
+
+    def test_the_palette_has_the_slider_and_check_under_the_colours(self):
+        self.nw.set_transparency(20)
+        menu = self.palette()
+        self.assertEqual(menu.alpha_slider.value, 20)
+        self.assertIn("20", menu.alpha_value.cget("text"))
+        self.assertTrue(menu.alpha_check.on)
+        self.assertEqual(menu.alpha_check.words.cget("text"), tr("alpha_all"))
+        last_swatch = max(cv.winfo_rooty() + cv.winfo_height() for _c, cv in menu.swatch_cells)
+        self.assertGreaterEqual(menu.alpha_slider.winfo_rooty(), last_swatch)       # (under the colours)
+        self.assertGreater(menu.alpha_check.winfo_rooty(), menu.alpha_slider.winfo_rooty())
+        inside = menu.top.winfo_rootx() + menu.top.winfo_width()
+        self.assertLessEqual(menu.alpha_check.winfo_rootx() + menu.alpha_check.winfo_reqwidth(), inside)
+
+    def test_look_c_ticks_and_a_smooth_pill(self):
+        """The user's pick (v1.2.19, look C): five dots under the track (0 25 50 75 90), those up to the
+        value filled; the number in a pill drawn as a smooth picture, following the knob."""
+        self.nw.set_transparency(30)
+        menu = self.palette()
+        self.assertEqual(menu.alpha_slider.ticks, (0, 25, 50, 75, 90))
+        self.assertEqual(menu.alpha_slider.ticks_on(), [0, 25])
+        pill = str(menu.alpha_value.cget("image"))
+        self.assertTrue(pill)                               # (a picture: no square Tk box)
+        self.slide(menu.alpha_slider, 0.9)
+        self.assertEqual(menu.alpha_slider.ticks_on(), [0, 25, 50, 75])
+        self.assertNotEqual(str(menu.alpha_value.cget("image")), pill)
+        self.assertIn(str(self.nw.pad.transparency), menu.alpha_value.cget("text"))
+
+    def test_sliding_sets_every_note_when_checked_and_the_menu_stays(self):
         other = self.other()
-        sv = self.page("set_color")
-        self.assertTrue(self.app.prefs.transparency_all)
-        self.assertTrue(sv.alpha_checks["set_color"].on)
-        self.slide(sv.alphas["set_color"][0], 0.5)
+        menu = self.palette()
+        self.slide(menu.alpha_slider, 0.5)
         t = self.nw.pad.transparency
         self.assertGreater(t, 30)
         self.assertEqual(other.pad.transparency, t)
         self.assertEqual(self.app.prefs.transparency, t)
+        self.assertIn(str(t), menu.alpha_value.cget("text"))
+        self.assertIsNotNone(menu.top)                      # (still open: slide again, or pick a colour)
+        self.assertIs(PopupMenu.current, menu)
 
     def test_unchecked_sets_only_this_note(self):
         other = self.other()
-        sv = self.page("set_color")
-        self.click(sv.alpha_checks["set_color"])
+        menu = self.palette()
+        self.click(menu.alpha_check)
         self.assertFalse(self.app.prefs.transparency_all)
-        self.assertFalse(sv.alpha_checks["set_color"].on)
-        self.slide(sv.alphas["set_color"][0], 0.5)
+        self.assertFalse(menu.alpha_check.on)
+        self.assertIsNotNone(menu.top)
+        self.slide(menu.alpha_slider, 0.5)
         self.assertGreater(self.nw.pad.transparency, 30)
         self.assertEqual(other.pad.transparency, 0)
         self.assertAlmostEqual(float(self.nw.win.attributes("-alpha")), self.nw.pad.alpha, places=2)
@@ -81,40 +120,33 @@ class TransparencyTest(Case):
 
     def test_checked_again_every_note_takes_this_ones(self):
         other = self.other()
-        sv = self.page("set_color")
-        self.click(sv.alpha_checks["set_color"])
-        self.slide(sv.alphas["set_color"][0], 0.5)
+        menu = self.palette()
+        self.click(menu.alpha_check)
+        self.slide(menu.alpha_slider, 0.5)
         t = self.nw.pad.transparency
-        self.click(sv.alpha_checks["set_color"])
+        self.click(menu.alpha_check)
         self.assertTrue(self.app.prefs.transparency_all)
+        self.assertTrue(menu.alpha_check.on)
         self.assertEqual(other.pad.transparency, t)
         self.assertEqual(self.app.prefs.transparency, t)
 
-    def test_the_two_pages_move_together(self):
-        sv = self.page("set_color")
-        self.slide(sv.alphas["set_color"][0], 0.5)
-        t = self.nw.pad.transparency
-        self.nw.go_back()                               # (to the list, then its page: clicked for real below)
-        self.settle()
-        sv.open("set_transparency", animated=False)
-        self.settle(0.1)
-        self.assertEqual(sv.alpha.value, t)
-        self.assertEqual(sv.alpha_box.var.get(), str(t))
-        self.click(sv.alpha_checks["set_transparency"])
-        self.assertFalse(sv.alpha_checks["set_color"].on)
-
-    def test_another_notes_settings_follow_the_checkbox(self):
+    def test_another_notes_palette_shows_its_own(self):
         other = self.other()
-        sv = self.page("set_color")
-        osv = self.page("set_color", other)
-        self.click(sv.alpha_checks["set_color"])
-        self.assertFalse(osv.alpha_checks["set_color"].on)
+        menu = self.palette()
+        self.click(menu.alpha_check)
+        self.slide(menu.alpha_slider, 0.5)
+        menu.close()
+        self.settle(0.1)
+        menu = self.palette(other)
+        self.assertEqual(menu.alpha_slider.value, 0)
+        self.assertFalse(menu.alpha_check.on)
 
     def test_each_note_keeps_its_own_after_a_restart(self):
         other = self.other()
-        sv = self.page("set_color")
-        self.click(sv.alpha_checks["set_color"])
-        self.slide(sv.alphas["set_color"][0], 0.5)
+        menu = self.palette()
+        self.click(menu.alpha_check)
+        self.slide(menu.alpha_slider, 0.5)
+        menu.close()
         mine, theirs = self.nw.pad.id, other.pad.id
         t = self.nw.pad.transparency
         close_app(self.app)
@@ -126,12 +158,47 @@ class TransparencyTest(Case):
         self.assertEqual(self.app.windows[theirs].pad.transparency, 0)
 
     def test_a_new_note_takes_the_one_it_came_from(self):
-        sv = self.page("set_color")
-        self.click(sv.alpha_checks["set_color"])
-        self.slide(sv.alphas["set_color"][0], 0.5)
+        menu = self.palette()
+        self.click(menu.alpha_check)
+        self.slide(menu.alpha_slider, 0.5)
+        menu.close()
         o = self.other()
         self.assertEqual(o.pad.transparency, self.nw.pad.transparency)
 
+    def test_a_colour_still_closes_the_menu(self):
+        menu = self.palette()
+        self.slide(menu.alpha_slider, 0.3)
+        color, cv = menu.swatch_cells[3]
+        cv.event_generate("<ButtonRelease-1>", x=2, y=2, when="tail")
+        self.settle(0.1)
+        self.assertIsNone(menu.top)
+        self.assertEqual(self.nw.note.color.upper(), color)
+
+    def test_settings_rolled_back(self):
+        """The colour page has no transparency card; the Transparency page no check box, and its slider
+        sets every note (as before v1.2.18)."""
+        other = self.other()
+        sv = self.page("set_color")
+        self.assertNotIn("set_color", getattr(sv, "alphas", {}))
+        page = sv.pages["set_color"]
+        self.assertFalse([w for w in _all(page) if isinstance(w, Slider)])
+        self.nw.go_back()
+        self.settle()
+        sv.open("set_transparency", animated=False)
+        self.settle(0.1)
+        page = sv.pages["set_transparency"]
+        self.assertFalse([w for w in _all(page) if isinstance(w, CheckBox)])
+        self.app.set_transparency_all(False, self.nw)
+        self.slide(sv.alpha, 0.5)
+        self.assertGreater(other.pad.transparency, 30)
+        self.assertEqual(other.pad.transparency, self.nw.pad.transparency)
+
+
+def _all(w):
+    out = [w]
+    for c in w.winfo_children():
+        out += _all(c)
+    return out
 
 
 class CalendarColourTest(Case):

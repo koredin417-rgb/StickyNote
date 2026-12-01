@@ -93,7 +93,8 @@ REPORT_DAYS = 7                 # a report carries the errors of the last days o
 
 
 class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin, MagnetMixin, LayoutMixin, TilesMixin):
-
+    AUTO_UPDATE = True              # look for a newer version by itself (tests: off, tests/_support.py)
+    AUTO_UPDATE_MS = 8000           # ... this long after it opens (the notes first)
 
     def __init__(self, folder, root: tk.Tk | None = None, signal_file: Path | None = None,
                  screens: list[Screen] | None = None):
@@ -177,6 +178,9 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         # Settings → Update: one for the app, so every note's Update page shows the same check
         self.updater = _updater.Updater(Path(_updater.__file__).resolve().parent, data_folder=Path(folder))
         self._update_job = None
+        self.auto_update = self.AUTO_UPDATE         # (tests: off; see AUTO_UPDATE)
+        self.update_waiting = None                  # a newer version found: the gear's dot (v1.2.19)
+        self._auto_checking = False
 
         data = self.store.load()
         self.tour = None                           # the first start's tour while it shows (tour.py)
@@ -244,6 +248,8 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
             self._clear_signal()
             self._poll_job = self.root.after(self._signal_ms(), self._poll_signal)    # (older launchers' files)
         self._after_update()
+        if self.auto_update:                        # (v1.2.19: when it opens, and when the day changes)
+            self.root.after(self.AUTO_UPDATE_MS, self.update_auto)
 
     # ---- self-update (updater.py) -----------------------------------------------------------
     def update_check(self) -> None:
@@ -251,12 +257,45 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         self.updater.check()
         self._update_poll_soon()
 
+    def update_auto(self) -> None:
+        """A look for a newer version of its own (v1.2.19, the user: when it opens or the day changes).
+        Quiet: no news or no network shows nothing; a newer one shows (_update_heard)."""
+        u = self.updater
+        if self.closed or not self.auto_update or u.busy or u.state not in ("idle", "latest", "error"):
+            return
+        self._auto_checking = True
+        u.check()
+        self._update_poll_soon()
+
+    def _update_heard(self) -> None:
+        """The updater's news: a newer version puts the dot on every note's gear and, found by a
+        check of its own, a popup once a version beside the gear of the note used last."""
+        u = self.updater
+        if u.state == "available" and u.release is not None:
+            v = u.release.version
+            if v != self.update_waiting:
+                self.update_waiting = v
+                for w in self.windows.values():
+                    if w.win.winfo_exists():
+                        w.btn_settings.set_badge(True)
+            if self._auto_checking and self.prefs.update_told != v:
+                self.prefs.update_told = v
+                self.request_save()
+                target = self.last_note if self.last_note in self.windows.values() else None
+                target = target or next(iter(self.windows.values()), None)
+                if target is not None and target.win.winfo_exists():
+                    target.show_update_card(v)
+        if u.state != "checking":
+            self._auto_checking = False
+
     def update_install(self) -> None:
         """Its Update now: the installer it starts closes this app and opens the new version."""
         self.updater.start_install()
         self._update_poll_soon()
 
     def _update_poll_soon(self) -> None:
+        if self._update_heard not in self.updater.listeners:      # (its updater: a test puts in its own)
+            self.updater.listeners.append(self._update_heard)
         if self._update_job is None:
             self._update_poll()
 
@@ -376,6 +415,7 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
                     self.refresh_lists()
                     self.request_save()     # (only the notes dict changed: no attribute set)
                     self.save_now()
+                self.update_auto()          # (a new day: a newer version? v1.2.19)
         except Exception:                   # logged; the next day must still be checked
             self._report_error(*sys.exc_info())
         if not self.closed:

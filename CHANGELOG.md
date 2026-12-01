@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.2.19 — 2026-12-01
+
+A newer version tells you itself, and transparency moves under the memo colour palette.
+
+### New
+- **A newer version tells you:** the app looks for one when it opens and again when the day
+  changes. A red dot shows on every note's Settings button, and a popup beside it, once per
+  version, says which version is out; its button opens Settings > Update. No news, or no network:
+  nothing shows.
+- **Transparency under the memo colour palette** (the colour dot): a slider with dots at
+  0 · 25 · 50 · 75 · 90, the number in a pill, and "Apply to all notes": checked, every note;
+  unchecked, only this one. The menu stays open while you slide.
+
+### Changed
+- **Settings, as before v1.2.18:** the memo colour page has no transparency card, and the
+  Transparency page sets every note (one note on its own: under its palette).
+
 ## 1.2.18 — 2026-12-01
 
 Keys you choose, transparency on the memo colour page, calendars in their memo's colour, and a

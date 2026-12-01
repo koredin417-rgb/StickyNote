@@ -13,6 +13,8 @@ import winapi
 winapi.set_dpi_aware()
 
 from app import App  # noqa: E402  (after DPI setup, like main.py)
+
+App.AUTO_UPDATE = False     # (v1.2.19: no test's app asks GitHub by itself; test_update_notice turns it on)
 from geom import Screen  # noqa: E402
 from store import TIPS  # noqa: E402
 
