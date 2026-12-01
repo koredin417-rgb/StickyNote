@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 
 from _support import close_app, make_app, pump
+from texts import tr
 from ui_common import PopupMenu
 
 CTRL, SHIFT = 0x4, 0x1
@@ -151,6 +152,25 @@ class PeriodTest(Case):
         self.assertEqual([n for n in self.app.notes.values() if n.end_date], [])
         self.settle(0.3)
         self.assertFalse(self.nw.toast.place_info())     # (its Undo is done: the bar goes)
+
+
+class ToastTest(Case):
+    def test_undo_after_a_bin_brings_the_memo_back_not_an_earlier_action(self):
+        """v1.2.22 (found tidying the bottom bar's setters): Undo offered for something else (a period
+        made, say), then a memo moved to the bin: Undo brings the memo back, the earlier one is not run."""
+        from _support import Spy
+        earlier = Spy()
+        self.nw.show_undo_action("a period made", earlier)
+        self.write_before("to the bin")
+        binned = self.nw.note
+        self.nw.trash_current()
+        self.settle()
+        self.assertTrue(binned.deleted)
+        self.nw.undo_button.event_generate("<ButtonRelease-1>", x=2, y=2, when="tail")
+        self.settle()
+        self.assertEqual(earlier.call_count, 0)
+        self.assertFalse(binned.deleted)
+        self.assertEqual(self.nw.undo_button.tooltip.text, tr("undo"))
 
 
 if __name__ == "__main__":

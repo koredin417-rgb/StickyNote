@@ -82,7 +82,7 @@ class UpdateSettingsTest(unittest.TestCase):
         pump(self.app, timeout=0.2)
         sv = nw.settings_view
         self.assertEqual(sv.list.text(sv.list_rows["set_update"].value), f"v{version.VERSION}")
-        self.assertEqual(version.VERSION, "1.2.21")
+        self.assertEqual(version.VERSION, "1.2.22")
 
     def test_check_shows_new_version(self):
         sv = self.open_page(self.start())

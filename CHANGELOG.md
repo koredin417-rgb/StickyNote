@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.22 — 2026-12-01
+
+The note window's code tidied (the first area of the clean-up, one area a release).
+
+### Fixed
+- **Undo in the bottom bar after a memo went to the bin** brings that memo back. With another
+  message's Undo still showing (a period memo made, say), it ran that one instead.
+
+### Code
+- `ui_note.py` (4,800 lines) split by role: the page change (`note_drill.py`), the text
+  (`note_text.py`) and moving and resizing (`note_move.py`) are mixins of the note window; 2,490
+  lines stay.
+- Gone: 22 imports nothing used, an unused constant, attributes only ever written, guards for
+  attributes always set, six hand-written copies of one helper; the bottom bar's messages share
+  one setter; the memo text's margins are measured with kept fonts (no new font objects a look).
+
 ## 1.2.21 — 2026-12-01
 
 ### Changed
