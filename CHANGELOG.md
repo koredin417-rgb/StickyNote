@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.20 — 2026-12-01
+
+### Fixed
+- **A calendar locked beside another note takes that note's colour** (with "calendar in its
+  memo's colour" on). Unlocked, then locked beside a note of another colour, it kept its old
+  note's colour; so did a calendar handed to another note when its own closed.
+
 ## 1.2.19 — 2026-12-01
 
 A newer version tells you itself, and transparency moves under the memo colour palette.

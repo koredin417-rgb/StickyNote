@@ -245,6 +245,31 @@ class CalendarColourTest(Case):
         self.assertFalse(self.app.prefs.calendar_memo_color)
         self.assertEqual(self.cal.colors.bg, self.app.theme_colors().bg)
 
+    def test_locked_beside_another_note_it_takes_that_notes_colour(self):
+        """v1.2.20 (the user: unlocked, then locked beside a note of another colour, it kept the old
+        note's): the note it goes to repaints it."""
+        self.app.set_calendar_memo_color(True)
+        other = self.app.new_window(from_window=self.nw)
+        self.settle()
+        other.set_color("#D7F5D0")
+        w, h = other.pad.width, other.pad.height
+        self.app.motion.run({other.pad.id: (1300, 100, 1300 + w, 100 + h)})
+        pump(self.app, lambda: not self.app.motion.busy(), timeout=3)
+        self.settle()
+        self.cal.toggle_lock()                          # unlocked: it stays where it is
+        self.settle()
+        self.assertFalse(self.cal.docked)
+        x0, y0, x1, y1 = self.cal.box()
+        gap = self.app.px(4)
+        self.cal.move_to((1300 - gap - (x1 - x0), 100, 1300 - gap, 100 + (y1 - y0)))   # beside the green note
+        self.settle()
+        self.cal.toggle_lock()                          # locked again: the green note takes it
+        self.settle()
+        self.assertIs(self.cal.nw, other)
+        self.assertEqual(self.cal.colors.bg, other.colors.bg)
+        self.assertNotEqual(self.cal.colors.bg, self.nw.colors.bg)
+        self.assertEqual(self.cal.grid.cget("bg"), other.colors.bg)
+
     def test_only_true_is_on_in_the_file(self):
         from store import Prefs
         self.assertFalse(Prefs.from_dict({"calendar_memo_color": "yes"}).calendar_memo_color)

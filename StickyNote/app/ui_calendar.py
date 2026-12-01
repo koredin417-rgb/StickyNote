@@ -512,6 +512,7 @@ class CalendarPopup:
             self.side = "left" if _dock_side(_pad_box(nw.pad), self.target_box) == "left" else "right"
         winapi.set_owner(self.top, nw.win)
         self.top.attributes("-topmost", nw.pad.pinned)
+        self.recolor(self.app.calendar_colors(nw))     # (in its memo's colour: the new note's, v1.2.20)
         self.apply_alpha(animated=False)
         self.app.calendar_buttons()
         self.app.request_save()
