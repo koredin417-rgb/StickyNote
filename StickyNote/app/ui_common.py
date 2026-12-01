@@ -19,6 +19,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab,
 
 import anim
 import holidays
+import shortcuts
 import texts
 import perf
 import winapi
@@ -676,7 +677,7 @@ class Tooltip:
             pass
         cv = tk.Canvas(tip, bg=TIP_KEY, bd=0, highlightthickness=0)
         cv.pack()
-        lines = self.text.split("\n")
+        lines = shortcuts.keyed(self.text).split("\n")     # (the keys the user chose, v1.2.18)
         padx, pady, wrap = px(12), px(8), px(TIP_MAX_W)
         y = pady
         title = cv.create_text(padx, y, anchor="nw", text=lines[0], fill=c.fg, width=wrap,
@@ -2481,7 +2482,7 @@ class PopupMenu:
     def add(self, label, command, checked=False, danger=False, icon=None, key=None) -> PopupMenu:
         """``icon``: a GLYPH, or ("size", "small" | "medium" | "large"); ``key``: its shortcut,
         shown as a small chip on the right."""
-        self.items.append((label, command, checked, danger, icon, key))
+        self.items.append((label, command, checked, danger, icon, shortcuts.keyed(key) if key else key))
         return self
 
     def icon_row(self, entries) -> PopupMenu:

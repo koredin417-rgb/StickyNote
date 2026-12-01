@@ -24,6 +24,7 @@ import grid
 import holidays
 import space
 import store as _store
+import shortcuts
 import texts
 import anim
 import gc
@@ -77,6 +78,23 @@ class SettingsMixin:
         for w in self.windows.values():
             if w.view == "settings":
                 w.settings_view.sync()
+
+    def set_shortcut(self, action, combo=None):
+        """``action``'s key is ``combo`` (None: its default again, "Restore"); every note binds it at
+        once, every keys page shows it (v1.2.18). The caller has checked it (shortcuts.problem)."""
+        chosen = dict(self.prefs.shortcuts)
+        if combo is None or combo == shortcuts.ACTIONS[action]:
+            chosen.pop(action, None)
+        else:
+            chosen[action] = combo
+        self.prefs.shortcuts = chosen
+        shortcuts.use(chosen)
+        for w in self.windows.values():
+            w.bind_keys()
+            sv = w._settings_view
+            if sv is not None:
+                sv.sync_keys()
+        self.request_save()
 
     def theme_colors(self) -> Colors:
         """Every shade of the main theme color (Settings): the calendars use it."""

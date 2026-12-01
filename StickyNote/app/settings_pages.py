@@ -16,6 +16,7 @@ from pathlib import Path
 
 from PIL import Image, ImageColor, ImageDraw, ImageTk
 
+import shortcuts
 import texts
 import version
 import winapi
@@ -33,22 +34,9 @@ PAGE_SUBTITLES = {"set_minimize": "help_minimize_short"}     # (its long help be
 HERO_PX = 34                    # a page's round icon
 SWATCH_PX = 26                  # a colour page's swatches
 KEYCAP_PX = 10                  # the text on a keycap
-KEY_GROUPS = (                  # the Keys page: its keys in cards by what they are for
-    ("keys_group_write", ("Ctrl+B · I · U · T", "Ctrl+Shift+L", "Ctrl+Shift+C", "Ctrl+V", "Ctrl+PgUp · PgDn")),
-    ("keys_group_window", ("Ctrl+N", "Ctrl+Shift+N", "Ctrl+W", "Ctrl+Shift+T", "Ctrl+D")),
-    ("keys_group_list", ("Esc", "↑↓ · Enter")),
-)
 MIN_STYLES = ("bar", "fold", "sticker")
 UPDATE_ICONS = {"latest": "", "available": "", "error": "", "checking": "",
                 "downloading": "", "installing": ""}
-
-
-def _key_parts(combo: str) -> list[str]:
-    """"Ctrl+Shift+N" -> Ctrl, Shift, N; "Ctrl+B · I · U · T" -> Ctrl, B, I, U, T."""
-    out = []
-    for piece in combo.split(" · "):
-        out += [p for p in piece.split("+") if p]
-    return out
 
 
 def _middle_cut(text: str, room: int, measure) -> str:
@@ -903,32 +891,31 @@ class SettingsPages:
         button.configure(text=tr("copied"))
         self.frame.after(1600, lambda: button.winfo_exists() and button.configure(text=tr("copy_path")))
 
-    # -- keys: cards by what they are for, each key a keycap
+    # -- keys: cards by what they are for, each key a keycap; a function's key chosen by the user (v1.2.18)
     def _b_keys(self, p):
-        from ui_views import GESTURE_ROWS, KEY_ROWS
+        from ui_views import GESTURE_ROWS
         px = self.app.px
-        words_of = dict(KEY_ROWS)
-        self.key_rows = {}
-        self._keycaps = []
-        for i, (head, combos) in enumerate(KEY_GROUPS):
+        self.key_rows: dict = {}            # row -> the widgets its keys show in (keycaps, "+", "/" ...)
+        self.key_words: dict = {}           # action -> its name (click: press its new keys)
+        self.key_restore: dict = {}         # action -> its Restore (shown while changed)
+        self._key_lines: dict = {}          # row -> (its keys' frame, the line under it, its note)
+        self.recording = None               # the action whose keys are being pressed
+        self._rec_combo = self._rec_shown = None
+        self._rec_words = ""
+        self.key_note = None                # the line under the row being chosen (its hint, or why not)
+        self.key_listener = lis = tk.Frame(p, width=1, height=1, bd=0, takefocus=1)
+        lis.place(x=0, y=0)                 # (takes the keys while choosing: nothing else gets them)
+        lis.bind("<KeyPress>", self._rec_key)
+        lis.bind("<KeyRelease>", self._rec_release)
+        lis.bind("<FocusOut>", lambda e: self.app.root.after(60, self._rec_focus_check))
+        for i, (head, rows) in enumerate(shortcuts.GROUPS):
             if i:
                 yield                       # (a card a step: made ahead, v1.2.17)
             inner = self._card(p, tr(head))
-            for j, combo in enumerate(combos):
+            for j, row_id in enumerate(rows):
                 if j and j % KEY_ROWS_A_STEP == 0:
                     yield
-                row = self._on_card(tk.Frame(inner, bd=0))
-                row.pack(fill="x", pady=px(3))
-                caps = self._on_card(tk.Frame(row, bd=0))
-                caps.pack(side="right")
-                labels = []
-                for part in _key_parts(combo):
-                    cap = tk.Label(caps, text=part, bd=0)
-                    cap.pack(side="left", padx=(px(2), 0))
-                    self._keycaps.append(cap)
-                    labels.append(cap)
-                self._card_text(row, tr(words_of[combo]), wrap=True).pack(side="left", fill="x", expand=True)
-                self.key_rows[combo] = labels
+                self._key_row(inner, row_id)
         yield
         inner = self._card(p, tr("keys_mouse"))
         for first, words in GESTURE_ROWS:
@@ -940,16 +927,205 @@ class SettingsPages:
         def recolor(c, k):
             run_out(recolor_steps(c, k))
 
-        def recolor_steps(c, k):            # (its keycaps a few at a step: made ahead, v1.2.17)
-            dark = luminance(self.frame, k.rest) < 0.18
-            fill = _mix(self.frame, k.rest, "#FFFFFF", 0.12 if dark else 0.75)
-            edge = _mix(self.frame, k.rest, c.fg, 0.28)
-            for i, cap in enumerate(self._keycaps):
-                if i and i % KEYCAPS_A_STEP == 0:
+        def recolor_steps(c, k):            # (its rows a few at a step: made ahead, v1.2.17)
+            for i, row_id in enumerate(self._key_lines):
+                if i and i % KEY_ROWS_A_STEP == 0:
                     yield
-                cap._photo = keycap_photo(self.app, cap.cget("text"), c.fg, fill, edge, px(KEYCAP_PX))
-                cap.configure(image=cap._photo, bg=k.rest)
+                self._paint_key_row(row_id)
         self.page_recolors["set_keys"], self.page_recolor_steps["set_keys"] = recolor, recolor_steps
+        self.page_syncs["set_keys"] = self.sync_keys
+
+    def _key_row(self, inner, row_id):
+        """One row: its function names (each clickable when its key may be chosen), its keys, and a line
+        under it for Restore and for what happens while choosing."""
+        px = self.app.px
+        box = self._on_card(tk.Frame(inner, bd=0))
+        box.pack(fill="x", pady=px(3))
+        row = self._on_card(tk.Frame(box, bd=0))
+        row.pack(fill="x")
+        caps = self._on_card(tk.Frame(row, bd=0))
+        caps.pack(side="right")
+        words = self._on_card(tk.Frame(row, bd=0))
+        words.pack(side="left", fill="x", expand=True)
+        if row_id in shortcuts.FIXED:
+            self._card_text(words, tr(shortcuts.FIXED[row_id][1]), wrap=True).pack(side="left")
+        else:
+            for i, action in enumerate(shortcuts.ROWS[row_id]):
+                if i:
+                    self._card_text(words, "·", muted=True).pack(side="left", padx=px(3))
+                w = self._card_text(words, tr(shortcuts.NAMES[action]), cursor="hand2")
+                w.pack(side="left")
+                w.bind("<ButtonRelease-1>", lambda e, a=action: self._rec_start(a))
+                w.bind("<Enter>", lambda e, w=w: w.configure(font=(UI_FONT, 9, "underline")))
+                w.bind("<Leave>", lambda e, w=w, a=action: self._key_word_font(w, a))
+                self.key_words[action] = w
+        under = self._on_card(tk.Frame(box, bd=0))
+        note = self._card_text(under, muted=True, font=(UI_FONT, 8))
+        many = len(shortcuts.ROWS.get(row_id, ())) > 1
+        for action in shortcuts.ROWS.get(row_id, ()):
+            words_ = tr("keys_restore_one", name=tr(shortcuts.NAMES[action])) if many else tr("keys_restore")
+            r = self._card_text(under, words_, muted=True, font=(UI_FONT, 8, "underline"), cursor="hand2")
+            r.bind("<ButtonRelease-1>", lambda e, a=action: self._restore_key(a))
+            self.key_restore[action] = r
+        self._key_lines[row_id] = (caps, under, note)
+        self.key_rows[row_id] = []
+
+    def _key_word_font(self, w, action):
+        w.configure(font=(UI_FONT, 9, "underline") if self.recording == action else (UI_FONT, 9))
+
+    def _paint_key_row(self, row_id):
+        """``row_id``'s keys as they are (being chosen: what is pressed), its Restore and its note."""
+        caps, under, note = self._key_lines[row_id]
+        px, c, k = self.app.px, self.nw.colors, self._card_colors()
+        chosen = self.app.prefs.shortcuts
+        rec = self.recording if self.recording in shortcuts.ROWS.get(row_id, ()) else None
+        if rec is None:
+            parts = shortcuts.row_tokens(chosen, row_id)
+        elif self._rec_shown:
+            parts = list(self._rec_shown)
+        else:
+            parts = [tr("keys_press")]
+        dark = luminance(self.frame, k.rest) < 0.18
+        fill = _mix(self.frame, k.rest, "#FFFFFF", 0.12 if dark else 0.75)
+        edge = _mix(self.frame, k.rest, c.fg, 0.28)
+        muted = readable(self.frame, c.muted, k.rest, TEXT_CONTRAST)
+        shown = self.key_rows.get(row_id, [])
+        if [w.cget("text") for w in shown] != parts:     # (the same keys: painted in place, a recolour)
+            for w in shown:
+                w.destroy()
+            shown = []
+            for part in parts:
+                w = tk.Label(caps, text=part, bd=0)
+                plain = part in ("+", "/", "·", "…") or part == tr("keys_press")
+                w.pack(side="left", padx=(px(3), px(1)) if plain else (px(2), 0))
+                shown.append(w)
+            self.key_rows[row_id] = shown
+        for w in shown:
+            part = w.cget("text")
+            if part in ("+", "/", "·", "…") or part == tr("keys_press"):
+                w.configure(bg=k.rest, fg=muted, font=(UI_FONT, 9))
+            else:
+                w._photo = keycap_photo(self.app, part, c.fg, fill, edge, px(KEYCAP_PX))
+                w.configure(image=w._photo, bg=k.rest)
+        for action in shortcuts.ROWS.get(row_id, ()):
+            r = self.key_restore[action]
+            if action in chosen and rec is None:
+                r.pack(side="right", padx=(px(8), 0))
+            else:
+                r.pack_forget()
+            self._key_word_font(self.key_words[action], action)
+        if rec is not None:
+            note.configure(text=self._rec_words)
+            note.pack(side="right")
+        else:
+            note.pack_forget()
+        if rec is not None or any(a in chosen for a in shortcuts.ROWS.get(row_id, ())):
+            under.pack(fill="x")
+        else:
+            under.pack_forget()
+
+    def sync_keys(self):
+        """Every row as the keys in force are (one chosen here or in another note's Settings)."""
+        if not getattr(self, "_key_lines", None):
+            return
+        for row_id in self._key_lines:
+            self._paint_key_row(row_id)
+
+    def _row_of(self, action):
+        return next(r for r, acts in shortcuts.ROWS.items() if action in acts)
+
+    def _rec_start(self, action):
+        """Its name clicked: its new keys are pressed now (clicked again: stop)."""
+        was = self.recording
+        self._rec_stop()
+        if was == action:
+            return
+        self.recording, self._rec_combo, self._rec_shown = action, None, None
+        self._rec_words = tr("keys_hint")
+        self.key_note = self._key_lines[self._row_of(action)][2]
+        self._paint_key_row(self._row_of(action))
+        try:
+            winapi.hide_ime_box(self.nw.win.winfo_id())
+        except Exception:
+            pass
+        self.key_listener.focus_force()
+
+    def _rec_stop(self):
+        action, self.recording = self.recording, None
+        self._rec_combo = self._rec_shown = None
+        if action is not None:
+            self._paint_key_row(self._row_of(action))
+
+    def _rec_key(self, event):
+        """A key pressed while choosing: shown; Enter takes it (when it may be), Esc stops."""
+        action = self.recording
+        if action is None:
+            return None
+        mods = shortcuts.held(event.state)
+        if event.keysym == "Escape" and not mods:
+            self._rec_stop()
+            return "break"
+        if event.keysym in ("Return", "KP_Enter") and not ({"Ctrl", "Alt"} & set(mods)):
+            combo = self._rec_combo
+            if combo is not None:
+                self._rec_stop()
+                self.app.set_shortcut(action, combo)
+            return "break"
+        is_mod = event.keysym in ("Control_L", "Control_R", "Shift_L", "Shift_R", "Alt_L", "Alt_R")
+        combo = None if is_mod else shortcuts.combo_of(event.state, event.keycode)
+        if combo is None:                   # (a modifier: what is held so far)
+            if self._rec_combo is None:
+                down = shortcuts.held(event.state, event.keysym)
+                self._rec_shown = [t for m in down for t in (m, "+")] + ["…"] if down else None
+                self._paint_key_row(self._row_of(action))
+            return "break"
+        why = shortcuts.problem(self.app.prefs.shortcuts, action, combo)
+        self._rec_shown = shortcuts.combo_tokens(combo)
+        self._rec_combo = combo if why is None else None
+        self._rec_words = self._why_words(why)
+        self._paint_key_row(self._row_of(action))
+        return "break"
+
+    def _rec_release(self, event):
+        if self.recording is None:
+            return None
+        if self._rec_combo is None and self._rec_shown and self._rec_shown[-1] == "…":
+            self._rec_shown = None          # (the modifiers let go: ask again)
+            self._paint_key_row(self._row_of(self.recording))
+        return "break"
+
+    def _rec_focus_check(self):
+        """The keys went elsewhere (a click on another part of the app): choosing stops."""
+        if self.recording is None:
+            return
+        try:
+            now = self.key_listener.focus_get()
+        except (KeyError, tk.TclError):
+            now = None
+        if now is not None and now is not self.key_listener:
+            self._rec_stop()
+
+    def _why_words(self, why):
+        if why is None:
+            return tr("keys_hint")
+        kind, what = why
+        if kind == "taken":
+            return tr("keys_taken", name=tr(shortcuts.NAMES[what]))
+        if kind == "editing":
+            return tr("keys_editing", name=tr(what))
+        return tr("keys_modifier" if kind == "modifier" else "keys_unusable")
+
+    def _restore_key(self, action):
+        """Its default back; when another function has it now, why not, in the row."""
+        self._rec_stop()
+        why = shortcuts.problem(self.app.prefs.shortcuts, action, shortcuts.ACTIONS[action])
+        if why is not None:
+            caps, under, note = self._key_lines[self._row_of(action)]
+            note.configure(text=self._why_words(why))
+            note.pack(side="right")
+            under.pack(fill="x")
+            return
+        self.app.set_shortcut(action, None)
 
     # -- update: the version large, its state with an icon, when it was checked, the notes
     def _b_update(self, p):

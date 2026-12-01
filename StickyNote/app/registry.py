@@ -25,6 +25,7 @@ import grid
 import holidays
 import space
 import store as _store
+import shortcuts
 import texts
 import anim
 import gc
@@ -372,7 +373,7 @@ class RegistryMixin:
             shown = [w for w in self._shown_notes() if not w.pad.collapsed]    # (folded: no room for it)
             heir = self.last_note if self.last_note in shown else (shown[-1] if shown else None)
             if heir is not None:
-                text = tr("once_close") if self.tip_once("close") else tr("toast_closed")
+                text = shortcuts.keyed(tr("once_close")) if self.tip_once("close") else tr("toast_closed")
                 heir.show_undo_action(text, lambda h=heir: self.reopen_closed(h), tip=tr("menu_reopen"))
         self.save_soon()                            # once it has faded out
 
