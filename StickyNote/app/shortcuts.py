@@ -24,13 +24,13 @@ NAMES = {                           # action -> its name (texts)
 }
 IN_TEXT = ("bold", "italic", "underline", "strike", "bullets", "todo")     # bound in the memo text only
 
-# the keys page: cards of rows; a row is its functions, or keys that are not chosen (FIXED)
-GROUPS = (("keys_group_write", ("format", "bullets", "todo", "paste", "pictures")),
+# the keys page: cards of rows; a row is one function (the user's pick, v1.2.18: bold, italic ... each
+# on its own row), or keys that are not chosen (FIXED)
+GROUPS = (("keys_group_write", ("bold", "italic", "underline", "strike", "bullets", "todo", "paste",
+                                "prev_picture", "next_picture")),
           ("keys_group_window", ("new_memo", "new_window", "close", "reopen", "trash")),
           ("keys_group_list", ("back", "list_pick")))
-ROWS = {"format": ("bold", "italic", "underline", "strike"), "bullets": ("bullets",), "todo": ("todo",),
-        "pictures": ("prev_picture", "next_picture"), "new_memo": ("new_memo",),
-        "new_window": ("new_window",), "close": ("close",), "reopen": ("reopen",), "trash": ("trash",)}
+ROWS = {action: (action,) for action in ACTIONS}
 FIXED = {"paste": (["Ctrl", "+", "V"], "keys_paste"), "back": (["Esc"], "keys_back"),
          "list_pick": (["↑↓", "·", "Enter"], "keys_list_pick")}
 
@@ -150,22 +150,19 @@ def clean(value) -> dict:
 
 
 def tokens(combos: list[str]) -> list[str]:
-    """Keys to show for ``combos`` (one row's): "Ctrl + B / I / U / T" when they share their
-    modifiers, else each written in full, "/" between."""
-    split_up = [split(c) for c in combos]
-    mods = split_up[0][0]
+    """Keys to show for ``combos`` (one row's), "/" between: keys next to each other with the same
+    modifiers written once with them, "Ctrl + B / I / U / T"; "Ctrl + Shift + K / Ctrl + I / U / T"
+    when the first was changed (each in full was too wide for a note)."""
     out: list[str] = []
-    if all(m == mods for m, _k in split_up):
-        for m in mods:
-            out += [m, "+"]
-        for i, (_m, k) in enumerate(split_up):
-            out += (["/"] if i else []) + [k]
-        return out
-    for i, (m, k) in enumerate(split_up):
-        out += (["/"] if i else [])
-        for part in m:
-            out += [part, "+"]
-        out.append(k)
+    last = None
+    for i, (mods, key) in enumerate(split(c) for c in combos):
+        if i:
+            out.append("/")
+        if mods != last:
+            for m in mods:
+                out += [m, "+"]
+        out.append(key)
+        last = mods
     return out
 
 

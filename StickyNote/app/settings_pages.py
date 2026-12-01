@@ -899,6 +899,7 @@ class SettingsPages:
         self.key_words: dict = {}           # action -> its name (click: press its new keys)
         self.key_restore: dict = {}         # action -> its Restore (shown while changed)
         self._key_lines: dict = {}          # row -> (its keys' frame, the line under it, its note)
+        self._key_fit: dict = {}            # row -> [box, its line, its names, its keys, keys under?]
         self.recording = None               # the action whose keys are being pressed
         self._rec_combo = self._rec_shown = None
         self._rec_words = ""
@@ -943,10 +944,13 @@ class SettingsPages:
         box.pack(fill="x", pady=px(3))
         row = self._on_card(tk.Frame(box, bd=0))
         row.pack(fill="x")
-        caps = self._on_card(tk.Frame(row, bd=0))
-        caps.pack(side="right")
-        words = self._on_card(tk.Frame(row, bd=0))
+        caps = self._on_card(tk.Frame(box, bd=0))       # (in the row; on a line of its own when the
+        words = self._on_card(tk.Frame(row, bd=0))       # names and keys do not fit side by side)
         words.pack(side="left", fill="x", expand=True)
+        caps.pack(in_=row, side="right", before=words)
+        self._key_fit[row_id] = [box, row, words, caps, False]
+        for w in (box, caps):               # (a narrower note; keys chosen wider or narrower)
+            w.bind("<Configure>", lambda e, r=row_id: self._fit_soon(r), add="+")
         if row_id in shortcuts.FIXED:
             self._card_text(words, tr(shortcuts.FIXED[row_id][1]), wrap=True).pack(side="left")
         else:
@@ -969,6 +973,42 @@ class SettingsPages:
             self.key_restore[action] = r
         self._key_lines[row_id] = (caps, under, note)
         self.key_rows[row_id] = []
+
+    def _fit_soon(self, row_id):
+        """_fit_key_row once things are quiet: never inside a <Configure> (packing there, Tk crashed)."""
+        pending = self.__dict__.setdefault("_fit_pending", set())
+        if row_id in pending:
+            return
+        pending.add(row_id)
+
+        def run():
+            pending.discard(row_id)
+            self._fit_key_row(row_id)
+        self.app.root.after_idle(run)
+
+    def _fit_key_row(self, row_id):
+        """The keys beside the names when both fit, else on a line of their own under them, to the
+        right (the format row's four names and keys did not fit a small note: the keys hid "취소선")."""
+        fit = self._key_fit.get(row_id)
+        if fit is None:
+            return
+        box, row, words, caps, two = fit
+        try:
+            width = box.winfo_width()
+            need = words.winfo_reqwidth() + caps.winfo_reqwidth() + self.app.px(10)
+        except tk.TclError:
+            return
+        if width <= 1:
+            return
+        want = need > width
+        if want == two:
+            return
+        fit[4] = want
+        caps.pack_forget()
+        if want:
+            caps.pack(in_=box, after=row, anchor="e", pady=(self.app.px(2), 0))
+        else:
+            caps.pack(in_=row, side="right", before=words)
 
     def _key_word_font(self, w, action):
         w.configure(font=(UI_FONT, 9, "underline") if self.recording == action else (UI_FONT, 9))

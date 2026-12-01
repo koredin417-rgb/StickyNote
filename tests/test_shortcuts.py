@@ -54,13 +54,17 @@ class ModelTest(unittest.TestCase):
         self.assertEqual(shortcuts.keyed("Reopen (Ctrl+Shift+T)"), "Reopen (Ctrl+Shift+T)")
         self.assertEqual(shortcuts.keyed("Bold (Ctrl+B)"), "Bold (Ctrl+Shift+K)")
 
-    def test_the_rows_keys_read_ctrl_plus(self):
-        self.assertEqual(shortcuts.row_tokens({}, "format"), ["Ctrl", "+", "B", "/", "I", "/", "U", "/", "T"])
+    def test_each_function_its_own_row(self):
+        """(The user, v1.2.18: bold, italic, underline, strikethrough ... each on a row of its own.)"""
+        rows = [r for _head, rs in shortcuts.GROUPS for r in rs]
+        for action in shortcuts.ACTIONS:
+            self.assertIn(action, rows)
+            self.assertEqual(shortcuts.ROWS[action], (action,))
+        self.assertEqual(shortcuts.row_tokens({}, "bold"), ["Ctrl", "+", "B"])
+        self.assertEqual(shortcuts.row_tokens({}, "strike"), ["Ctrl", "+", "T"])
         self.assertEqual(shortcuts.row_tokens({}, "bullets"), ["Ctrl", "+", "Shift", "+", "L"])
-        self.assertEqual(shortcuts.row_tokens({}, "pictures"), ["Ctrl", "+", "PgUp", "/", "PgDn"])
-        self.assertEqual(shortcuts.row_tokens({"bold": "Ctrl+Shift+K"}, "format"),
-                         ["Ctrl", "+", "Shift", "+", "K", "/", "Ctrl", "+", "I", "/", "Ctrl", "+", "U", "/",
-                          "Ctrl", "+", "T"])
+        self.assertEqual(shortcuts.row_tokens({}, "next_picture"), ["Ctrl", "+", "PgDn"])
+        self.assertEqual(shortcuts.row_tokens({"bold": "Ctrl+Shift+K"}, "bold"), ["Ctrl", "+", "Shift", "+", "K"])
 
 
 class Case(unittest.TestCase):
@@ -116,14 +120,36 @@ class Case(unittest.TestCase):
 
 
 class KeysLookTest(Case):
-    def test_format_row_reads_ctrl_plus_letters(self):
+    def test_rows_read_ctrl_plus_a_key(self):
         sv = self.keys_page()
-        self.assertEqual(self.texts("format"), ["Ctrl", "+", "B", "/", "I", "/", "U", "/", "T"])
-        for w in sv.key_rows["format"]:
-            drawn = bool(str(w.cget("image")))
-            self.assertEqual(drawn, w.cget("text") not in ("+", "/"), w.cget("text"))   # keycaps drawn smooth
+        for row, keys in (("bold", "B"), ("italic", "I"), ("underline", "U"), ("strike", "T")):
+            self.assertEqual(self.texts(row), ["Ctrl", "+", keys])
+            for w in sv.key_rows[row]:
+                drawn = bool(str(w.cget("image")))
+                self.assertEqual(drawn, w.cget("text") != "+", w.cget("text"))     # keycaps drawn smooth
         self.assertEqual(self.texts("reopen"), ["Ctrl", "+", "Shift", "+", "T"])
         self.assertEqual(self.texts("paste"), ["Ctrl", "+", "V"])
+
+    def test_no_name_hidden_under_the_keys_in_a_small_note(self):
+        """Every name and every key shows in a small note, a changed key too (the format row's names
+        and keys did not fit side by side: the keys hid "취소선")."""
+        self.nw.set_size(self.app.px(380), self.app.px(560))
+        self.settle()
+        sv = self.keys_page()
+        for changed in (None, "Ctrl+Shift+K"):
+            if changed:
+                self.app.set_shortcut("bold", changed)
+                self.settle()
+            for row_id, w in sv.key_words.items():
+                keys = sv.key_rows[sv._row_of(row_id)]
+                right = w.winfo_rootx() + w.winfo_width()
+                top, bottom = w.winfo_rooty(), w.winfo_rooty() + w.winfo_height()
+                for k in keys:
+                    self.assertTrue(k.winfo_ismapped() and k.winfo_width() > 1, (row_id, changed, k.cget("text")))
+                    beside = k.winfo_rooty() < bottom and k.winfo_rooty() + k.winfo_height() > top
+                    self.assertFalse(beside and k.winfo_rootx() < right, (row_id, changed, k.cget("text")))
+                    self.assertLessEqual(k.winfo_rootx() + k.winfo_width(),
+                                         sv.frame.winfo_rootx() + sv.frame.winfo_width(), (row_id, changed))
 
 
 class RecordTest(Case):
@@ -135,19 +161,19 @@ class RecordTest(Case):
 
     def test_clicking_a_name_asks_for_keys(self):
         sv, _ = self.record("bold")
-        self.assertIn(tr("keys_press"), [w.cget("text") for w in sv.key_rows["format"]])
+        self.assertIn(tr("keys_press"), [w.cget("text") for w in sv.key_rows["bold"]])
 
     def test_the_keys_pressed_show_and_enter_changes_it(self):
         sv, lis = self.record("bold")
         self.press(lis, "Control_L", CTRL)
-        self.assertIn("Ctrl", self.texts("format"))
+        self.assertIn("Ctrl", self.texts("bold"))
         self.press(lis, "k", CTRL)
-        self.assertEqual(self.texts("format")[:3], ["Ctrl", "+", "K"])
+        self.assertEqual(self.texts("bold"), ["Ctrl", "+", "K"])
         self.assertEqual(self.app.prefs.shortcuts, {})                  # (not yet: Enter changes it)
         self.press(lis, "Return")
         self.assertEqual(self.app.prefs.shortcuts, {"bold": "Ctrl+K"})
         self.assertIsNone(sv.recording)
-        self.assertEqual(self.texts("format"), ["Ctrl", "+", "K", "/", "I", "/", "U", "/", "T"])  # (still all Ctrl)
+        self.assertEqual(self.texts("bold"), ["Ctrl", "+", "K"])
         self.assertTrue(sv.key_restore["bold"].winfo_manager())
 
     def test_another_functions_key_is_refused(self):
@@ -170,7 +196,7 @@ class RecordTest(Case):
         self.press(lis, "Escape")
         self.assertIsNone(sv.recording)
         self.assertEqual(self.app.prefs.shortcuts, {})
-        self.assertEqual(self.texts("format"), ["Ctrl", "+", "B", "/", "I", "/", "U", "/", "T"])
+        self.assertEqual(self.texts("bold"), ["Ctrl", "+", "B"])
         self.assertEqual(self.nw.view, "settings")                      # (Esc did not leave Settings)
 
 
@@ -215,7 +241,7 @@ class BindTest(Case):
         self.click(sv.key_restore["bold"])
         self.assertEqual(self.app.prefs.shortcuts, {})
         self.assertFalse(sv.key_restore["bold"].winfo_manager())
-        self.assertEqual(self.texts("format"), ["Ctrl", "+", "B", "/", "I", "/", "U", "/", "T"])
+        self.assertEqual(self.texts("bold"), ["Ctrl", "+", "B"])
 
     def test_kept_after_a_restart(self):
         self.app.set_shortcut("bold", "Ctrl+K")
