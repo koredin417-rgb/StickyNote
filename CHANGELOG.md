@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.24 — 2026-12-01
+
+### Fixed
+- **No black boxes while the calendar's grip makes it bigger.** Each frame of the drag made the
+  window bigger first and drew it a frame later, so the part just uncovered showed black; now it
+  is drawn for the new size first, then sized and painted at once, as its grow and shrink are.
+
+### Code
+- The calendar (`ui_calendar.py`, 2,550 lines) split by role into mixins: its drawing
+  (`cal_draw.py`), its size and place (`cal_dock.py`), its view change (`cal_morph.py`) and its
+  days used (`cal_days.py`); 700 lines stay. An unused auto-layout fit and unused imports gone.
+
 ## 1.2.23 — 2026-12-01
 
 The UI's shared code tidied (the clean-up's second area). Nothing you see changes.
