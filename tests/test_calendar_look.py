@@ -164,6 +164,20 @@ class CalendarLookTest(unittest.TestCase):
         card = self._shown_card()
         self.assertEqual(bool(card.top.attributes("-topmost")), bool(self.cal.top.attributes("-topmost")))
 
+    def test_month_slide_ends_quietly_when_the_calendar_closes(self):
+        """v1.2.26 (review): › clicked, then the calendar closed (or its note minimized) in the slide's last
+        frames: the slide's end tidied the gone grid and showed an error. Closing stops the slide, and its
+        end leaves a gone grid alone."""
+        cal = self.cal
+        g = cal.grid
+        clock = anim.clock_of(g)
+        cal.next_month()
+        a = clock._anims.get((id(g), "canvas:paging"))
+        self.assertIsNotNone(a)                         # (sliding: the test tests)
+        self.nw.toggle_calendar()                       # (closed)
+        self.settle()
+        self.assertIsNone(clock._anims.get((id(g), "canvas:paging")))
+        a.done()                                        # (as its last frame would have run it: no error)
 
 class EnglishHeadTest(unittest.TestCase):
     """The head fits the mini view's width in English (long month names), at 100 % and 150 %."""

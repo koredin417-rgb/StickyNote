@@ -222,6 +222,10 @@ class Motion:
             if old is not None:
                 del self._items[pid]
                 superseded.add(pid)
+                if pid in starts or (pid == CAL and jump_cal is not None):
+                    win = self._window(pid)     # (its start is set anew: the old glide would turn it from
+                    if win is not None:         # where it is, across its note, v1.2.26)
+                        self.app.clock.stop(win, "box")
             if start == end and not (pid == CAL and sized):
                 if old is not None:             # stopped right where it now goes
                     self._stop_glide(pid)

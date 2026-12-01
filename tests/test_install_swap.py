@@ -26,11 +26,18 @@ class InstallSwapTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         root = Path(self._tmp.name)
         self.src, self.dest = root / "src" / "StickyNote", root / "Programs" / "StickyNote"
-        self._icons = patched(install, "_icons_changed", lambda: None)
-        self._icons.__enter__()
+        import main
+        import uuid
+        name = f"KMH_StickyNote_Installing_test_{uuid.uuid4().hex}"     # (its own: the mutex is the session's,
+        self._patches = [patched(install, "_icons_changed", lambda: None),  # one for every hidden desktop
+                         patched(install, "INSTALL_MUTEX", name),          # and the real app: v1.2.26)
+                         patched(main, "INSTALL_MUTEX", name)]
+        for p in self._patches:
+            p.__enter__()
 
     def tearDown(self):
-        self._icons.__exit__(None, None, None)
+        for p in reversed(self._patches):
+            p.__exit__(None, None, None)
         self._tmp.cleanup()
 
     def test_fresh_install_and_update(self):
@@ -76,6 +83,71 @@ class InstallSwapTest(unittest.TestCase):
         self.assertFalse((self.dest / "app/b.py").exists())
         self.assertFalse(backup.exists())
         self.assertFalse(install.recover(self.dest))
+
+    def killed_install(self):
+        """The install folder as a killed update leaves it (a.py new, its old one in the backup, b.py added)."""
+        backup = self.dest / install.BACKUP_DIR
+        tree(self.dest, {**BASE, "app/a.py": b"new", "app/b.py": b"add"})
+        write(backup / "app/a.py", b"old")
+        (backup / install.JOURNAL).write_text("replaced\tapp/a.py\nadded\tapp/b.py\n", encoding="utf-8")
+        return backup
+
+    def test_the_app_repairs_a_killed_install_when_it_starts(self):
+        """v1.2.26 (review): an update killed half way (power, a crash) left old and new files mixed, and
+        only the next install put them back: the app started from that mix. Now the app does, first."""
+        import main
+        backup = self.killed_install()
+        self.assertTrue(main.repair_install(self.dest / "app"))
+        self.assertEqual((self.dest / "app/a.py").read_bytes(), b"old")
+        self.assertFalse((self.dest / "app/b.py").exists())
+        self.assertFalse(backup.exists())
+        self.assertTrue(main.repair_install(self.dest / "app"))     # (nothing to do: it starts)
+
+    def test_while_an_install_runs_the_app_does_not_start_or_repair(self):
+        """Started (a double-click on the shortcut) while an update swaps the files: it leaves them alone
+        and does not start from them; the installer starts the app when it is done."""
+        import main
+        import winapi
+        backup = self.killed_install()
+        held = winapi.acquire_single_instance(main.INSTALL_MUTEX)
+        try:
+            self.assertFalse(main.repair_install(self.dest / "app"))
+        finally:
+            winapi.release_mutex(held)
+        self.assertEqual((self.dest / "app/a.py").read_bytes(), b"new")
+        self.assertTrue(backup.exists())
+
+    def test_the_installer_holds_its_mutex_while_it_swaps(self):
+        import main
+        import winapi
+        tree(self.src, {**BASE, "app/a.py": b"one"})
+        seen = []
+        real = install._sync_tree
+
+        def sync(*a, **k):
+            seen.append(winapi.instance_running(main.INSTALL_MUTEX))
+            return real(*a, **k)
+        with patched(install, "_sync_tree", sync):
+            install.install(self.src, self.dest, [])
+        self.assertTrue(seen and all(seen))
+        self.assertFalse(winapi.instance_running(main.INSTALL_MUTEX))   # (let go once done)
+
+    def test_main_does_not_start_while_an_install_runs(self):
+        """(Never a real app from here: the data folder is this test's, and the first start-up step
+        stops the run, so a main() that went on fails this test instead of starting the app.)"""
+        import main
+        import winapi
+
+        class Started(Exception):
+            pass
+
+        def set_up():
+            raise Started("main() went on to start the app")
+        with patched(main, "repair_install", lambda app_dir: False), \
+                patched(main, "data_folder", lambda: self.dest / "data"), \
+                patched(winapi, "acquire_single_instance", lambda name: object()), \
+                patched(winapi, "set_dpi_aware", set_up):
+            main.main()                             # (raises Started if it would start)
 
     def test_removed_file_in_removed_folder_comes_back(self):
         backup = self.dest / install.BACKUP_DIR

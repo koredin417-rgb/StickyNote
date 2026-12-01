@@ -163,11 +163,14 @@ class CalendarDrawMixin:
                 self._page_shift = to
 
         def done():
-            for mo in list(self._pages):
-                if mo != self.month:
-                    g.delete(_page_tag(mo))
-            g.dtag("paging")
-            g.dtag(_page_tag(self.month))
+            try:
+                for mo in list(self._pages):
+                    if mo != self.month:
+                        g.delete(_page_tag(mo))
+                g.dtag("paging")
+                g.dtag(_page_tag(self.month))
+            except tk.TclError:             # (the calendar closed in its last frames: v1.2.26)
+                pass
             self._end_paging()
         anim.clock_of(g).tween(g, "canvas:paging", -base, MONTH_SLIDE_MS,
                                read=lambda: float(self._page_shift), write=write, done=done)

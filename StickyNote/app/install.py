@@ -19,14 +19,13 @@ from pathlib import Path
 
 import shortcut
 import winapi
-from main import APP_ID, MUTEX_NAME, data_folder
+from main import APP_ID, BACKUP_DIR, INSTALL_MUTEX, MUTEX_NAME, data_folder
 
 EXE_NAME = "StickyNote.exe"         # an earlier build ran from this (still closed before an update)
 LINK_ICON = "sticky_note.ico"       # the shortcuts' icon: a name of its own, so Windows' icon cache shows the new one
 QUIT_SIGNAL = "quit.signal"         # for an older app (it polls for it); a newer one hears "quit" on its port
 
 PARTS = ("runtime", "app", "licenses")
-BACKUP_DIR = ".update-backup"           # under the install folder: the old files while an install runs
 JOURNAL = "journal.txt"                 # in it: what was changed, one line per file (_Swap)
 RESULT_FILE = "update-result.json"      # in the data folder, after --yes: what the app shows when it starts
 NO_WINDOW = subprocess.CREATE_NO_WINDOW     # helpers (powershell, taskkill): the update's installer has no console
@@ -226,21 +225,11 @@ def install(source: Path, dest: Path, link_dirs) -> list[Path]:
     shortcuts. Returns the shortcut paths. A failure while copying puts the old files back
     (and is raised); so does the next run after a killed one (recover)."""
     source, dest = Path(source), Path(dest)
-    recover(dest)
-    if source.resolve() != dest.resolve():
-        ours = ((dest / "app" / "main.py").exists() or (dest / "app" / "app.ico").exists()
-                or (dest.name.lower() == "stickynote" and (dest / "runtime" / "python.exe").exists()))
-        if not ours and any((dest / part).exists() for part in PARTS):
-            raise InstallError(f"{dest} 폴더에 다른 프로그램의 파일이 있어 설치하지 않았습니다.")
-        swap = _Swap(dest)
-        try:
-            for part in PARTS:
-                if (source / part).is_dir():
-                    _sync_tree(source / part, dest / part, swap, Path(part))
-        except BaseException:
-            swap.undo()
-            raise
-        swap.commit()
+    held = winapi.acquire_single_instance(INSTALL_MUTEX)    # (the app, started meanwhile, waits: main.py)
+    try:
+        _install_files(source, dest)
+    finally:
+        winapi.release_mutex(held)
     made = []
     exe = app_exe(dest)
     icon = dest / "app" / LINK_ICON
@@ -253,6 +242,26 @@ def install(source: Path, dest: Path, link_dirs) -> list[Path]:
         made.append(link)
     _icons_changed()
     return made
+
+
+def _install_files(source: Path, dest: Path) -> None:
+    """The program's files to ``dest``: a killed install's backup put back first, then the swap."""
+    recover(dest)
+    if source.resolve() == dest.resolve():
+        return
+    ours = ((dest / "app" / "main.py").exists() or (dest / "app" / "app.ico").exists()
+            or (dest.name.lower() == "stickynote" and (dest / "runtime" / "python.exe").exists()))
+    if not ours and any((dest / part).exists() for part in PARTS):
+        raise InstallError(f"{dest} 폴더에 다른 프로그램의 파일이 있어 설치하지 않았습니다.")
+    swap = _Swap(dest)
+    try:
+        for part in PARTS:
+            if (source / part).is_dir():
+                _sync_tree(source / part, dest / part, swap, Path(part))
+    except BaseException:
+        swap.undo()
+        raise
+    swap.commit()
 
 
 def app_exe(dest: Path) -> Path:

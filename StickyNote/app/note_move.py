@@ -109,10 +109,18 @@ class MoveMixin:
         """Right-click on the top row: what the icons, double-clicks and Alt do, in one menu."""
         return self._note_menu(event.x_root, event.y_root)
 
+    def _end_gesture(self) -> None:
+        """A drag or resize still going (the left button held) ends where it is: a menu opening now takes
+        the mouse, and the button's release would never reach the gesture (v1.2.26: the app stayed
+        "moving" for good, a resized note kept its frozen picture)."""
+        if getattr(self, "_drag", None) is not None or getattr(self, "_resize", None) is not None:
+            self._drag_end()
+
     def _note_menu(self, x, y, rail=False) -> PopupMenu:
         """The note's one menu (right-click on the top row, and ⋯ with ``rail``: plus the format
         buttons a short note has no room for). v1.2.6 (the user's trim): only what no button on
         screen does; a view button shows here only while the note is too short for it."""
+        self._end_gesture()
         app = self.app
         menu = PopupMenu(app, self.frame).swatches(self._swatch_colors(), self.note.color, self.set_color)
         if app.can_reopen():
@@ -154,6 +162,7 @@ class MoveMixin:
     def _menu_key(self, text):
         """Shift+F10 / the Menu key: in the memo text, its menu at the caret; else the note's menu
         under the top row. The menu takes the keys (↑ ↓ Enter, Esc)."""
+        self._end_gesture()
         try:
             if text and self.view == "home":
                 b = self.body.bbox("insert") or (0, 0, 0, 0)

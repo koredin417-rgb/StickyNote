@@ -129,6 +129,29 @@ class MorphTest(unittest.TestCase):
         self.assertTrue(cal.expanded)
         self.assertIsNone(cal._morph)
 
+    def test_reduced_never_shows_a_view_squashed_into_the_other_size(self):
+        """v1.2.26 (review): Reduced, as it ended it drew the new view's picture into the old box (the big
+        month squashed into the small card, the small one stretched over the big), and that faded out.
+        The old view's own picture, at its own size, is what fades."""
+        import cal_morph
+        self.app.set_motion("reduced")
+        cal = self.cal
+        drawn = []
+        real = cal_morph._Morph.frame
+
+        def frame(m, w, h, k):
+            drawn.append((w, h, k, m.new is not None, m.img.size))
+            return real(m, w, h, k)
+        for view in ("big", "mini"):
+            drawn.clear()
+            with __import__("_support").patched(cal_morph._Morph, "frame", frame):
+                cal.click_view(view)
+                self.assertIsNotNone(cal._morph, view)          # (a picture was shown: the test tests)
+                self.settle()
+            for w, h, k, _has_new, old_size in drawn:
+                self.assertEqual(k, 0.0, (view, w, h, k))      # (only the old view, never the new one)
+                self.assertEqual((w, h), old_size, view)        # (at its own size)
+
     def test_closing_mid_morph_never_pops_it_into_view(self):
         cal = self.cal
         cal.click_view("big")

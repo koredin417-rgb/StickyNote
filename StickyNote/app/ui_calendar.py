@@ -671,6 +671,10 @@ class CalendarPopup(CalendarDrawMixin, CalendarDockMixin, CalendarMorphMixin, Ca
         if self._click_job:
             self.grid.after_cancel(self._click_job)
             self._click_job = None
+        try:
+            anim.clock_of(self.grid).stop(self.grid)    # (a month sliding: its end would tidy a gone grid)
+        except tk.TclError:
+            pass
         if not animated or self._closing:
             anim.clock_of(self.top).stop(self.top)
             if self.top.winfo_exists():

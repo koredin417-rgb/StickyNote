@@ -136,6 +136,51 @@ class SaveSoonTest(unittest.TestCase):
         self.assertIn("keep me", json.dumps(data["notes"], ensure_ascii=False))
         self.assertIn(pid, [p["id"] for p in data["pads"]])
 
+    def test_a_broken_character_never_stops_saving(self):
+        """v1.2.26 (review): a lone half of an emoji (a surrogate, from a paste or an IME) cannot be written
+        as UTF-8: every save failed from then on, quit too, and all edits since were lost. The file keeps
+        it escaped, and it comes back as it was."""
+        body = self.nw.body
+        body.insert("1.0", "앞 \ud83d 뒤")
+        self.nw.sync_from_widgets()
+        held = self.nw.note.body                        # (Tk gives it back as escaped bytes: \udced\udca0\udcbd)
+        self.assertTrue(held.startswith("앞 ") and held.endswith(" 뒤"))
+        with self.assertRaises(UnicodeEncodeError):
+            held.encode("utf-8")
+        self.app.save_now()
+        self.assertFalse(self.app._dirty)
+        data = self.saved()
+        self.assertIn(held, [n["body"] for n in data["notes"]])
+        loaded = store.NoteStore(self.folder).load()
+        self.assertIn(held, [n.body for n in loaded.notes])
+        body.delete("1.0", "end")                        # (and the next save is the usual file)
+        body.insert("1.0", "다음 글")
+        self.nw.sync_from_widgets()
+        self.app.save_now()
+        self.assertIn("다음 글", (self.folder / "notes.json").read_text(encoding="utf-8"))
+
+    def test_notes_file_is_never_missing_when_the_last_step_fails(self):
+        """v1.2.26 (review): the save moved notes.json to the backup, then the new file in; when that last
+        move failed (antivirus or the indexer holding the file: a sharing violation), notes.json was gone
+        until the next good save. It stays, as it was, and the backup is kept too."""
+        st = self.app.store
+        before = self.saved()
+        self.nw.note.color = "#FFD6E7"
+        real = os.replace
+
+        def replace(src, dst):
+            if Path(dst) == st.path:
+                raise PermissionError(32, "being used by another process")
+            return real(src, dst)
+        with patched(store.os, "replace", replace):
+            with self.assertRaises(OSError):
+                st.save(list(self.app.notes.values()), [self.nw.pad], self.app.prefs)
+        self.assertTrue(st.path.exists())
+        self.assertEqual(self.saved(), before)
+        self.assertIsNotNone(st._read(st.backup))
+        st.save(list(self.app.notes.values()), [self.nw.pad], self.app.prefs)   # (then a good save)
+        self.assertIn("#FFD6E7", json.dumps(self.saved()))
+
 
 if __name__ == "__main__":
     unittest.main()

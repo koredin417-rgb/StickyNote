@@ -18,6 +18,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import uuid
 from dataclasses import asdict, dataclass, field, fields
 from datetime import date as _date
@@ -742,11 +743,14 @@ class NoteStore:
 
     def save(self, notes: list[Note], pads: list[Pad], prefs: Prefs | None = None) -> None:
         self.folder.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps({"version": FILE_VERSION,
-                              "notes": [asdict(n) for n in notes],
-                              "pads": [asdict(p) for p in pads],
-                              "prefs": asdict(prefs or Prefs())},
-                             ensure_ascii=False, separators=(",", ":"))      # (compact: loading takes both)
+        data = {"version": FILE_VERSION, "notes": [asdict(n) for n in notes], "pads": [asdict(p) for p in pads],
+                "prefs": asdict(prefs or Prefs())}
+        payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))  # (compact: loading takes both)
+        try:
+            payload.encode("utf-8")
+        except UnicodeEncodeError:          # a lone half of a character (a surrogate: Tk gives a paste's or an
+            payload = json.dumps(data, separators=(",", ":"))   # IME's back so): this file escaped, read back
+                                            # the same; UTF-8 can't hold it, and every save failed (v1.2.26)
         if payload == self._written and self.path.exists():
             self._daily_backup(payload)         # nothing changed since the last save
             return
@@ -758,14 +762,31 @@ class NoteStore:
         # the current file becomes the backup if it is good: known good when this app wrote it,
         # otherwise (the first save) read to check. One that can't be read is not replaced before
         # a copy of it is kept (if that fails, the OSError stops the save and the file stays).
+        # v1.2.26: the backup is a second name for the current file (a hard link: nothing copied; a copy
+        # where the disk has none), so notes.json is never missing: the new file replaces it in one step.
+        # (Moved away first, a failed last step, a file held by antivirus, left no notes.json.)
         if self.path.exists():
             if self._written is not None or self._read(self.path) is not None:
-                os.replace(self.path, self.backup)
+                self._keep_as_backup()
             else:
                 self._keep_unreadable()
         os.replace(tmp, self.path)
         self._written = payload
         self._daily_backup(payload)
+
+    def _keep_as_backup(self) -> None:
+        """notes.json, as it is, becomes notes.json.bak too: linked (or copied) to a new name beside it,
+        which then replaces the old backup."""
+        fresh = self.backup.with_name(self.backup.name + ".new")
+        try:
+            fresh.unlink()
+        except FileNotFoundError:
+            pass
+        try:
+            os.link(self.path, fresh)
+        except OSError:                     # (no hard links here: FAT, a network drive)
+            shutil.copyfile(self.path, fresh)
+        os.replace(fresh, self.backup)
 
     def _keep_unreadable(self, now: datetime | None = None) -> Path:
         """Copy notes.json, which can't be read, to notes.unreadable-YYYYmmdd-HHMMSS.json beside

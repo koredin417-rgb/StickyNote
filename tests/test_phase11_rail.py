@@ -377,6 +377,27 @@ class Review2Test(Case):
         self.assertGreaterEqual(len(flushed.calls), 5)
         self.assertGreaterEqual(len(flushed.calls), steps - 2, (len(flushed.calls), steps))
 
+    def test_the_first_frame_is_made_once(self):
+        """v1.2.26 (review): the slide drew its first frame itself, then the clock drew it again at once
+        (two full-note pictures, two pastes and two paints before the slide moved): only the clock's."""
+        import rail_calm
+        from _support import patched
+        seen = []
+        real = rail_calm.animate
+
+        def animate(cv, key, *a, **k):
+            if key == "slide":
+                seen.append(self.rail._cover.frames if self.rail._cover is not None else None)
+            return real(cv, key, *a, **k)
+        with patched(rail_calm, "animate", animate):
+            self.focus = self.hover = False
+            self.rail.check()
+            pump(self.app, lambda: seen, timeout=5)
+        if not seen:
+            self.skipTest("no picture here (no shot of the note)")
+        self.assertEqual(seen[0], 0)                    # (no frame drawn before the clock's first)
+        pump(self.app, lambda: self.rail._cover is None, timeout=5)
+
     def test_each_frame_nudges_the_alpha_under_and_back(self):
         """Each frame of a slide has Windows show a see-through note anew by setting its alpha a whole
         byte off and back. Two bytes UNDER: v1.2.14 tried a byte over, and on the user's screen the rail's

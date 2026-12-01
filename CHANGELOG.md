@@ -22,6 +22,27 @@ that failed first).
 - **Animations Reduced:** a minimize or restore whose fade was cut short (a calendar day clicked while
   the note came back) left the note stuck until the app restarted (no minimize, restore or fold, its
   moves not saved). It now ends a moment after its fade's time anyway.
+- **A broken character never stops saving.** Half of an emoji (from a paste or the IME) cannot be
+  written as UTF-8: every save failed from then on, quitting too, and the edits since were lost. That
+  file is written with it escaped, and it reads back as it was.
+- **notes.json is never missing.** A save moved it to the backup, then the new file in; when that last
+  step failed (antivirus or the indexer holding the file), there was no notes.json until the next good
+  save. The backup is now a second name for the old file, and the new one replaces it in one step.
+- **An update cut short is put right when the app starts.** Killed half way (power, a crash), it left
+  old and new files mixed until the next install; the app now puts the old ones back before it loads
+  anything, and while an update is installing, a start from the shortcut leaves its files alone.
+- **Right-click or the Menu key while dragging a note** no longer leaves the drag stuck (the whole app
+  stayed "moving": moves not saved, page changes skipped, the rail never resting).
+- **Animations Reduced:** switching the calendar between small and big no longer shows the new view
+  squashed into the old size (or stretched over it) as it fades.
+- **A minimized note's sticker stays on a screen:** dragged off it, or its monitor unplugged, it comes
+  back onto the nearest screen (the note could not be reached).
+- **A docked calendar changing sides** while it still glides no longer sweeps across its note.
+- **A calendar day clicked while its note is minimized and folded** shows the note unfolded at that
+  day (it came back folded, the day's list out of sight).
+- Closing the calendar during a month's slide shows no error.
+- A closed note's border settings are forgotten (a new window given its handle could show Windows'
+  default border).
 
 ### Faster, lighter
 - The transparency preview in Settings keeps one picture, drawn again in place (it kept one for every
@@ -30,6 +51,8 @@ that failed first).
 - An update no longer journals, moves and deletes every compiled `.pyc` of the installed runtime (an
   fsync a file); the first start after it need not compile the standard library again.
 - Window pictures (`winapi.snapshot`) take the bitmap out of its DC before reading it, as Windows asks.
+- The rail's slide draws its first frame once (it drew the whole note twice before it moved), and a
+  closed note lets go of its 19 pictures of the text (4-15 MB).
 
 ## 1.2.25 — 2026-12-01
 
