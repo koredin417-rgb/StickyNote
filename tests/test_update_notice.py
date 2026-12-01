@@ -125,6 +125,32 @@ class NoticeTest(Case):
         self.assertEqual(card.words.cget("text"), tr(u.error, e=u.error_detail))
         self.assertTrue(card.update_button.winfo_ismapped())
 
+    def test_its_note_closed_the_update_still_reports(self):
+        """v1.2.26 (review): Update clicked, then the card's note closed: the card left listening wrote to
+        its gone labels at the next news, the error stopped the app's polling, and later news never
+        showed. The card goes with its note."""
+        nw = self.start()
+        self.heard()
+        other = self.app.new_window(from_window=nw)
+        self.settle()
+        card = nw.update_card
+        self.click(card.update_button)
+        self.assertTrue(pump(self.app, lambda: self.app.updater.state == "error", timeout=3))
+        self.settle()
+        errors = []
+        self.app.root.report_callback_exception = lambda *e: errors.append(e[1])
+        nw.close()
+        self.settle(0.5)
+        self.assertNotIn(card._sync, self.app.updater.listeners)
+        calls = self.download.call_count
+        self.app.updater._apply({"state": "available"})   # (more news: a check found it again,
+        self.app.update_install()                        # downloading, then the error again)
+        self.assertTrue(pump(self.app, lambda: self.download.call_count > calls
+                             and self.app.updater.state == "error", timeout=3))
+        self.settle()
+        self.assertEqual(errors, [])
+        self.assertIn(other.win, [w.win for w in self.app.windows.values()])
+
     def test_later_closes_it_and_the_dot_shows(self):
         nw = self.start()
         self.heard()

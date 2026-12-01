@@ -3,6 +3,8 @@ and fades into the page RAIL_REST_MS after it has neither; its room stays (no re
 숨기기" in Settings: on for new users, off for people updating."""
 import json
 import tempfile
+import time
+import tkinter as tk
 import unittest
 from pathlib import Path
 
@@ -623,6 +625,42 @@ class Review2Test(Case):
         self.assertLess(max(best) * 1000, 30, [[round(x * 1000, 1) for x in r] for r in runs])
         key, pics = self.rail._wrap_pics
         self.assertGreater(len(pics), 5)                    # (a picture every few px, as before)
+
+    def test_warming_stays_inside_the_note(self):
+        """v1.2.26 (the user's recording, 8-10 s: a long faint band under the note, twice, ~0.25 s): the
+        unseen copy of the text was one window of all 19 copies stacked, the note's width by 19 of its
+        heights, reaching far below it (1/255 of the note's colour showed there, and it took the clicks).
+        The copy stays inside the note's own box, under it, and the pictures are as before."""
+        nw = self.nw
+        nw.body.insert("1.0", chr(10).join("line %d: " % i + "word " * 12 for i in range(40)))
+        self.settle()
+        self.rail._wrap_pics = None
+        win = nw.win
+        box = (win.winfo_rootx(), win.winfo_rooty(),
+               win.winfo_rootx() + win.winfo_width(), win.winfo_rooty() + win.winfo_height())
+        seen = []
+        self.rail._warm_wrap()
+        end = time.perf_counter() + 4
+        while time.perf_counter() < end and getattr(self.rail, "_wrap_pics", None) is None:
+            top = getattr(self.rail, "_wrap_top", None)
+            if top is not None:
+                try:
+                    if top.winfo_ismapped():
+                        x, y = top.winfo_rootx(), top.winfo_rooty()
+                        seen.append((x, y, x + top.winfo_width(), y + top.winfo_height()))
+                except tk.TclError:
+                    pass
+            self.app.root.dooneevent(2)
+        self.assertIsNotNone(self.rail._wrap_pics)
+        self.assertTrue(seen)
+        for r in seen:
+            self.assertTrue(box[0] <= r[0] and box[1] <= r[1] and r[2] <= box[2] and r[3] <= box[3], (r, box))
+        key, pics = self.rail._wrap_pics
+        h = nw.body.winfo_height()
+        self.assertGreater(len(pics), 5)
+        for width, pic in pics:                             # (each the text at its width, the body's height)
+            self.assertEqual(pic.size, (width, h))
+        self.assertEqual(pics[-1][0], self.rail._wrap_target()[1])
 
     def test_a_wrong_text_picture_is_never_blended(self):
         """v1.2.13 (the user's screenshot: a second rail beside the first): a picture made ahead that is

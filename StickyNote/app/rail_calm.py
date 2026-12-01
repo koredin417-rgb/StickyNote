@@ -418,9 +418,11 @@ class CalmRail:
             return None
 
     def _warm_wrap(self):
-        """An unseen copy of the memo text (a peer: the same text and tags) at the other width, under the
-        note at 1/255 opacity; once painted, its picture kept for the next slide (if it is of this text:
-        _wrap_pic_matches), and the copy gone."""
+        """An unseen copy of the memo text (a peer: the same text and tags) at the other widths, under the
+        note at 1/255 opacity; its picture at each width kept for the next slide (if it is of this text:
+        _wrap_pic_matches), and the copy gone. v1.2.26: one copy, inside the note's own box, laid out at
+        one width a quiet moment and captured there (the 19 copies stacked made a window 19 note heights
+        tall below the note: the user's recording showed it there, faintly, and it took the clicks)."""
         self._wrap_job = None
         got = self._wrap_target()
         if got is None or self._cover is not None or self.app.moving:
@@ -434,18 +436,27 @@ class CalmRail:
         sign = 1 if target > w0 else -1
         widths = list(range(w0 + sign * step, target, sign * step)) + [target]
         try:
-            h = b.winfo_height()
-            top = tk.Toplevel(nw.win)
+            h, wide = b.winfo_height(), max(widths)
+            win = nw.win
+            x = max(win.winfo_rootx(), b.winfo_rootx() + w0 - wide)    # (right-aligned with the text: a wider
+            y = b.winfo_rooty()                                         # one takes the rail's place, in the note)
+            top = tk.Toplevel(win)
             top.withdraw()
             top.overrideredirect(True)
-            top.geometry(f"{max(widths)}x{h * len(widths)}+{b.winfo_rootx()}+{b.winfo_rooty()}")
+            top.geometry(f"{wide}x{h}+{x}+{y}")
             top.attributes("-alpha", 1 / 255)   # (drawn as any window, never seen: 0.4 %, under the note; a
             top.deiconify()                     # cloaked copy gave a picture of the screen there on the
-            top.lower(nw.win)                   # user's, a second rail, v1.2.13)
+            top.lower(win)                      # user's, a second rail, v1.2.13)
+            path = top._w + ".wrap"
+            b.peer_create(path)
+            for opt in ("font", "padx", "pady", "spacing1", "spacing2", "spacing3", "wrap", "bg", "fg",
+                        "borderwidth", "highlightthickness", "relief", "tabs"):
+                top.tk.call(path, "configure", f"-{opt}", b.cget(opt))
+            top.tk.call(path, "configure", "-insertwidth", 0)
         except tk.TclError:
             return
         self._wrap_top = top
-        made = [0]
+        pics = []
 
         def gone():
             if self._wrap_top is top:
@@ -455,47 +466,35 @@ class CalmRail:
             except tk.TclError:
                 pass
 
-        def add_next():                     # one copy laid out a quiet moment (v1.2.16: all 19 at once held
-            if self._wrap_top is not top:   # the app 94-122 ms, traced); input runs between them
+        def take_next():                    # one width laid out and captured a quiet moment (v1.2.16: all 19
+            if self._wrap_top is not top:   # at once held the app 94-122 ms, traced); input runs between them
                 return
             if self._cover is not None or self.app.moving or (self._wrap_target() or (None,))[0] != key:
                 gone()
                 return
-            i = made[0]
-            if i == len(widths):
-                try:
-                    nw.win.after(RAIL_WRAP_PAINT_MS, lambda: self.app.clock.quiet(take))   # (never in a motion's frames)
-                except tk.TclError:
-                    gone()
-                return
+            i = len(pics)
             try:
-                path = top._w + f".wrap{i}"
-                b.peer_create(path)
-                for opt in ("font", "padx", "pady", "spacing1", "spacing2", "spacing3", "wrap", "bg", "fg",
-                            "borderwidth", "highlightthickness", "relief", "tabs"):
-                    top.tk.call(path, "configure", f"-{opt}", b.cget(opt))
-                top.tk.call(path, "configure", "-insertwidth", 0)
-                top.tk.call("place", path, "-x", 0, "-y", i * h, "-width", widths[i], "-height", h)
+                top.tk.call("place", path, "-x", 0, "-y", 0, "-width", widths[i], "-height", h)
                 top.tk.call(path, "yview", key[7])
                 top.update_idletasks()
+                winapi.paint_now(top)
+                img = capture(top, drawn=True)          # (its own drawing: ~4x quicker than PrintWindow)
             except tk.TclError:
                 gone()
                 return
-            made[0] = i + 1
-            self.app.clock.quiet(add_next)
-
-        def take():
-            if self._wrap_top is not top:
-                return
-            try:
-                if self._wrap_target() is not None and self._wrap_target()[0] == key:
-                    img = capture(top, drawn=True)      # (its own drawing: ~4x quicker than PrintWindow)
-                    if img is not None and img.size == (max(widths), h * len(widths)):
-                        pics = [(width, img.crop((0, i * h, width, (i + 1) * h))) for i, width in enumerate(widths)]
-                        self._wrap_pics = (key, pics)
-            finally:
+            if img is None or img.size != (wide, h):
                 gone()
-        add_next()
+                return
+            pics.append((widths[i], img.crop((0, 0, widths[i], h))))
+            if len(pics) == len(widths):
+                self._wrap_pics = (key, pics)
+                gone()
+                return
+            self.app.clock.quiet(take_next)
+        try:                                # (its first paint once it is on the screen, then a width at a time)
+            nw.win.after(RAIL_WRAP_PAINT_MS, lambda: self.app.clock.quiet(take_next))   # (never in a motion's frames)
+        except tk.TclError:
+            gone()
 
     def _reflowed(self, reflow, k):
         """Live re-flow: the text as it breaks at this frame's width (pictures made ahead). A word moving to

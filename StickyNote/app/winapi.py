@@ -346,6 +346,9 @@ def snapshot(win, drawn=False):
             return None
         bih = BIH(biSize=ctypes.sizeof(BIH), biWidth=w, biHeight=-h, biPlanes=1, biBitCount=32)
         buf = ctypes.create_string_buffer(w * h * 4)
+        if old:                                             # (GetDIBits wants the bitmap out of any DC)
+            gdi32.SelectObject(mdc, old)
+            old = None
         if not gdi32.GetDIBits(mdc, bmp, 0, h, buf, ctypes.byref(bih), 0):
             return None
         return w, h, buf

@@ -172,9 +172,8 @@ class CalendarDaysMixin:
         else:
             app.discard_note(note)
         app.request_save()
-        app.refresh_lists()
-        if self._drawn_now():
-            self.draw()
+        app.refresh_lists()                 # (every open calendar drawn again: this one may be closed by now,
+                                            # its canvas gone, v1.2.26)
 
     def _drop_chip(self, event):
         d, self._chip_drag = self._chip_drag, None

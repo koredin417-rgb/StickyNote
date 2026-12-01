@@ -1580,7 +1580,7 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             return
         self.rolling = True
         if mode == "reduced":
-            fade(win, "fade", alpha, 0.0, CLOSE_FADE_MS, done=finish, ease=anim.ease_in)
+            self._fade_then(alpha, 0.0, CLOSE_FADE_MS, finish, ease=anim.ease_in)
             return
         bar, slide = min(shown, self.collapsed_height()), px(40)
         self._roll_cover(self._shot())
@@ -1625,7 +1625,7 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             self._roll_geometry(shown)
             win.deiconify()
             self.minimized = False
-            fade(win, "fade", 0.0, alpha, OPEN_FADE_MS, done=finish)
+            self._fade_then(0.0, alpha, OPEN_FADE_MS, finish)
             return
         if animate:                         # its picture from when it went, if it still looks that way
             self._roll_cover(self._kept_shot(shown))
@@ -1655,10 +1655,32 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             self.sticker.destroy()
             self.sticker = None
 
+    def _fade_then(self, start, end, ms, finish, ease=anim.ease_out):
+        """Reduced minimize / restore: the window fades, then ``finish`` (once). A fade stopped on the way
+        (a page change takes the window's opacity, a Reduced crossfade replaces it) never runs its done:
+        ``finish`` then runs a moment after the fade's time anyway (v1.2.26: the note stayed "rolling"
+        until the app restarted: no minimize, restore or fold, its moves not saved)."""
+        ran = [False]
+
+        def once():
+            if not ran[0]:
+                ran[0] = True
+                job = self._jobs.pop("fade_end", None)      # (ended by its fade: the stand-by goes)
+                if job is not None:
+                    try:
+                        self.win.after_cancel(job)
+                    except tk.TclError:
+                        pass
+                finish()
+        fade(self.win, "fade", start, end, ms, done=once, ease=ease)
+        self._later("fade_end", ms + FADE_END_GRACE_MS, once)
+
     def destroy(self, later=False):
         """Close for good. ``later``: the window (faded out already) is hidden now and destroyed
         once nothing moves; taking a note's widgets down costs more than a frame (B4)."""
         self._hide_sticker()
+        if self.update_card is not None:    # (its card listens to the updater: v1.2.26)
+            self.update_card.close()
         if "sync" in self._jobs and self.win.winfo_exists():    # typed just before: keep it
             self.sync_from_widgets()
         self.close_calendar(remember=True)

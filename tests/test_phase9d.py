@@ -614,6 +614,54 @@ class SettingsPagesTest(Case):
         self.assertEqual(self.app.prefs.pin_limit, min(limit + 1, sv.pin_step.hi))
         self.assertEqual(sv.pin_step.num.cget("text"), str(self.app.prefs.pin_limit))
 
+    def test_pinned_count_shows_the_same_in_every_settings(self):
+        """v1.2.26 (review): the count raised in one note's Settings showed the old one in another's, and
+        stepping from there brought it down again (unpinning memos)."""
+        sv = self.open()
+        other = self.app.new_window(from_window=self.nw)
+        self.settle()
+        other.show_settings()
+        self.settle()
+        sv2 = other.settings_view
+        limit = self.app.prefs.pin_limit
+        sv.list.show("set_pin_limit")
+        self.settle(0.05)
+        sv.pin_step.plus.event_generate("<ButtonRelease-1>")
+        self.settle(0.05)
+        self.assertEqual(self.app.prefs.pin_limit, limit + 1)
+        self.assertEqual(sv2.pin_step.value, limit + 1)
+        sv2.list.show("set_pin_limit")
+        self.settle(0.05)
+        sv2.pin_step.plus.event_generate("<ButtonRelease-1>")
+        self.settle(0.05)
+        self.assertEqual(self.app.prefs.pin_limit, limit + 2)    # (from what it shows, which is the count)
+
+    def test_transparency_preview_keeps_one_picture(self):
+        """v1.2.26 (review): every value the slider passed kept its own preview picture for good (up to 91
+        per note colour, ~190 KB each at 150 %). One picture, drawn again in place."""
+        sv = self.open()
+        sv.open("set_transparency", animated=False)
+        self.settle(0.1)
+        kept = self.app.icons._photos
+        first = None
+        for t in range(0, 91, 3):
+            self.app.set_transparency(t)
+            self.settle(0.01)
+            if first is None:
+                first = sv._alpha_shown._photo
+        self.assertLessEqual(len([k for k in kept if k and k[0] == "alpha_preview"]), 1)
+        shown = sv._alpha_shown._photo
+        self.assertEqual(str(sv._alpha_shown.cget("image")), str(shown))
+        self.assertEqual(shown.width(), first.width())
+        def pixel():
+            return str(self.app.root.tk.call(str(sv._alpha_shown._photo), "get", self.app.px(100), self.app.px(40)))
+        self.app.set_transparency(0)                        # (it shows the value: the note's patch changed)
+        self.settle(0.01)
+        r1 = pixel()
+        self.app.set_transparency(90)
+        self.settle(0.01)
+        self.assertNotEqual(r1, pixel())
+
     def test_top_bar_names_the_open_page(self):
         sv, nw = self.open(), self.nw
         sv.open("set_snap", animated=False)
@@ -640,11 +688,13 @@ class SettingsPagesTest(Case):
         sv = self.open()
         sv.open("set_transparency", animated=False)
         self.settle(0.05)
-        before = sv._alpha_preview(self.nw.pad.transparency)
+        def pixel():                        # (v1.2.26: one picture drawn again in place: what it shows)
+            return str(self.app.root.tk.call(str(sv._alpha_shown._photo), "get", self.app.px(100), self.app.px(40)))
+        before = pixel()
         self.app.set_transparency(40)
         self.settle(0.1)
         self.assertEqual(sv.alpha_box.var.get(), "40")
-        self.assertIsNot(sv._alpha_preview(40), before)
+        self.assertNotEqual(pixel(), before)
 
 
 class ChipHoverTest(Case):
