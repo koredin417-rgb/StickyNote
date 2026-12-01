@@ -66,7 +66,8 @@ class RegistryMixin:
 
     def _open(self, pad: Pad, note: Note, fade_in=False, show=True) -> NoteWindow:
         pad.note_id = note.id
-        pad.transparency = self.prefs.transparency     # one transparency for every note
+        if self.prefs.transparency_all:             # one transparency for every note (else each its own:
+            pad.transparency = self.prefs.transparency  # a new one has its template's, v1.2.18)
         self._place(pad)
         nw = self.windows[pad.id] = NoteWindow(self, pad, note, fade_in=fade_in, show=show)
         self.space_changed()                        # it takes up space now

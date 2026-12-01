@@ -306,17 +306,33 @@ class SettingsMixin:
         self.request_save()
 
     def set_transparency(self, percent, source=None):
-        """See-through percent (0..90) of every note window, its calendar and preview."""
+        """See-through percent (0..90) of every note window, its calendar and preview; with "apply to
+        all notes" off (v1.2.18), of ``source``'s window only."""
         value = max(0, min(90, int(round(float(percent)))))
-        self.prefs.transparency = value
-        for w in self.windows.values():
+        if self.prefs.transparency_all or source is None:
+            self.prefs.transparency = value
+            targets = list(self.windows.values())
+        else:
+            targets = [source]
+        for w in targets:
             w.pad.transparency = value
             w._apply_alpha()
-            sv = w._settings_view
-            if w is not source and w.view == "settings" and sv is not None and "set_transparency" in sv.pages:
-                sv.alpha.set(value)                         # the other notes' sliders follow
-                sv.alpha_box.set(value)
+        self._sync_alpha_views()                            # every Settings' sliders and boxes follow
         self.request_save()
+
+    def set_transparency_all(self, on, source=None):
+        """"Apply to all notes" (v1.2.18): on again, every note takes ``source``'s transparency."""
+        self.prefs.transparency_all = bool(on)
+        if on and source is not None:
+            self.set_transparency(source.pad.transparency, source)
+        self._sync_alpha_views()
+        self.request_save()
+
+    def _sync_alpha_views(self):
+        for w in self.windows.values():
+            sv = w._settings_view
+            if sv is not None:
+                sv.sync_alpha()
 
     def set_note_size(self, nw: NoteWindow):
         """Menu "Use this size for new notes" (again: back to "like the note it came from")."""

@@ -1857,14 +1857,12 @@ class SettingsView(SettingsPages):
         self.sync()
 
     def _alpha_moved(self, value):
-        if not self._syncing:
+        if not self._syncing:               # (every slider and number follows: App._sync_alpha_views)
             self.nw.set_transparency(value)
-            self.alpha_box.set(self.nw.pad.transparency)
 
     def _alpha_typed(self, value):
         if not self._syncing:
             self.nw.set_transparency(value)
-            self.alpha.set(self.nw.pad.transparency)
 
     def _export(self):
         name = f"{tr('export_name')}-{date.today().isoformat()}.txt"

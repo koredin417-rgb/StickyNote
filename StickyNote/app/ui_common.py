@@ -1662,6 +1662,30 @@ class Slider(tk.Canvas):
         self._draw()
 
 
+class CheckBox(tk.Frame):
+    """A box to tick and its words (v1.2.18: "Apply to all notes"). A click on either calls
+    ``command(not on)``; ``set`` shows a state. The box is a smooth picture (todo_box_photo)."""
+
+    def __init__(self, master, app, text, command):
+        super().__init__(master, bd=0, cursor="hand2")
+        self.app, self.command, self.on = app, command, False
+        self.box = tk.Label(self, bd=0, cursor="hand2")
+        self.box.pack(side="left")
+        self.words = tk.Label(self, text=text, bd=0, cursor="hand2", font=(UI_FONT, 9))
+        self.words.pack(side="left", padx=(app.px(6), 0))
+        for w in (self, self.box, self.words):
+            w.bind("<ButtonRelease-1>", lambda e: self.command(not self.on))
+
+    def set(self, on, ink, bg):
+        """On: a box filled in ``ink`` with a tick in ``bg``; off: ringed in ``ink``."""
+        self.on = bool(on)
+        photo = todo_box_photo(self.app, self.app.px(14), self.on, ink, ink, bg, bg)
+        self.configure(bg=bg)
+        self.box.configure(image=photo, bg=bg)
+        self.box._photo = photo
+        self.words.configure(bg=bg, fg=ink)
+
+
 def _triangle(color, size, up):
     """A smooth (anti-aliased) triangle pointing up or down, as a Pillow image."""
     s = 4
