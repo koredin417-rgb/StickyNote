@@ -32,7 +32,7 @@ class Case(unittest.TestCase):
             close_app(self.app)
         self._tmp.cleanup()
 
-    def start(self, tag="v9.0.0", at_open=True, fail=False):
+    def start(self, tag="v9.0.0", at_open=True, fail=False, installed=True):
         """The app with a fake GitHub (``tag`` its latest, or no network: ``fail``); its own check at
         start-up soon (``at_open``) or far off."""
         def get(url, headers):
@@ -42,8 +42,10 @@ class Case(unittest.TestCase):
         self.get = Spy(wraps=get)
         with patched(App, "AUTO_UPDATE", True), patched(App, "AUTO_UPDATE_MS", 200 if at_open else 10 ** 8):
             self.app = make_app(self.folder)
-        self.app.updater = updater.Updater(self.folder / "Programs" / "StickyNote" / "app", get=self.get,
-                                           download=Spy(), popen=Spy(), temp_dir=self.folder / "temp",
+        self.download = Spy()                   # (it writes nothing: the install ends in an error)
+        app_dir = self.folder / ("Programs" if installed else "repo") / "StickyNote" / "app"
+        self.app.updater = updater.Updater(app_dir, get=self.get, download=self.download, popen=Spy(),
+                                           temp_dir=self.folder / "temp",
                                            install_dir=self.folder / "Programs" / "StickyNote")
         pump(self.app, lambda: len(self.app.windows) == 1)
         self.nw = next(iter(self.app.windows.values()))
@@ -84,40 +86,66 @@ class CheckTest(Case):
 
 
 class NoticeTest(Case):
-    def test_a_dot_on_every_notes_gear(self):
-        nw = self.start()
-        self.heard()
-        self.assertTrue(nw.btn_settings.badge)
-        other = self.app.new_window(from_window=nw)
-        self.settle()
-        self.assertTrue(other.btn_settings.badge)       # (a note opened since: the dot too)
+    """v1.2.21 (the user): the popup asks "Update now?" with Update and Later. Update installs at once,
+    no page opened; Later (or x) puts the red dot on the gear until the update is in. No dot while
+    the popup asks."""
 
-    def test_a_popup_beside_the_gear_says_which_version(self):
+    def test_a_popup_asks_and_no_dot_while_it_does(self):
         nw = self.start()
         self.heard()
         card = nw.update_card
         self.assertIsNotNone(card)
         self.assertTrue(card.top.winfo_ismapped())
         self.assertIn("9.0.0", card.title.cget("text"))
-        self.assertIn(version.VERSION, card.words.cget("text"))
+        self.assertEqual(card.words.cget("text"), tr("upd_card_ask", v=version.VERSION))
+        self.assertEqual(card.update_button.cget("text"), tr("upd_card_update"))
+        self.assertEqual(card.later_button.cget("text"), tr("upd_later"))
+        self.assertFalse(nw.btn_settings.badge)
         gear = nw.btn_settings
         self.assertLess(abs(card.top.winfo_rooty() + card.top.winfo_height()
                             - (gear.winfo_rooty() + gear.winfo_height())), self.app.px(40))   # (by the gear)
 
-    def test_its_button_opens_the_update_page(self):
+    def test_update_installs_at_once_without_a_page(self):
         nw = self.start()
         self.heard()
-        self.click(nw.update_card.go)
-        self.assertIsNone(nw.update_card)
-        self.assertEqual(nw.view, "settings")
-        self.assertEqual(nw.settings_view.opened, "set_update")
-        self.assertTrue(nw.btn_settings.badge)          # (the dot stays until the update is in)
+        card = nw.update_card
+        self.click(card.update_button)
+        self.assertTrue(pump(self.app, lambda: self.download.call_count == 1, timeout=3))
+        self.assertEqual(nw.view, "home")               # (no Settings page opened)
+        self.assertIs(nw.update_card, card)             # (it stays, saying how it goes)
 
-    def test_x_closes_it_and_it_does_not_come_back_for_that_version(self):
+    def test_an_install_error_shows_in_it_and_update_again(self):
+        nw = self.start()
+        self.heard()
+        card = nw.update_card
+        self.click(card.update_button)
+        self.assertTrue(pump(self.app, lambda: self.app.updater.state == "error", timeout=3))
+        self.settle()
+        u = self.app.updater
+        self.assertEqual(card.words.cget("text"), tr(u.error, e=u.error_detail))
+        self.assertTrue(card.update_button.winfo_ismapped())
+
+    def test_later_closes_it_and_the_dot_shows(self):
+        nw = self.start()
+        self.heard()
+        self.click(nw.update_card.later_button)
+        self.assertIsNone(nw.update_card)
+        self.assertTrue(nw.btn_settings.badge)
+        other = self.app.new_window(from_window=nw)
+        self.settle()
+        self.assertTrue(other.btn_settings.badge)       # (a note opened since: the dot too)
+
+    def test_x_is_later_too(self):
         nw = self.start()
         self.heard()
         self.click(nw.update_card.close_button)
         self.assertIsNone(nw.update_card)
+        self.assertTrue(nw.btn_settings.badge)
+
+    def test_not_asked_again_for_that_version_the_dot_reminds(self):
+        nw = self.start()
+        self.heard()
+        self.click(nw.update_card.later_button)
         close_app(self.app)
         self.app = None
         nw = self.start()                               # (opened again: checked again)
@@ -125,16 +153,25 @@ class NoticeTest(Case):
         self.assertIsNone(nw.update_card)
         self.assertTrue(nw.btn_settings.badge)
 
-    def test_a_newer_one_pops_up_again(self):
+    def test_a_newer_one_asks_again(self):
         nw = self.start()
         self.heard()
-        self.click(nw.update_card.close_button)
+        self.click(nw.update_card.later_button)
         close_app(self.app)
         self.app = None
         nw = self.start(tag="v9.1.0")
         self.heard()
         self.assertIsNotNone(nw.update_card)
         self.assertIn("9.1.0", nw.update_card.title.cget("text"))
+
+    def test_where_it_cannot_update_itself_update_opens_the_page(self):
+        """(A run from the repo or an unzipped folder never overwrites itself: the page says so.)"""
+        nw = self.start(installed=False)
+        self.heard()
+        self.click(nw.update_card.update_button)
+        self.assertEqual(self.download.call_count, 0)
+        self.assertIsNone(nw.update_card)
+        self.assertEqual(nw.settings_view.opened, "set_update")
 
     def test_no_news_nothing_shows(self):
         nw = self.start(tag="v0.0.1")

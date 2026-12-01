@@ -179,7 +179,8 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         self.updater = _updater.Updater(Path(_updater.__file__).resolve().parent, data_folder=Path(folder))
         self._update_job = None
         self.auto_update = self.AUTO_UPDATE         # (tests: off; see AUTO_UPDATE)
-        self.update_waiting = None                  # a newer version found: the gear's dot (v1.2.19)
+        self.update_waiting = None                  # a newer version found (v1.2.19)
+        self.update_dot = False                     # ... the gear's red dot: after Later, or found unasked
         self._auto_checking = False
 
         data = self.store.load()
@@ -268,25 +269,29 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         self._update_poll_soon()
 
     def _update_heard(self) -> None:
-        """The updater's news: a newer version puts the dot on every note's gear and, found by a
-        check of its own, a popup once a version beside the gear of the note used last."""
+        """The updater's news: a newer version found by a check of its own asks, once a version, in a
+        popup beside the gear of the note used last ("Update now?", v1.2.21); asked before (or found
+        on the Update page), the red dot on every note's gear reminds instead."""
         u = self.updater
-        if u.state == "available" and u.release is not None:
-            v = u.release.version
-            if v != self.update_waiting:
-                self.update_waiting = v
-                for w in self.windows.values():
-                    if w.win.winfo_exists():
-                        w.btn_settings.set_badge(True)
-            if self._auto_checking and self.prefs.update_told != v:
+        if u.state == "available" and u.release is not None and u.release.version != self.update_waiting:
+            v = self.update_waiting = u.release.version
+            target = self.last_note if self.last_note in self.windows.values() else None
+            target = target or next(iter(self.windows.values()), None)
+            if self._auto_checking and self.prefs.update_told != v and target is not None                     and target.win.winfo_exists():
                 self.prefs.update_told = v
                 self.request_save()
-                target = self.last_note if self.last_note in self.windows.values() else None
-                target = target or next(iter(self.windows.values()), None)
-                if target is not None and target.win.winfo_exists():
-                    target.show_update_card(v)
+                target.show_update_card(v)
+            else:
+                self.update_later()
         if u.state != "checking":
             self._auto_checking = False
+
+    def update_later(self) -> None:
+        """Not now (the popup's Later or x): the red dot on every note's gear until the update is in."""
+        self.update_dot = True
+        for w in self.windows.values():
+            if w.win.winfo_exists():
+                w.btn_settings.set_badge(True)
 
     def update_install(self) -> None:
         """Its Update now: the installer it starts closes this app and opens the new version."""

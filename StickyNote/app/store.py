@@ -505,6 +505,7 @@ class Pad(_Tracked):
     # per screen setup (N5): {setup_key: {"x", "y", "w", "h", "links": [...], "stacked": bool}}
     setups: dict = field(default_factory=dict)
     calendar_side: str | None = None    # which side of the note its calendar docks on: one of CALENDAR_SIDES
+    calendar_home: str | None = None    # ... the side it was put on: back there once it has room (v1.2.21)
     calendar_auto_big: bool = False     # ... switched to the big view by the stretch rule ("auto-big", C2)
     calendar_hold: str | None = None    # ... your own mini/big click, held (C2): one of CALENDAR_HOLDS, None = none
     calendar_tile_block: list | None = None     # ... [cols, rows] of tiles it takes in auto layout (L2)
@@ -541,6 +542,7 @@ class Pad(_Tracked):
         self.links = _links(self.links, self.id)
         self.setups = _clean_setups(self.setups, self.id)
         self.calendar_side = _choice(self.calendar_side, CALENDAR_SIDES)
+        self.calendar_home = _choice(self.calendar_home, CALENDAR_SIDES)
         self.calendar_auto_big = _flag(self.calendar_auto_big)
         self.calendar_hold = _choice(self.calendar_hold, CALENDAR_HOLDS)
         self.calendar_tile_block = _ints(self.calendar_tile_block, 2, 1, TILE_BLOCK_MAX)

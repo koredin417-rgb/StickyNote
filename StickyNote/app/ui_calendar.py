@@ -486,7 +486,7 @@ class CalendarPopup:
                 self.cell_w = max(self.cell_w, -(-(head.winfo_reqwidth() - 2 * px(4)) // 7))
 
     CARRIED = ("calendar_docked", "calendar_expanded", "calendar_pos", "calendar_big_pos",
-               "calendar_big_cell", "calendar_small_cell", "calendar_side", "calendar_auto_big",
+               "calendar_big_cell", "calendar_small_cell", "calendar_side", "calendar_home", "calendar_auto_big",
                "calendar_hold", "calendar_tile_block", "calendar_setups")    # its settings go with it to a new note
 
     def _note(self):
@@ -717,8 +717,12 @@ class CalendarPopup:
             fits[s], sizes[s] = (v, auto_big, hold, b), (b[2] - b[0], b[3] - b[1])
         center = geom.center(self.target_box) if self.target_box is not None else None
         given = side if side in calgeom.SIDES else None
+        home = pad.calendar_home if pad.calendar_home in calgeom.SIDES else None
         chosen, clear = None, False
-        if given and geom.fits_one(fits[given][3], areas) and (
+        if (home and home != given and geom.fits_one(fits[home][3], areas)    # (v1.2.21: it left its own side
+                and geom.is_free(fits[home][3], areas, obstacles, gap)):       # for lack of room: back now)
+            chosen, clear = home, True
+        elif given and geom.fits_one(fits[given][3], areas) and (
                 keep or geom.is_free(fits[given][3], areas, obstacles, gap)):
             chosen, clear = given, geom.is_free(fits[given][3], areas, obstacles, gap)
         else:
@@ -733,6 +737,8 @@ class CalendarPopup:
             return None, "mini", b, False
         v, auto_big, hold, b = fits[chosen]
         pad.calendar_side = chosen
+        if home is None:                    # (its first side is its own; the user's lock sets it later)
+            pad.calendar_home = chosen
         self._plan_flags = (auto_big, hold)
         return chosen, v, b, clear
 
@@ -1047,7 +1053,7 @@ class CalendarPopup:
                 self.rehome(owner)              # (and its calendar icon: App.calendar_buttons)
                 pad = owner.pad
             if toward is not None:              # on the side it is on now, not the one saved before
-                pad.calendar_side = toward
+                pad.calendar_side = pad.calendar_home = toward      # (its own side from now on, v1.2.21)
             side, view, cal_box, _clear = self.plan_dock(side=pad.calendar_side)
             if side is None:                    # G7: nothing fits, so it stays where it is
                 return
