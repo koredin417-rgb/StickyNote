@@ -1731,10 +1731,19 @@ class SettingsView(SettingsPages):
          .popup(event.x_root, event.y_root))
 
     def _sync_palette(self, which):
+        for _ in self._sync_palette_steps(which):
+            pass
+
+    def _sync_palette_steps(self, which):
+        """_sync_palette a few swatches a step (a generator: a colour page made ahead, v1.2.17)."""
+        from settings_pages import SWATCHES_A_STEP
         basic, custom = self.palettes[which]
         current = self._current(which)
-        for cv, color in basic:
+        for i, (cv, color) in enumerate(basic):
+            if i and i % SWATCHES_A_STEP == 0:
+                yield
             self._draw_swatch(cv, color, color.upper() == current)
+        yield
         colors = self.app.prefs.custom_colors
         for i, cv in enumerate(custom):
             if i < len(colors):
@@ -1747,7 +1756,8 @@ class SettingsView(SettingsPages):
     def make_ahead(self):
         """The list showing and the app quiet: its pages made, one at a time (a page made at its first
         opening was 23 ms of the 95 before the drill's first frame, timed on the user's desktop,
-        v1.2.14). Unseen: made, not packed. They go with the view (_free_settings)."""
+        v1.2.14), a piece of one a quiet moment (AHEAD_PIECE_MS: the keys page was ~65 ms in one go,
+        v1.2.17). Unseen: made, not packed. They go with the view (_free_settings)."""
         if getattr(self, "_ahead_asked", False):
             return
         self._ahead_asked = True
@@ -1759,16 +1769,19 @@ class SettingsView(SettingsPages):
         self._ahead_asked = False
         if self.nw._settings_view is not self or self.nw.view != "settings" or self.nw._closing:
             return
-        made = dict(self.pages)
+        from settings_pages import AHEAD_PIECE_MS
         for key in self.list.rows:
-            if key not in made and self.has_page(key):
+            if self.has_page(key) and not self.page_made(key):
                 try:
-                    self.pages[key]
+                    done = self.make_some(key, AHEAD_PIECE_MS)
                 except (KeyError, tk.TclError):
                     return
-                import weakref              # (the next soon: 80 ms on if nothing moves, else when quiet)
-                ref = weakref.ref(self)
-                self.app.root.after(80, lambda: ref() is not None and ref()._next_soon())
+                import weakref              # (the next page soon: 80 ms on if nothing moves, else when quiet;
+                ref = weakref.ref(self)     # the rest of this one when next quiet, a press handled between)
+                if done:
+                    self.app.root.after(80, lambda: ref() is not None and ref()._next_soon())
+                else:
+                    self.app.clock.quiet(lambda: ref() is not None and ref()._next_soon())
                 return
 
     def _next_soon(self):

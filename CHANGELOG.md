@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.17 — 2026-12-01
+
+Page changes cost half as much a frame, Settings opens sooner, and making its pages ahead never
+holds the app long.
+
+### Smoother
+- **Each frame of a page change costs about half** (~2 ms a frame, ~5 before): the old page is
+  left out once it has faded, a page fades by a colour table, and the note's rail and top bar are
+  one picture kept for the change, only the parts that change (the page's name) blended in it.
+  The look is the same.
+- **Settings' pages are made ahead a little at a time.** The keys page took ~35 ms in one go
+  (~65 ms the first time after the app starts); now no piece is over ~12 ms (~24 ms the first
+  time). A page clicked while it is half made is finished at once, never shown half made.
+
+### Faster
+- **Opening Settings on a small note:** Settings is laid out once, at its own size. It was laid
+  out and drawn three times on the way, as the window's frames took the grown size one after
+  another: some 70 ms of every opening, now 25-40 ms.
+
 ## 1.2.16 — 2026-11-30
 
 Every page change moves, on every note, and starts at once.

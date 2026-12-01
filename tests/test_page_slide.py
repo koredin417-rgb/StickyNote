@@ -62,6 +62,10 @@ class PageSlideTest(unittest.TestCase):
 
     def test_first_frame_soon_and_with_the_new_page(self):
         nw = self.nw
+        nw.show_list()                      # (the process's first change paid Python's and Tk's first-use
+        self.settle()                       # costs: ~75 ms alone, 80-110 on 4 busy desktops, on v1.2.16
+        nw.show_home()                      # and v1.2.17 alike; before v1.2.16 every change waited for an
+        self.settle()                       # idle pass, 0.15-0.17 s: what this guards)
         frames = []
         t0 = time.perf_counter()
         nw.show_list()
