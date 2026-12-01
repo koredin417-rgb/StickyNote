@@ -839,8 +839,8 @@ class CalmRail:
             self._present()
             _log("step", round(k, 3))
         top.step = step
-        top.frames = 0
-        step(0.0)
+        top.frames = 0                      # (its first frame is the clock's, at once: v1.2.26, one more here
+                                            # drew the whole note twice before it moved)
         animate(cv, "slide", RAIL_HIDE_MS if hidden else RAIL_SHOW_MS, step, lambda: self._slid(top),
                 ease=anim.smoothstep, kind="move")
 
@@ -908,6 +908,7 @@ class CalmRail:
         self._cancel()
         self._end_cover()
         self._rail_cache = None
+        self._wrap_pics = None              # (19 pictures of the text, 4-15 MB: v1.2.26)
         try:                                # (a class binding is the app's: it kept the closed note alive)
             self.nw.win.unbind_class(self._key_tag, "<KeyPress>")
         except (AttributeError, tk.TclError):

@@ -113,6 +113,22 @@ class MiniSticker:
         self._start = None
         if clicked:
             self.nw.restore()
+        elif self._moved:
+            self.keep_on_screen()
+
+    def keep_on_screen(self):
+        """Inside its screen's work area (the nearest screen's, when its own is gone): dragged off, or its
+        monitor unplugged (v1.2.26: it stayed off every screen, its note out of reach)."""
+        try:
+            t = self.top
+            w, h, x, y = t.winfo_width(), t.winfo_height(), t.winfo_x(), t.winfo_y()
+            area = self.nw.app.area_of((x, y, x + w, y + h))
+            nx = min(max(x, area[0]), max(area[0], area[2] - w))
+            ny = min(max(y, area[1]), max(area[1], area[3] - h))
+            if (nx, ny) != (x, y):
+                t.geometry(f"+{nx}+{ny}")
+        except tk.TclError:
+            pass
 
     def destroy(self):
         try:
@@ -525,7 +541,7 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
 
     def _show_view(self, view, animate=True):
         if self.pad.collapsed and getattr(self, "_built", False):   # e.g. a day clicked in the calendar
-            self.toggle_collapse()
+            self._unfold_when_back()
         old_view = self.view
         if view != old_view and getattr(self, "_tip_up", False):   # (a one-time tip is for the page it
             self.hide_undo()                                        # came on: it covered other pages' rows)
@@ -1655,6 +1671,16 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             self.sticker.destroy()
             self.sticker = None
 
+    def _unfold_when_back(self):
+        """Unfold (a page is asked for), now or, while it is still coming back from minimized, once it is
+        back (v1.2.26: the unfold was skipped then, and the page stayed out of sight in the folded note)."""
+        if not self.pad.collapsed or self._closing:
+            return
+        if self.rolling:
+            self._later("unfold", 40, self._unfold_when_back)
+            return
+        self.toggle_collapse()
+
     def _fade_then(self, start, end, ms, finish, ease=anim.ease_out):
         """Reduced minimize / restore: the window fades, then ``finish`` (once). A fade stopped on the way
         (a page change takes the window's opacity, a Reduced crossfade replaces it) never runs its done:
@@ -1696,6 +1722,7 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
         self._release()
         if not self.win.winfo_exists():
             return
+        winapi.forget_window(self.win)
         if later:
             win = self.win
             win.withdraw()

@@ -919,5 +919,54 @@ class PaintReleaseTest(unittest.TestCase):
                 ran.clear()
 
 
+class MenuMidGestureTest(unittest.TestCase):
+    """v1.2.26 (review): a right-click (or Shift+F10, the Menu key) while the left button still drags or
+    resizes a note opened its menu, which took the mouse: the left button's release went to the menu,
+    the gesture never ended, and the whole app stayed "moving" (no saves on moves, no page changes, the
+    rail never resting; a resized note kept showing its frozen picture). The gesture ends where it is
+    first, then the menu opens."""
+    setUp, tearDown, settle = InteractTest.setUp, InteractTest.tearDown, InteractTest.settle
+
+    def tearDown(self):
+        from ui_common import PopupMenu
+        PopupMenu.close_current()
+        InteractTest.tearDown(self)
+
+    def test_right_click_while_dragging(self):
+        nw, row = self.nw, self.nw.row
+        x, y = row.winfo_rootx() + 40, row.winfo_rooty() + 5
+        row.event_generate("<ButtonPress-1>", x=40, y=5, rootx=x, rooty=y, when="tail")
+        pump(self.app, timeout=0.05)
+        for i in range(1, 5):
+            row.event_generate("<B1-Motion>", x=40 + 10 * i, y=5, rootx=x + 10 * i, rooty=y, state=0x100, when="tail")
+            pump(self.app, timeout=0.03)
+        self.assertTrue(self.app.moving)
+        row.event_generate("<Button-3>", x=80, y=5, rootx=x + 40, rooty=y, state=0x100, when="tail")
+        pump(self.app, timeout=0.1)
+        row.event_generate("<ButtonRelease-1>", x=80, y=5, rootx=x + 40, rooty=y, state=0x100, when="tail")
+        self.settle()
+        self.assertFalse(self.app.moving)
+        self.assertIsNone(nw._drag)
+        self.assertEqual(nw.pad.x, nw.win.winfo_x())        # (where it was dragged to, kept)
+
+    def test_menu_key_while_resizing(self):
+        nw, g = self.nw, self.nw.grip
+        gx, gy = g.winfo_rootx() + 2, g.winfo_rooty() + 2
+        g.event_generate("<ButtonPress-1>", x=2, y=2, rootx=gx, rooty=gy, when="tail")
+        pump(self.app, timeout=0.05)
+        for i in range(1, 4):
+            g.event_generate("<B1-Motion>", x=2 + 8 * i, y=2 + 8 * i, rootx=gx + 8 * i, rooty=gy + 8 * i,
+                             state=0x100, when="tail")
+            pump(self.app, timeout=0.03)
+        self.assertTrue(self.app.moving)
+        nw.win.event_generate("<Shift-F10>", when="tail")
+        pump(self.app, timeout=0.1)
+        g.event_generate("<ButtonRelease-1>", x=26, y=26, rootx=gx + 24, rooty=gy + 24, state=0x100, when="tail")
+        self.settle()
+        self.assertFalse(self.app.moving)
+        self.assertIsNone(nw._resize)
+        self.assertIsNone(getattr(nw, "_cover", None))      # (no frozen picture left over it)
+
+
 if __name__ == "__main__":
     unittest.main()

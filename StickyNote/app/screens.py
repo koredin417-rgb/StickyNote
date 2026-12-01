@@ -192,6 +192,8 @@ class ScreensMixin:
         for nw in list(self.windows.values()):
             if nw.win.state() == "normal":
                 self.return_note(nw, "screens")
+            elif nw.sticker is not None:        # (a minimized note's sticker: onto a screen too, v1.2.26)
+                nw.sticker.keep_on_screen()
 
     @staticmethod
     def _signature(screens) -> tuple:

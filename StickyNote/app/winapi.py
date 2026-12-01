@@ -50,6 +50,17 @@ DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE = 34, 0xFFFFFFFF, 0xFF
 _BORDER_RGB: dict = {}                      # hwnd -> its border's own colour (COLORREF): set_border_color
 
 
+def forget_window(win) -> None:
+    """A window going for good: what is kept by its handle goes too (v1.2.26: a new window given the same
+    handle skipped its own border colour, "already set", and showed Windows' default border)."""
+    try:
+        hwnd = hwnd_of(win)
+    except Exception:
+        return
+    _BORDER_RGB.pop(hwnd, None)
+    _BORDER_OFF.discard(hwnd)
+
+
 def _set_border(hwnd, color: int) -> None:
     try:
         value = ctypes.c_uint(color)
@@ -687,6 +698,12 @@ def is_admin() -> bool:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
+
+
+def release_mutex(handle) -> None:
+    """Let go of a mutex from acquire_single_instance (None: it was not ours)."""
+    if IS_WINDOWS and isinstance(handle, int) and handle:
+        kernel32.CloseHandle(handle)
 
 
 def instance_running(name: str) -> bool:

@@ -214,8 +214,10 @@ class CalendarMorphMixin:
     def _finish_morph(self, m):
         """The box is where it goes: the live new view shows again, and the picture fades off it."""
         self._dipping = False
-        if getattr(m, "at", None) is not None:      # (the new view whole on the card before it goes)
-            m.place(*m.at, *m.size, k=1.0)
+        if getattr(m, "at", None) is not None and self.app.clock.mode != "reduced":
+            m.place(*m.at, *m.size, k=1.0)          # (the new view whole on the card before it goes; Reduced:
+                                                    # the card never grew, so the old view fades where it was,
+                                                    # never the new one squashed into its size, v1.2.26)
         self.apply_alpha(animated=False)
 
         def step(k):

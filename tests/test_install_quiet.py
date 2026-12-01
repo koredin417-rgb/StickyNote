@@ -43,7 +43,8 @@ class InstallQuietTest(unittest.TestCase):
                          patched(install, "_icons_changed", lambda: None),
                          patched(install, "_app_processes", lambda *a, **k: []),
                          patched(install, "_pause", self.pause),
-                         patched(builtins, "input", _no_input)]
+                         patched(install, "INSTALL_MUTEX", "KMH_StickyNote_Installing_test_quiet_%d" % id(self)),
+                         patched(builtins, "input", _no_input)]       # (the mutex: never the real app's name)
         for p in self._patches:
             p.__enter__()
 
