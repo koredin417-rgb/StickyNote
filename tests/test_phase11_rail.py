@@ -574,40 +574,53 @@ class Review2Test(Case):
     def test_warming_never_holds_the_app_long(self):
         """v1.2.16 (traced: the picture of the text at the other width, made ahead, laid out 19 copies of
         the text in one go, 94-122 ms in which a click waited): one copy at a time, each in a quiet
-        moment of its own, and the result is the same pictures."""
+        moment of its own, and the result is the same pictures.
+        v1.2.18: the best of 3 warm-ups. A piece is ~5 ms alone, but on 4 hidden desktops at once any
+        piece, at random, took up to 32 ms of the clock (measured: the machine's, not the rail's); all 19
+        copies in one piece again would fail every one of the 3."""
         import time as _t
         nw = self.nw
         nw.body.insert("1.0", chr(10).join("line %d: " % i + "word " * 12 for i in range(40)))
         self.settle()
-        self.rail._wrap_pics = None
-        pieces = []                         # (each of its own pieces timed: other idle work, and a busy
-        clock = self.app.clock              # machine between them, are not the rail's; v1.2.17)
-        real_quiet = clock.quiet
+        clock = self.app.clock              # (each of its own pieces timed: other idle work, and a busy
+        real_quiet = clock.quiet            # machine between them, are not the rail's; v1.2.17)
 
-        def timed(fn):
-            def run():
-                a = _t.perf_counter()
-                try:
-                    return fn()
-                finally:
-                    pieces.append(_t.perf_counter() - a)
-            return run
+        def warm():
+            pieces = []
+            self.rail._wrap_pics = None
 
-        def quiet(fn):
-            return real_quiet(timed(fn) if "_warm_wrap" in getattr(fn, "__qualname__", "") else fn)
-        clock.quiet = quiet
-        try:
-            t0 = _t.perf_counter()
-            self.rail._warm_wrap()
-            pieces.append(_t.perf_counter() - t0)
-            end = _t.perf_counter() + 4
-            while _t.perf_counter() < end and getattr(self.rail, "_wrap_pics", None) is None:
-                self.app.root.dooneevent(2)
-        finally:
-            clock.quiet = real_quiet
-        self.assertIsNotNone(self.rail._wrap_pics)
-        self.assertGreater(len(pieces), 5)                  # (in pieces)
-        self.assertLess(max(pieces) * 1000, 30, [round(x * 1000, 1) for x in pieces])
+            def timed(fn):
+                def run():
+                    a = _t.perf_counter()
+                    try:
+                        return fn()
+                    finally:
+                        pieces.append(_t.perf_counter() - a)
+                return run
+
+            def quiet(fn):
+                return real_quiet(timed(fn) if "_warm_wrap" in getattr(fn, "__qualname__", "") else fn)
+            clock.quiet = quiet
+            try:
+                t0 = _t.perf_counter()
+                self.rail._warm_wrap()
+                pieces.append(_t.perf_counter() - t0)
+                end = _t.perf_counter() + 4
+                while _t.perf_counter() < end and getattr(self.rail, "_wrap_pics", None) is None:
+                    self.app.root.dooneevent(2)
+            finally:
+                clock.quiet = real_quiet
+            self.assertIsNotNone(self.rail._wrap_pics)
+            self.assertGreater(len(pieces), 5)              # (in pieces)
+            return pieces
+
+        runs = []
+        for _ in range(3):
+            runs.append(warm())
+            if max(runs[-1]) * 1000 < 30:
+                break
+        best = min(runs, key=max)
+        self.assertLess(max(best) * 1000, 30, [[round(x * 1000, 1) for x in r] for r in runs])
         key, pics = self.rail._wrap_pics
         self.assertGreater(len(pics), 5)                    # (a picture every few px, as before)
 
