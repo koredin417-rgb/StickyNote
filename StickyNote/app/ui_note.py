@@ -183,17 +183,21 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
         main = self.main = tk.Frame(self.frame, bd=0)
         main.pack(side="left", fill="both", expand=True)
 
-        def rail_button(glyph, command, tip, master=None, **kw):
+        def rail_button(glyph, command, tip, master=None, prepare=None, **kw):
             def act():                      # (phase 11: not in the moment the rail came back under the pointer)
                 calm = self.rail_calm
                 if calm is None or calm.armed():
                     command()
             return IconButton(master or self.rail_top, app, glyph, act, tip, width=RAIL_BUTTON[0],
-                              height=RAIL_BUTTON[1], box=RAIL_ICON_BOX, **kw)
+                              height=RAIL_BUTTON[1], box=RAIL_ICON_BOX, prepare=prepare, **kw)
         self.btn_memo = rail_button(GLYPH["add"], self.new_memo, tr("tip_new_memo"))
         self.btn_window = rail_button(GLYPH["open_window"], lambda: app.new_window(self), tr("tip_new_window"))
         # (item 21: Windows' own "open in a new window", not a second + beside the new memo's)
-        self.btn_list = rail_button(GLYPH["list"], self.show_list, tr("tip_list"))
+        self.btn_list = rail_button(GLYPH["list"], self.show_list, tr("tip_list"),
+                                    prepare=lambda: self._prefetch_list(now=True))     # (the press makes it)
+        self.btn_list.bind("<Enter>", lambda e: self._later(        # (resting on it: made now, v1.2.27)
+            "prefetch_list", PAGE_PREFETCH_MS, self._prefetch_list), add="+")
+        self.btn_list.bind("<Leave>", lambda e: self._drop_job("prefetch_list"), add="+")
         self.btn_cal = rail_button(GLYPH["calendar"], self.toggle_calendar, tr("tip_calendar"))
         self.btn_pin = rail_button(GLYPH["on_top"], self.toggle_pin, tr("tip_pin"))
         self.nav_buttons = (self.btn_memo, self.btn_window, self.btn_list, self.btn_cal, self.btn_pin)
@@ -209,12 +213,13 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
                                self.btn_bullets, self.btn_todo, self.btn_picture)
         self.btn_more = rail_button(GLYPH["more"], self._more_menu, tr("tip_more"), master=rail)
         self.btn_more.pack(side="bottom", pady=(0, px(RAIL_PAD)))
-        self.btn_settings = rail_button(GLYPH["gear"], self.show_settings, tr("tip_settings"), master=rail)
+        self.btn_settings = rail_button(GLYPH["gear"], self.show_settings, tr("tip_settings"), master=rail,
+                                        prepare=lambda: self._prefetch_settings(now=True))
         self.btn_settings.pack(side="bottom")
         self.btn_settings.badge = bool(getattr(app, "update_dot", False))   # (a newer version, not now: v1.2.21)
         self.update_card = None             # its popup beside the gear (update_card.py)
         self.btn_settings.bind("<Enter>", lambda e: self._later(          # (resting on it: Settings made now,
-            "prefetch_settings", SETTINGS_PREFETCH_MS, self._prefetch_settings), add="+")    # not at the click)
+            "prefetch_settings", PAGE_PREFETCH_MS, self._prefetch_settings), add="+")    # not at the click)
         self.btn_settings.bind("<Leave>", lambda e: self._drop_job("prefetch_settings"), add="+")   # (v1.2.6, the user: Settings out of the menu, at every size;
                                                 # MIN_H leaves room for it and every view button)
         # a short note gives these up first, in this order: they are in the ⋯ menu then. The format
@@ -484,11 +489,11 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             except tk.TclError:
                 pass
 
-    def _prefetch_settings(self):
+    def _prefetch_settings(self, now=False):
         """The pointer rests on the gear: Settings' page is made now, while nothing moves, so the click
         only shows it (made at the click, some 100 ms of its ~150 widgets ran before the note grew
         and its first frames missed, the user: not smooth, v1.2.12). Kept as long as if left."""
-        if self.view == "settings" or self._closing or self.app.moving or self.app.clock.busy:
+        if self.view == "settings" or self._closing or self.app.moving or (not now and self.app.clock.busy):
             return
         if self.view == "home":             # (the memo's picture too, for the page change's slide: taken at
             self.app.shots.shot(self)       # the click, ~20 ms of it, v1.2.14; the pointer is on the gear,
@@ -530,10 +535,54 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
         if not ready:                       # (another page, folded, minimized, moving: a while later)
             self._later("ready_list", LIST_AHEAD_MS, lambda: self.app.clock.idle(self._ready_list))
             return
+        self._make_list()
+
+    def _make_list(self):
+        """The list made now, unseen, and laid out (the ahead pass; a rest on its button; a press on it)."""
+        lv = self.list_view
         self._list_made = True
         lv.day = None
         lv.refresh()
         lv._sync_window()                   # (the rows near the top: refresh leaves them to an idle pass)
+        self._warm_page(lv.frame)
+
+    def _prefetch_list(self, now=False):
+        """Resting on the list button (``now``: pressed on it): the list made now, not at the click. The
+        rows kept if nothing they show changed since (refresh), so a second rest costs only the layout."""
+        if self.view != "home" or self._closing or self.minimized or self.pad.collapsed or self.app.moving:
+            return
+        if not now and self.app.clock.busy:     # (not into a running animation's frames: the click will)
+            return
+        self._make_list()
+
+    def _prefetch_bin(self, now=False):
+        """Resting on the list's bin link (``now``: pressed on it): the bin page made and laid out now."""
+        if self.view != "list" or self._closing or self.app.moving or (not now and self.app.clock.busy):
+            return
+        bv = self.bin_view
+        bv.refresh()
+        self._warm_page(bv.frame)
+
+    def _warm_page(self, frame):
+        """A page shown once out of sight, at the size it will show at, and taken away again: its first
+        showing laid it out and Windows made its widgets' windows then, inside the page change's first
+        frame (the list: ~30 ms of a first click's 57, 6 of a later one's, v1.2.27). Placed past the page
+        area's left edge, nothing of it shows."""
+        try:
+            if frame.winfo_ismapped():
+                return
+            v = self.views
+            w, h = v.winfo_width(), v.winfo_height()
+            calm = self.rail_calm
+            if calm is not None and calm.hidden:    # (pages show the rail: they are that much narrower)
+                w -= self.app.px(RAIL_W)
+            if w < 2 or h < 2:
+                return
+            frame.place(in_=v, x=-w - self.app.px(40), y=0, width=w, height=h)
+            self.win.update_idletasks()
+            frame.place_forget()
+        except tk.TclError:
+            pass
 
     def _free_settings(self):
         """Settings left a while ago (SETTINGS_KEEP_MS): a view whose pages were opened goes (some 2-3 MB of

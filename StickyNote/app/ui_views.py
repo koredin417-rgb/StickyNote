@@ -89,6 +89,7 @@ class ListView:
         self.bin_glyph = tk.Label(self.bin_row, bd=0)         # the icon, a red dot on it while memos are in the bin
         self.bin_glyph.pack(side="left", padx=(px(4), px(4)))
         for w in (self.bin_row, self.bin_glyph):
+            w.bind("<ButtonPress-1>", lambda e: self.nw._prefetch_bin(now=True))    # (made by the release)
             w.bind("<ButtonRelease-1>", lambda e: self.nw.show_bin())
             w.bind("<Enter>", lambda e: self._bin_hover(True))
             w.bind("<Leave>", lambda e: self._bin_hover(False))
@@ -423,6 +424,10 @@ class ListView:
         c = self.nw.colors
         for w in (self.bin_row, self.bin_glyph):
             w.configure(bg=c.hover if on else c.bg)
+        if on:                              # (resting on it: the bin page made now, not at the click, v1.2.27)
+            self.nw._later("prefetch_bin", PAGE_PREFETCH_MS, self.nw._prefetch_bin)
+        else:
+            self.nw._drop_job("prefetch_bin")
 
     def _empty_state(self, c, parent=None):
         px = self.app.px

@@ -41,6 +41,35 @@ class ListAheadTest(unittest.TestCase):
         self.assertEqual(made.call_count, 0)            # (every card's colours ready from the ahead pass)
         self.assertGreater(lv.live_cards(), 0)
 
+    def test_the_list_made_ahead_is_laid_out_and_shown_once_out_of_sight(self):
+        # (the first click's slide spent ~30 ms laying the list out and Windows making its widgets' windows
+        # as they first showed, 6 ms later: done ahead, unseen)
+        lv = self.nw.list_view
+        mapped = []
+        lv.frame.bind("<Map>", lambda e: mapped.append(e.widget), add="+")
+        pump(self.app, lambda: lv.live_cards() > 0, timeout=5)
+        pump(self.app, timeout=0.2)
+        card = next(iter(lv.cards.values()))[0]
+        self.assertGreater(card.winfo_width(), 1)               # (laid out at the page's width)
+        self.assertIn(lv.frame, mapped)                         # (shown once: its windows made)
+        self.assertFalse(lv.frame.winfo_ismapped())             # (and gone again)
+        self.assertEqual(self.nw.view, "home")
+
+    def test_resting_on_the_list_button_makes_it_now(self):
+        close_app(self.app)
+        with patched(ui_note, "LIST_AHEAD_MS", 60_000):         # (not made ahead: the rest on it makes it)
+            self.app = make_app(Path(self.tmp.name))
+            pump(self.app, lambda: len(self.app.windows) == 1)
+        self.nw = next(iter(self.app.windows.values()))
+        self.app.add_note(Note(header="메모", body="본문"))
+        pump(self.app, timeout=0.3)
+        lv = self.nw.list_view
+        self.assertEqual(lv.live_cards(), 0)
+        self.nw.btn_list.event_generate("<Enter>", x=4, y=4, when="tail")
+        pump(self.app, lambda: lv.live_cards() > 0, timeout=1.5)
+        self.assertGreater(lv.live_cards(), 0)
+        self.assertEqual(self.nw.view, "home")
+
     def test_not_while_the_user_is_on_another_page_but_later(self):
         self.nw.show_settings()
         pump(self.app, timeout=1.5)

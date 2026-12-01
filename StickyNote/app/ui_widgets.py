@@ -162,10 +162,12 @@ def empty_page(app, parent, c, glyph, text):
 class IconButton(tk.Canvas):
     """A flat icon button that darkens on hover."""
 
-    def __init__(self, master, app, glyph, command, tip, box=ICON_BOX, width=24, height=30):
+    def __init__(self, master, app, glyph, command, tip, box=ICON_BOX, width=24, height=30, prepare=None):
         super().__init__(master, width=app.px(width), height=app.px(height), bd=0, highlightthickness=0)
         self.app, self.glyph, self.box = app, glyph, box
         self._command = command
+        self.prepare = prepare          # run at the press, once it shows pressed (a page made by the release)
+        self._pressed = False           # held down on it (v1.2.27: it showed nothing until the release)
         self._bg = self._hover = self._on_bg = self._on_hover = "#FFFFFF"
         self._fg = self.ink_color = self._on_fg = "#000000"
         self._x0 = self._y0 = 0
@@ -179,6 +181,7 @@ class IconButton(tk.Canvas):
         self.configure(takefocus=1)
         self.bind("<Enter>", lambda e: self._hover_to(True), add="+")
         self.bind("<Leave>", lambda e: self._hover_to(False), add="+")
+        self.bind("<ButtonPress-1>", self._press_down, add="+")
         self.bind("<ButtonRelease-1>", self._release)
         self.bind("<FocusIn>", lambda e: self._focus_to(True), add="+")
         self.bind("<FocusOut>", lambda e: self._focus_to(False), add="+")
@@ -204,9 +207,28 @@ class IconButton(tk.Canvas):
 
     def _hover_to(self, on):
         self._hovered = on
-        self.configure(bg=self._hover if on else self._rest())
+        self.configure(bg=self._shade())
         if self.active:                     # the chip a step stronger, so it shows on the hover too
             self._draw()
+
+    def _shade(self):
+        """Its ground now: pressed (held and under the pointer), hovered, or at rest."""
+        if self._pressed and self._hovered:     # (a step past its hover, toward its ink: from the hover set
+            return _mix(self, self._hover, self._fg, PRESS_MIX)     # now, a red bin button's too)
+        return self._hover if self._hovered else self._rest()
+
+    def _press_down(self, event):
+        """Pressed: it shows so at once (painted now, before anything the press starts), then
+        ``prepare`` runs; the release (on it) runs the command as before."""
+        self._pressed = self._hovered = True
+        self.configure(bg=self._shade())
+        try:
+            self.update_idletasks()
+            winapi.paint_now(self)
+        except tk.TclError:
+            return
+        if self.prepare is not None:
+            self.prepare()
 
     def set_active(self, on):
         if bool(on) != self.active:
@@ -214,7 +236,11 @@ class IconButton(tk.Canvas):
             self._draw()
 
     def _release(self, event):
-        if 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height():
+        inside = 0 <= event.x < self.winfo_width() and 0 <= event.y < self.winfo_height()
+        self._pressed = False
+        self._hovered = inside
+        self.configure(bg=self._shade())
+        if inside:
             self._command()
 
     def pulse(self):
