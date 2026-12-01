@@ -48,6 +48,7 @@ import grid
 import holidays
 import space
 import store as _store
+import shortcuts
 import texts
 import anim
 import threading
@@ -188,6 +189,7 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         set_shared("BIN_DAYS", self.prefs.bin_days)     # Settings: how long the bin keeps memos
         use_language(self.prefs.language)
         texts.set_date_format(self.prefs.date_format)
+        shortcuts.use(self.prefs.shortcuts)         # the keys the user chose (v1.2.18)
         self.last_note = None                       # the note that had the keyboard last (NoteWindow)
         self.proxy = self._make_taskbar_proxy()     # the app's one taskbar button (before any note shows)
         for note in data.notes:

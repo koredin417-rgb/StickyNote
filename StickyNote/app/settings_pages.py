@@ -16,12 +16,14 @@ from pathlib import Path
 
 from PIL import Image, ImageColor, ImageDraw, ImageTk
 
+import shortcuts
 import texts
 import version
 import winapi
 from store import BACKUPS_KEPT, CUSTOM_COLORS, SNAP_GAPS
 from texts import tr
-from ui_common import (GLYPH, ICON_BOX, MARK_CONTRAST, PALETTE, TEXT_CONTRAST, UI_FONT, Colors, EntryHint, FlatButton,
+from ui_common import (GLYPH, ICON_BOX, MARK_CONTRAST, PALETTE, TEXT_CONTRAST, UI_FONT, CheckBox, Colors, EntryHint,
+                       FlatButton,
                        FontPicker, NumberBox, Slider, Stepper, Tooltip, _finish_typing_first, _mix, accent_color,
                        contrast, dot_photo, fit_text, hero_photo, keycap_photo, luminance, paint_glyph, readable,
                        parse_hex, ui_font)
@@ -32,22 +34,9 @@ PAGE_SUBTITLES = {"set_minimize": "help_minimize_short"}     # (its long help be
 HERO_PX = 34                    # a page's round icon
 SWATCH_PX = 26                  # a colour page's swatches
 KEYCAP_PX = 10                  # the text on a keycap
-KEY_GROUPS = (                  # the Keys page: its keys in cards by what they are for
-    ("keys_group_write", ("Ctrl+B · I · U · T", "Ctrl+Shift+L", "Ctrl+Shift+C", "Ctrl+V", "Ctrl+PgUp · PgDn")),
-    ("keys_group_window", ("Ctrl+N", "Ctrl+Shift+N", "Ctrl+W", "Ctrl+Shift+T", "Ctrl+D")),
-    ("keys_group_list", ("Esc", "↑↓ · Enter")),
-)
 MIN_STYLES = ("bar", "fold", "sticker")
 UPDATE_ICONS = {"latest": "", "available": "", "error": "", "checking": "",
                 "downloading": "", "installing": ""}
-
-
-def _key_parts(combo: str) -> list[str]:
-    """"Ctrl+Shift+N" -> Ctrl, Shift, N; "Ctrl+B · I · U · T" -> Ctrl, B, I, U, T."""
-    out = []
-    for piece in combo.split(" · "):
-        out += [p for p in piece.split("+") if p]
-    return out
 
 
 def _middle_cut(text: str, room: int, measure) -> str:
@@ -107,7 +96,7 @@ class _Pages(dict):
 class SettingsPages:
     # the widgets a page owns: asked for by name, the page is made (older callers and tests)
     PAGE_ATTRS = {
-        "alpha": "set_transparency", "alpha_box": "set_transparency", "alpha_unit": "set_transparency",
+        "alpha": "set_transparency", "alpha_box": "set_transparency", "calendar_switch": "set_theme_color",
         "font_picker": "set_font", "size_box": "set_font",
         "date_rows": "set_date_format", "snap_buttons": "set_snap", "snap_unit": "set_snap",
         "min_rows": "set_minimize", "folder_path": "set_folder", "key_rows": "set_keys",
@@ -135,6 +124,8 @@ class SettingsPages:
         self.page_sync_steps: dict = {}         # key -> its sync, a step at a time (a generator; v1.2.17)
         self.page_recolor_steps: dict = {}      # key -> its recolor, a step at a time
         self.heroes: dict = {}                  # key -> (icon, title, words)
+        self.alphas: dict = {}                  # page key -> its transparency (Slider, NumberBox) (v1.2.18)
+        self.alpha_checks: dict = {}            # page key -> its "Apply to all notes" CheckBox
         self.on_card: list = []                 # page widgets on a card: the card's colour
         self.card_labels: list = []             # ... text in the note's ink
         self.card_muted: list = []              # ... quieter text
@@ -426,6 +417,9 @@ class SettingsPages:
         self.flat.append(switch)
         self.warnings[which] = (warn, words, switch, Tooltip(words, ""), mine, dict(padx=0))
         yield
+        if which == "memo":                 # its transparency here too (v1.2.18: the user's ask)
+            self.page_recolors["set_color"] = self._alpha_card(p, "set_color", tr("set_transparency"))
+            yield
         prev = self._card(p, tr("preview"))
         if which == "theme":                # the calendar's today and the text cursor in that colour
             row = self._on_card(tk.Frame(prev, bd=0))
@@ -439,6 +433,13 @@ class SettingsPages:
             parts = (today, caret)
             cur = self._card(p, tr("set_cursor"))      # (v1.2.6: its own row in the list before)
             self._choice_seg(cur, "set_cursor").pack(anchor="w")
+            from ui_views import Switch
+            cal = self._card(p, tr("calendar"))        # calendars in their memo's colour (v1.2.18)
+            row = self._on_card(tk.Frame(cal, bd=0))
+            row.pack(fill="x")
+            self.calendar_switch = Switch(row, self.app, self.app.set_calendar_memo_color)
+            self.calendar_switch.pack(side="right")
+            self._card_text(row, tr("calendar_memo_color"), wrap=True).pack(side="left", fill="x", expand=True)
         else:                               # a small note in that colour
             note = tk.Frame(prev, bd=0, highlightthickness=1)
             note.pack(fill="x")
@@ -456,10 +457,13 @@ class SettingsPages:
             yield from self._sync_palette_steps(which)
             key = {"memo": "set_color", "default": "set_default_color", "theme": "set_theme_color"}[which]
             self.heroes[key][1].configure(text=f"{tr(key)} · {self._value_text(key)}")
+            if which == "memo":
+                self.sync_alpha()
             color = self._shown_color(which)
             if which == "theme":
                 today, caret = parts
                 k = self._card_colors()
+                self.paint_switch(self.calendar_switch, self.app.prefs.calendar_memo_color)
                 self._paint_choices(self.cursor_buttons, self.app.prefs.cursor_color, self._well(self.nw.colors, k))
                 today._photo = dot_photo(self.app, color, readable(self.frame, Colors.of(today, color, solid=True).border,
                                                                    k.rest, MARK_CONTRAST), px(18), 1)
@@ -564,42 +568,77 @@ class SettingsPages:
         cv.configure(cursor="hand2" if add else "")
 
     # -- transparency: the slider and its number, marks, a note fading over a desktop
-    def _b_alpha(self, p):
+    def _alpha_card(self, p, key, caption=None):
+        """The transparency slider, its number and marks, and "Apply to all notes" on a card of ``key``'s
+        page (the Transparency page; the memo colour page too, v1.2.18). Returns its recolor."""
         px = self.app.px
-        inner = self._card(p)
+        inner = self._card(p, caption)
         row = self._on_card(tk.Frame(inner, bd=0))
         row.pack(fill="x")
         col = self._on_card(tk.Frame(row, bd=0))      # (packed after the number: it takes what is left)
-        self.alpha = Slider(col, self.app, 0, 90, self._alpha_moved)
-        self.alpha.pack(fill="x")
+        slider = Slider(col, self.app, 0, 90, self._alpha_moved)
+        slider.pack(fill="x")
         marks = self._on_card(tk.Frame(col, bd=0, height=px(14)))
         marks.pack(fill="x")
         for v in (0, 25, 50, 75, 90):       # (the ends kept inside: the first from its left, the last its right)
             m = self._card_text(marks, str(v), muted=True, font=(UI_FONT, 8))
             m.place(relx=0.03 + 0.94 * v / 90, rely=0, anchor={0: "nw", 90: "ne"}.get(v, "n"))
-        self.alpha_unit = self._card_text(row, "%", muted=True)
-        self.alpha_unit.pack(side="right", anchor="n", pady=px(3))
-        self.alpha_box = NumberBox(row, self.app, 0, 90, self._alpha_typed)
-        self.alpha_box.pack(side="right", anchor="n", padx=(px(8), px(2)))
+        self._card_text(row, "%", muted=True).pack(side="right", anchor="n", pady=px(3))
+        box = NumberBox(row, self.app, 0, 90, self._alpha_typed)
+        box.pack(side="right", anchor="n", padx=(px(8), px(2)))
         col.pack(side="left", fill="x", expand=True)
-        _finish_typing_first(self.alpha_box.entry)
-        self.alpha_box.entry.bind("<FocusIn>", lambda e: winapi.hide_ime_box(self.nw.win.winfo_id()), add="+")
-        prev = self._card(p, tr("preview"))
-        shown = self._on_card(tk.Label(prev, bd=0))
-        shown.pack(anchor="w")
-
-        def sync():
-            t = self.nw.pad.transparency
-            self.alpha.set(t)
-            self.alpha_box.set(t)
-            shown._photo = self._alpha_preview(t)
-            shown.configure(image=shown._photo)
+        _finish_typing_first(box.entry)
+        box.entry.bind("<FocusIn>", lambda e: winapi.hide_ime_box(self.nw.win.winfo_id()), add="+")
+        check = CheckBox(inner, self.app, tr("alpha_all"),
+                         lambda on: self.app.set_transparency_all(on, self.nw))
+        check.pack(anchor="w", pady=(px(6), 0))
+        self.alphas[key] = (slider, box)
+        self.alpha_checks[key] = check
 
         def recolor(c, k):
-            self.alpha.recolor(c)
-            self.alpha.configure(bg=k.rest)
-            self.alpha_box.recolor(c)
-        self.page_syncs["set_transparency"] = sync
+            slider.recolor(c)
+            slider.configure(bg=k.rest)
+            box.recolor(c)
+            check.set(check.on, readable(self.frame, c.fg, k.rest, TEXT_CONTRAST), k.rest)
+        return recolor
+
+    def paint_switch(self, switch, on):
+        """A Switch on a page's card, as the list paints its own (on: the note's colour, deep)."""
+        k = self._card_colors()
+        accent = readable(self.frame, accent_color(self.frame, self.nw.note.color, k.rest), k.rest, MARK_CONTRAST)
+        knob = "#FFFFFF" if contrast(self.frame, accent, "#FFFFFF") >= MARK_CONTRAST else "#202020"
+        off = readable(self.frame, self.nw.colors.muted, k.rest, MARK_CONTRAST)
+        switch.set(on, ink=accent if on else off, pale=knob if on else k.rest, bg=k.rest)
+
+    def sync_alpha(self):
+        """Every transparency slider, number and "Apply to all notes" on this Settings' pages as they
+        are now (one moved here or in another note's Settings, v1.2.18)."""
+        t, on = self.nw.pad.transparency, self.app.prefs.transparency_all
+        was, self._syncing = self._syncing, True
+        try:
+            for slider, box in self.alphas.values():
+                slider.set(t)
+                if str(box.var.get()) != str(t):
+                    box.set(t)
+            if self.alpha_checks:
+                c, k = self.nw.colors, self._card_colors()
+                ink = readable(self.frame, c.fg, k.rest, TEXT_CONTRAST)
+                for check in self.alpha_checks.values():
+                    check.set(on, ink, k.rest)
+            shown = getattr(self, "_alpha_shown", None)
+            if shown is not None:
+                shown._photo = self._alpha_preview(t)
+                shown.configure(image=shown._photo)
+        finally:
+            self._syncing = was
+
+    def _b_alpha(self, p):
+        recolor = self._alpha_card(p, "set_transparency")
+        self.alpha, self.alpha_box = self.alphas["set_transparency"]
+        prev = self._card(p, tr("preview"))
+        shown = self._alpha_shown = self._on_card(tk.Label(prev, bd=0))
+        shown.pack(anchor="w")
+        self.page_syncs["set_transparency"] = self.sync_alpha
         self.page_recolors["set_transparency"] = recolor
 
     def _alpha_preview(self, t):
@@ -852,32 +891,32 @@ class SettingsPages:
         button.configure(text=tr("copied"))
         self.frame.after(1600, lambda: button.winfo_exists() and button.configure(text=tr("copy_path")))
 
-    # -- keys: cards by what they are for, each key a keycap
+    # -- keys: cards by what they are for, each key a keycap; a function's key chosen by the user (v1.2.18)
     def _b_keys(self, p):
-        from ui_views import GESTURE_ROWS, KEY_ROWS
+        from ui_views import GESTURE_ROWS
         px = self.app.px
-        words_of = dict(KEY_ROWS)
-        self.key_rows = {}
-        self._keycaps = []
-        for i, (head, combos) in enumerate(KEY_GROUPS):
+        self.key_rows: dict = {}            # row -> the widgets its keys show in (keycaps, "+", "/" ...)
+        self.key_words: dict = {}           # action -> its name (click: press its new keys)
+        self.key_restore: dict = {}         # action -> its Restore (shown while changed)
+        self._key_lines: dict = {}          # row -> (its keys' frame, the line under it, its note)
+        self._key_fit: dict = {}            # row -> [box, its line, its names, its keys, keys under?]
+        self.recording = None               # the action whose keys are being pressed
+        self._rec_combo = self._rec_shown = None
+        self._rec_words = ""
+        self.key_note = None                # the line under the row being chosen (its hint, or why not)
+        self.key_listener = lis = tk.Frame(p, width=1, height=1, bd=0, takefocus=1)
+        lis.place(x=0, y=0)                 # (takes the keys while choosing: nothing else gets them)
+        lis.bind("<KeyPress>", self._rec_key)
+        lis.bind("<KeyRelease>", self._rec_release)
+        lis.bind("<FocusOut>", lambda e: self.app.root.after(60, self._rec_focus_check))
+        for i, (head, rows) in enumerate(shortcuts.GROUPS):
             if i:
                 yield                       # (a card a step: made ahead, v1.2.17)
             inner = self._card(p, tr(head))
-            for j, combo in enumerate(combos):
+            for j, row_id in enumerate(rows):
                 if j and j % KEY_ROWS_A_STEP == 0:
                     yield
-                row = self._on_card(tk.Frame(inner, bd=0))
-                row.pack(fill="x", pady=px(3))
-                caps = self._on_card(tk.Frame(row, bd=0))
-                caps.pack(side="right")
-                labels = []
-                for part in _key_parts(combo):
-                    cap = tk.Label(caps, text=part, bd=0)
-                    cap.pack(side="left", padx=(px(2), 0))
-                    self._keycaps.append(cap)
-                    labels.append(cap)
-                self._card_text(row, tr(words_of[combo]), wrap=True).pack(side="left", fill="x", expand=True)
-                self.key_rows[combo] = labels
+                self._key_row(inner, row_id)
         yield
         inner = self._card(p, tr("keys_mouse"))
         for first, words in GESTURE_ROWS:
@@ -889,16 +928,244 @@ class SettingsPages:
         def recolor(c, k):
             run_out(recolor_steps(c, k))
 
-        def recolor_steps(c, k):            # (its keycaps a few at a step: made ahead, v1.2.17)
-            dark = luminance(self.frame, k.rest) < 0.18
-            fill = _mix(self.frame, k.rest, "#FFFFFF", 0.12 if dark else 0.75)
-            edge = _mix(self.frame, k.rest, c.fg, 0.28)
-            for i, cap in enumerate(self._keycaps):
-                if i and i % KEYCAPS_A_STEP == 0:
+        def recolor_steps(c, k):            # (its rows a few at a step: made ahead, v1.2.17)
+            for i, row_id in enumerate(self._key_lines):
+                if i and i % KEY_ROWS_A_STEP == 0:
                     yield
-                cap._photo = keycap_photo(self.app, cap.cget("text"), c.fg, fill, edge, px(KEYCAP_PX))
-                cap.configure(image=cap._photo, bg=k.rest)
+                self._paint_key_row(row_id)
         self.page_recolors["set_keys"], self.page_recolor_steps["set_keys"] = recolor, recolor_steps
+        self.page_syncs["set_keys"] = self.sync_keys
+
+    def _key_row(self, inner, row_id):
+        """One row: its function names (each clickable when its key may be chosen), its keys, and a line
+        under it for Restore and for what happens while choosing."""
+        px = self.app.px
+        box = self._on_card(tk.Frame(inner, bd=0))
+        box.pack(fill="x", pady=px(3))
+        row = self._on_card(tk.Frame(box, bd=0))
+        row.pack(fill="x")
+        caps = self._on_card(tk.Frame(box, bd=0))       # (in the row; on a line of its own when the
+        words = self._on_card(tk.Frame(row, bd=0))       # names and keys do not fit side by side)
+        words.pack(side="left", fill="x", expand=True)
+        caps.pack(in_=row, side="right", before=words)
+        self._key_fit[row_id] = [box, row, words, caps, False]
+        for w in (box, caps):               # (a narrower note; keys chosen wider or narrower)
+            w.bind("<Configure>", lambda e, r=row_id: self._fit_soon(r), add="+")
+        if row_id in shortcuts.FIXED:
+            self._card_text(words, tr(shortcuts.FIXED[row_id][1]), wrap=True).pack(side="left")
+        else:
+            for i, action in enumerate(shortcuts.ROWS[row_id]):
+                if i:
+                    self._card_text(words, "·", muted=True).pack(side="left", padx=px(3))
+                w = self._card_text(words, tr(shortcuts.NAMES[action]), cursor="hand2")
+                w.pack(side="left")
+                w.bind("<ButtonRelease-1>", lambda e, a=action: self._rec_start(a))
+                w.bind("<Enter>", lambda e, w=w: w.configure(font=(UI_FONT, 9, "underline")))
+                w.bind("<Leave>", lambda e, w=w, a=action: self._key_word_font(w, a))
+                self.key_words[action] = w
+        under = self._on_card(tk.Frame(box, bd=0))
+        note = self._card_text(under, muted=True, font=(UI_FONT, 8))
+        many = len(shortcuts.ROWS.get(row_id, ())) > 1
+        for action in shortcuts.ROWS.get(row_id, ()):
+            words_ = tr("keys_restore_one", name=tr(shortcuts.NAMES[action])) if many else tr("keys_restore")
+            r = self._card_text(under, words_, muted=True, font=(UI_FONT, 8, "underline"), cursor="hand2")
+            r.bind("<ButtonRelease-1>", lambda e, a=action: self._restore_key(a))
+            self.key_restore[action] = r
+        self._key_lines[row_id] = (caps, under, note)
+        self.key_rows[row_id] = []
+
+    def _fit_soon(self, row_id):
+        """_fit_key_row once things are quiet: never inside a <Configure> (packing there, Tk crashed)."""
+        pending = self.__dict__.setdefault("_fit_pending", set())
+        if row_id in pending:
+            return
+        pending.add(row_id)
+
+        def run():
+            pending.discard(row_id)
+            self._fit_key_row(row_id)
+        self.app.root.after_idle(run)
+
+    def _fit_key_row(self, row_id):
+        """The keys beside the names when both fit, else on a line of their own under them, to the
+        right (the format row's four names and keys did not fit a small note: the keys hid "취소선")."""
+        fit = self._key_fit.get(row_id)
+        if fit is None:
+            return
+        box, row, words, caps, two = fit
+        try:
+            width = box.winfo_width()
+            need = words.winfo_reqwidth() + caps.winfo_reqwidth() + self.app.px(10)
+        except tk.TclError:
+            return
+        if width <= 1:
+            return
+        want = need > width
+        if want == two:
+            return
+        fit[4] = want
+        caps.pack_forget()
+        if want:
+            caps.pack(in_=box, after=row, anchor="e", pady=(self.app.px(2), 0))
+        else:
+            caps.pack(in_=row, side="right", before=words)
+
+    def _key_word_font(self, w, action):
+        w.configure(font=(UI_FONT, 9, "underline") if self.recording == action else (UI_FONT, 9))
+
+    def _paint_key_row(self, row_id):
+        """``row_id``'s keys as they are (being chosen: what is pressed), its Restore and its note."""
+        caps, under, note = self._key_lines[row_id]
+        px, c, k = self.app.px, self.nw.colors, self._card_colors()
+        chosen = self.app.prefs.shortcuts
+        rec = self.recording if self.recording in shortcuts.ROWS.get(row_id, ()) else None
+        if rec is None:
+            parts = shortcuts.row_tokens(chosen, row_id)
+        elif self._rec_shown:
+            parts = list(self._rec_shown)
+        else:
+            parts = [tr("keys_press")]
+        dark = luminance(self.frame, k.rest) < 0.18
+        fill = _mix(self.frame, k.rest, "#FFFFFF", 0.12 if dark else 0.75)
+        edge = _mix(self.frame, k.rest, c.fg, 0.28)
+        muted = readable(self.frame, c.muted, k.rest, TEXT_CONTRAST)
+        shown = self.key_rows.get(row_id, [])
+        if [w.cget("text") for w in shown] != parts:     # (the same keys: painted in place, a recolour)
+            for w in shown:
+                w.destroy()
+            shown = []
+            for part in parts:
+                w = tk.Label(caps, text=part, bd=0)
+                plain = part in ("+", "/", "·", "…") or part == tr("keys_press")
+                w.pack(side="left", padx=(px(3), px(1)) if plain else (px(2), 0))
+                shown.append(w)
+            self.key_rows[row_id] = shown
+        for w in shown:
+            part = w.cget("text")
+            if part in ("+", "/", "·", "…") or part == tr("keys_press"):
+                w.configure(bg=k.rest, fg=muted, font=(UI_FONT, 9))
+            else:
+                w._photo = keycap_photo(self.app, part, c.fg, fill, edge, px(KEYCAP_PX))
+                w.configure(image=w._photo, bg=k.rest)
+        for action in shortcuts.ROWS.get(row_id, ()):
+            r = self.key_restore[action]
+            if action in chosen and rec is None:
+                r.pack(side="right", padx=(px(8), 0))
+            else:
+                r.pack_forget()
+            self._key_word_font(self.key_words[action], action)
+        if rec is not None:
+            note.configure(text=self._rec_words)
+            note.pack(side="right")
+        else:
+            note.pack_forget()
+        if rec is not None or any(a in chosen for a in shortcuts.ROWS.get(row_id, ())):
+            under.pack(fill="x")
+        else:
+            under.pack_forget()
+
+    def sync_keys(self):
+        """Every row as the keys in force are (one chosen here or in another note's Settings)."""
+        if not getattr(self, "_key_lines", None):
+            return
+        for row_id in self._key_lines:
+            self._paint_key_row(row_id)
+
+    def _row_of(self, action):
+        return next(r for r, acts in shortcuts.ROWS.items() if action in acts)
+
+    def _rec_start(self, action):
+        """Its name clicked: its new keys are pressed now (clicked again: stop)."""
+        was = self.recording
+        self._rec_stop()
+        if was == action:
+            return
+        self.recording, self._rec_combo, self._rec_shown = action, None, None
+        self._rec_words = tr("keys_hint")
+        self.key_note = self._key_lines[self._row_of(action)][2]
+        self._paint_key_row(self._row_of(action))
+        try:
+            winapi.hide_ime_box(self.nw.win.winfo_id())
+        except Exception:
+            pass
+        self.key_listener.focus_force()
+
+    def _rec_stop(self):
+        action, self.recording = self.recording, None
+        self._rec_combo = self._rec_shown = None
+        if action is not None:
+            self._paint_key_row(self._row_of(action))
+
+    def _rec_key(self, event):
+        """A key pressed while choosing: shown; Enter takes it (when it may be), Esc stops."""
+        action = self.recording
+        if action is None:
+            return None
+        mods = shortcuts.held(event.state)
+        if event.keysym == "Escape" and not mods:
+            self._rec_stop()
+            return "break"
+        if event.keysym in ("Return", "KP_Enter") and not ({"Ctrl", "Alt"} & set(mods)):
+            combo = self._rec_combo
+            if combo is not None:
+                self._rec_stop()
+                self.app.set_shortcut(action, combo)
+            return "break"
+        is_mod = event.keysym in ("Control_L", "Control_R", "Shift_L", "Shift_R", "Alt_L", "Alt_R")
+        combo = None if is_mod else shortcuts.combo_of(event.state, event.keycode)
+        if combo is None:                   # (a modifier: what is held so far)
+            if self._rec_combo is None:
+                down = shortcuts.held(event.state, event.keysym)
+                self._rec_shown = [t for m in down for t in (m, "+")] + ["…"] if down else None
+                self._paint_key_row(self._row_of(action))
+            return "break"
+        why = shortcuts.problem(self.app.prefs.shortcuts, action, combo)
+        self._rec_shown = shortcuts.combo_tokens(combo)
+        self._rec_combo = combo if why is None else None
+        self._rec_words = self._why_words(why)
+        self._paint_key_row(self._row_of(action))
+        return "break"
+
+    def _rec_release(self, event):
+        if self.recording is None:
+            return None
+        if self._rec_combo is None and self._rec_shown and self._rec_shown[-1] == "…":
+            self._rec_shown = None          # (the modifiers let go: ask again)
+            self._paint_key_row(self._row_of(self.recording))
+        return "break"
+
+    def _rec_focus_check(self):
+        """The keys went elsewhere (a click on another part of the app): choosing stops."""
+        if self.recording is None:
+            return
+        try:
+            now = self.key_listener.focus_get()
+        except (KeyError, tk.TclError):
+            now = None
+        if now is not None and now is not self.key_listener:
+            self._rec_stop()
+
+    def _why_words(self, why):
+        if why is None:
+            return tr("keys_hint")
+        kind, what = why
+        if kind == "taken":
+            return tr("keys_taken", name=tr(shortcuts.NAMES[what]))
+        if kind == "editing":
+            return tr("keys_editing", name=tr(what))
+        return tr("keys_modifier" if kind == "modifier" else "keys_unusable")
+
+    def _restore_key(self, action):
+        """Its default back; when another function has it now, why not, in the row."""
+        self._rec_stop()
+        why = shortcuts.problem(self.app.prefs.shortcuts, action, shortcuts.ACTIONS[action])
+        if why is not None:
+            caps, under, note = self._key_lines[self._row_of(action)]
+            note.configure(text=self._why_words(why))
+            note.pack(side="right")
+            under.pack(fill="x")
+            return
+        self.app.set_shortcut(action, None)
 
     # -- update: the version large, its state with an icon, when it was checked, the notes
     def _b_update(self, p):

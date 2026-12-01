@@ -32,6 +32,7 @@ from store import (BIN_DAY_CHOICES, CURSOR_COLORS, CUSTOM_COLORS, EMPTY_TITLE, I
 from texts import tr
 from ui_views import *  # noqa: F401,F403  (the parts before this one)
 from shots import capture
+from ui_common import _span_label
 import store as _store
 
 
@@ -354,6 +355,7 @@ class CalendarPopup:
         self.grid.bind("<ButtonPress-1>", self._press)          # big view: a memo title can be dragged
         self.grid.bind("<B1-Motion>", self._chip_move)          # onto another day
         self._chip_drag = None
+        self._drag_cancelled = False        # Esc stopped a drag: its release does nothing (v1.2.18)
         self.grid.bind("<Motion>", self._motion)
         self.grid.bind("<Leave>", lambda e: (self._set_hover(None), self.hide_peek()))
         self.grid.bind("<MouseWheel>", self._peek_wheel)
@@ -361,6 +363,7 @@ class CalendarPopup:
         self._picked = None                 # the memo title clicked last (outlined): Delete bins it
         for w in (top, self.grid):
             w.bind("<Delete>", self._delete_key)
+            w.bind("<Escape>", self.cancel_drag)
         self.preview: MemoPreview | None = None     # a day's memo, shown while resting on the day
         self._peek = None                   # (day, its memos, which one) for the preview
         self._peek_key = None
@@ -388,7 +391,7 @@ class CalendarPopup:
         self._rows = 6
         self._show_state()
 
-        self.recolor(self.app.theme_colors())   # the main theme color (Settings), not the memo's
+        self.recolor(self.app.calendar_colors(self.nw))    # the main theme color (Settings), or its memo's
         self._sizes()                       # now that the top bar exists: the days fill its width
         self.detail_text.configure(wraplength=self.cell_w * 7)
         self.draw()
@@ -1676,6 +1679,7 @@ class CalendarPopup:
         """Press on a memo title (big view): it can be dragged to other days. Press on a day:
         dragging across days makes a period memo."""
         self.hide_peek()
+        self._drag_cancelled = False
         note = self._chip_at(event.x, event.y) if self.expanded else None
         day = self._date_at(event.x, event.y)
         if note is None and day is None:
@@ -1744,9 +1748,24 @@ class CalendarPopup:
                                image=bar_photo(self.app, max(1, x1 - x0 - 2 * px(5)), lh, line))
         self._count_card(event, a, b)               # how long: a card by the mouse
 
+    def cancel_drag(self, _event=None):
+        """Esc while dragging (across days, or a memo title): the drag stops, nothing is made or
+        moved (v1.2.18). "break" when there was one."""
+        d = self._chip_drag
+        if not d or not d["moving"]:
+            return None
+        self._chip_drag, self._drag_cancelled = None, True
+        self.grid.delete("ghost")
+        self._hide_count()
+        self.grid.configure(cursor="hand2")
+        return "break"
+
     def new_period(self, start: date, end: date):
-        """A new plain memo from ``start`` to ``end`` (dragged across the days)."""
+        """A new plain memo from ``start`` to ``end`` (dragged across the days). The note's bottom bar
+        offers Undo (v1.2.18: a period made by mistake)."""
         nw = self.nw
+        nw.sync_from_widgets()
+        before, before_date = nw.note, nw.note.date
         note = nw.new_memo(date=start.isoformat())
         note.end_date = end.isoformat() if end > start else None
         if note.style != "plain":           # a period memo starts as a plain one
@@ -1757,7 +1776,36 @@ class CalendarPopup:
         nw._touch()
         self.app.refresh_lists()
         nw.body.focus_force()
+        nw.offer_unmake(note, lambda: self._undo_period(note, before, before_date),       # (Ctrl+Z too)
+                        tr("period_made", span=_span_label(note)))
         return note
+
+    def _undo_period(self, note, before, before_date):
+        """Undo of a period memo just made: it goes, the memo shown before comes back. Words typed in it
+        since go to the bin with it (restorable), never lost."""
+        app = self.app
+        nw = app.window_for(note.id)
+        if nw is not None:
+            nw.sync_from_widgets()
+        if note.deleted or note.id not in app.notes:
+            return
+        alive = before is not note and not before.deleted and before.id in app.notes
+        end, note.end_date = note.end_date, None
+        if not note.is_empty:               # typed in: to the bin (its window shows another memo)
+            note.end_date = end
+            app.trash_note(note.id)
+            if nw is not None and alive:
+                nw.open_note(before)
+        elif before is note:                # (a blank memo was reused for it: its own day back)
+            note.date = before_date
+        elif nw is not None and alive:
+            nw.open_note(before)            # (the blank memo it leaves is forgotten: open_note)
+        else:
+            app.discard_note(note)
+        app.request_save()
+        app.refresh_lists()
+        if self._drawn_now():
+            self.draw()
 
     def _drop_chip(self, event):
         d, self._chip_drag = self._chip_drag, None
@@ -1806,6 +1854,9 @@ class CalendarPopup:
         animate(g, "settle", CHIP_SETTLE_MS, step, self._end_settle)
 
     def _click(self, event):
+        if self._drag_cancelled:            # (the release after Esc stopped a drag)
+            self._drag_cancelled = False
+            return
         if self._chip_drag and self._chip_drag["moving"]:
             self._drop_chip(event)
             return

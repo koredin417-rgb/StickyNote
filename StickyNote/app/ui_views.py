@@ -1596,6 +1596,8 @@ class SettingsView(SettingsPages):
     def open(self, key, animated=True):
         """One setting's page slides in from the right over the list, which steps back a little
         (``animated`` False: it is just there, as from ⋯ > Keys and gestures)."""
+        if getattr(self, "recording", None) is not None:    # (choosing a key: it stops, v1.2.18)
+            self._rec_stop()
         if key == "set_tour":                # (an action, no page: the tour again, on the memo)
             self.nw.show_home()
             self.app.start_tour(replay=True)
@@ -1857,14 +1859,12 @@ class SettingsView(SettingsPages):
         self.sync()
 
     def _alpha_moved(self, value):
-        if not self._syncing:
+        if not self._syncing:               # (every slider and number follows: App._sync_alpha_views)
             self.nw.set_transparency(value)
-            self.alpha_box.set(self.nw.pad.transparency)
 
     def _alpha_typed(self, value):
         if not self._syncing:
             self.nw.set_transparency(value)
-            self.alpha.set(self.nw.pad.transparency)
 
     def _export(self):
         name = f"{tr('export_name')}-{date.today().isoformat()}.txt"

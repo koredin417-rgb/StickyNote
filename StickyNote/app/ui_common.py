@@ -19,6 +19,7 @@ from PIL import Image, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab,
 
 import anim
 import holidays
+import shortcuts
 import texts
 import perf
 import winapi
@@ -676,7 +677,7 @@ class Tooltip:
             pass
         cv = tk.Canvas(tip, bg=TIP_KEY, bd=0, highlightthickness=0)
         cv.pack()
-        lines = self.text.split("\n")
+        lines = shortcuts.keyed(self.text).split("\n")     # (the keys the user chose, v1.2.18)
         padx, pady, wrap = px(12), px(8), px(TIP_MAX_W)
         y = pady
         title = cv.create_text(padx, y, anchor="nw", text=lines[0], fill=c.fg, width=wrap,
@@ -1662,6 +1663,30 @@ class Slider(tk.Canvas):
         self._draw()
 
 
+class CheckBox(tk.Frame):
+    """A box to tick and its words (v1.2.18: "Apply to all notes"). A click on either calls
+    ``command(not on)``; ``set`` shows a state. The box is a smooth picture (todo_box_photo)."""
+
+    def __init__(self, master, app, text, command):
+        super().__init__(master, bd=0, cursor="hand2")
+        self.app, self.command, self.on = app, command, False
+        self.box = tk.Label(self, bd=0, cursor="hand2")
+        self.box.pack(side="left")
+        self.words = tk.Label(self, text=text, bd=0, cursor="hand2", font=(UI_FONT, 9))
+        self.words.pack(side="left", padx=(app.px(6), 0))
+        for w in (self, self.box, self.words):
+            w.bind("<ButtonRelease-1>", lambda e: self.command(not self.on))
+
+    def set(self, on, ink, bg):
+        """On: a box filled in ``ink`` with a tick in ``bg``; off: ringed in ``ink``."""
+        self.on = bool(on)
+        photo = todo_box_photo(self.app, self.app.px(14), self.on, ink, ink, bg, bg)
+        self.configure(bg=bg)
+        self.box.configure(image=photo, bg=bg)
+        self.box._photo = photo
+        self.words.configure(bg=bg, fg=ink)
+
+
 def _triangle(color, size, up):
     """A smooth (anti-aliased) triangle pointing up or down, as a Pillow image."""
     s = 4
@@ -2457,7 +2482,7 @@ class PopupMenu:
     def add(self, label, command, checked=False, danger=False, icon=None, key=None) -> PopupMenu:
         """``icon``: a GLYPH, or ("size", "small" | "medium" | "large"); ``key``: its shortcut,
         shown as a small chip on the right."""
-        self.items.append((label, command, checked, danger, icon, key))
+        self.items.append((label, command, checked, danger, icon, shortcuts.keyed(key) if key else key))
         return self
 
     def icon_row(self, entries) -> PopupMenu:

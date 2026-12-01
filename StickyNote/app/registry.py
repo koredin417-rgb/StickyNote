@@ -25,6 +25,7 @@ import grid
 import holidays
 import space
 import store as _store
+import shortcuts
 import texts
 import anim
 import gc
@@ -66,7 +67,8 @@ class RegistryMixin:
 
     def _open(self, pad: Pad, note: Note, fade_in=False, show=True) -> NoteWindow:
         pad.note_id = note.id
-        pad.transparency = self.prefs.transparency     # one transparency for every note
+        if self.prefs.transparency_all:             # one transparency for every note (else each its own:
+            pad.transparency = self.prefs.transparency  # a new one has its template's, v1.2.18)
         self._place(pad)
         nw = self.windows[pad.id] = NoteWindow(self, pad, note, fade_in=fade_in, show=show)
         self.space_changed()                        # it takes up space now
@@ -371,7 +373,7 @@ class RegistryMixin:
             shown = [w for w in self._shown_notes() if not w.pad.collapsed]    # (folded: no room for it)
             heir = self.last_note if self.last_note in shown else (shown[-1] if shown else None)
             if heir is not None:
-                text = tr("once_close") if self.tip_once("close") else tr("toast_closed")
+                text = shortcuts.keyed(tr("once_close")) if self.tip_once("close") else tr("toast_closed")
                 heir.show_undo_action(text, lambda h=heir: self.reopen_closed(h), tip=tr("menu_reopen"))
         self.save_soon()                            # once it has faded out
 

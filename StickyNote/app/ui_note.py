@@ -19,6 +19,7 @@ from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont
 
 import geom
 import holidays
+import shortcuts
 import texts
 import perf
 import winapi
@@ -414,6 +415,7 @@ class NoteWindow:
                                    padx=px(8), pady=px(4))
         self.toast_text.pack(side="left")
         self._undo_action = None
+        self._made = None                   # (memo, its undo): made just now here, Ctrl+Z takes it back
         self.undo_button = FlatButton(self.toast_box, "", self._toast_undo)       # an undo icon
         self.undo_button.configure(padx=px(7))
         self.undo_button.pack(side="left", padx=(0, px(4)))
@@ -439,15 +441,11 @@ class NoteWindow:
                                             # (once a frame: a drag sends one at every move)
         self.body.bind("<Return>", self.newline)
         self.body.bind("<BackSpace>", self.backspace)
-        for key, kind in (("b", "b"), ("i", "i"), ("u", "u"), ("t", "s")):     # Windows Sticky Notes keys
-            for k in (key, key.upper()):
-                self.body.bind(f"<Control-{k}>", lambda e, kind=kind: self.toggle_format(kind))
-        # Ctrl+Shift+L / C: bullets / to-do. Bound with Shift, not by the capital letter: with Caps Lock
-        # on, plain Ctrl+C sends a capital C too (Q1), and then it copies.
-        for k in ("L", "l"):
-            self.body.bind(f"<Control-Shift-{k}>", lambda e: (self.toggle_bullets(), "break")[1])
-        for k in ("C", "c"):
-            self.body.bind(f"<Control-Shift-{k}>", lambda e: (self.toggle_todo(), "break")[1])
+        self._key_binds: list = []          # (widget, sequence) bound for the keys of shortcuts.ACTIONS
+        self.bind_keys()                    # (bold ... reopen: the keys the user chose, v1.2.18)
+        self.body.bind("<Control-z>", self._ctrl_z)
+        self.body.bind("<Control-Lock-Z>", lambda e: self._ctrl_z(e) or (self.body.event_generate("<<Undo>>"),
+                                                                          "break")[1])
         for w in (self.body, self.header_entry):     # Caps Lock: copy, cut and select all as without it
             for k, virtual in (("C", "<<Copy>>"), ("X", "<<Cut>>"), ("A", "<<SelectAll>>")):
                 w.bind(f"<Control-Lock-{k}>", lambda e, w=w, v=virtual: (w.event_generate(v), "break")[1])
@@ -481,32 +479,15 @@ class NoteWindow:
         self.body.bind("<Configure>", lambda e: self._todo_row and self._later(     # (item 15: the text
             "todo_follow", 0, lambda: self._todo_row and self._show_todo_icons(self._todo_row)), add="+")  # re-laid
         for w in (self.body, self.header_entry, win):
-            for k in ("d", "Lock-D"):           # (with Caps Lock on the letter comes as a capital)
-                w.bind(f"<Control-{k}>", lambda e: (self.trash_current() if self.view == "home" else None,
-                                                    "break")[1])
-            for k in ("w", "Lock-W"):
-                w.bind(f"<Control-{k}>", lambda e: (self.close(), "break")[1])
-        for w in (self.body, self.header_entry, win):
             w.bind("<Control-v>", self._paste)
             w.bind("<Control-V>", self._paste)
-        for w in (self.body, win):                  # like browser tabs: the previous / next picture
-            w.bind("<Control-Prior>", lambda e: (self.step_tab(-1), "break")[1])
-            w.bind("<Control-Next>", lambda e: (self.step_tab(1), "break")[1])
         # a memo picked in the calendar (clicked there, nothing typed or clicked here since): Delete
         # bins it even when the keys stayed with this note; any other key or a click here unpicks it
         self.body.bind("<Delete>", self._delete_picked, add="+")
         self.body.bind("<Button-3>", lambda e: (self._text_menu(e.x_root, e.y_root), "break")[1])
         for seq in ("<Key>", "<ButtonPress-1>"):
             self.body.bind(seq, lambda e: self.calendar.unpick() if self.calendar else None, add="+")
-        # Ctrl+Shift+T: reopen the note closed last (in the memo text it wins over Ctrl+T, strikethrough)
-        for w in (self.body, win):
-            for k in ("T", "t"):                # (t: Ctrl+Shift+T with Caps Lock on)
-                w.bind(f"<Control-Shift-{k}>", lambda e: (self.app.reopen_closed(self), "break")[1])
-        for k in ("n", "Lock-N"):
-            win.bind(f"<Control-{k}>", lambda e: (self.new_memo(), "break")[1])
-        for k in ("N", "n"):
-            win.bind(f"<Control-Shift-{k}>", lambda e: (app.new_window(self), "break")[1])
-        win.bind("<Escape>", lambda e: self.go_back() if self.view != "home" else None)
+        win.bind("<Escape>", self._escape)
         for key in ("<Shift-F10>", "<App>"):    # (item 14: a menu from the keyboard, as in Windows)
             self.body.bind(key, lambda e: (self._menu_key(text=True), "break")[1])
             win.bind(key, lambda e: (self._menu_key(text=False), "break")[1])
@@ -1567,6 +1548,7 @@ class NoteWindow:
 
     # ---- memos -------------------------------------------------------------------
     def _load_note(self, note: Note):
+        self._made = None                   # (another memo: none just made here)
         self._loading = True
         if self._dot_state != "failed":         # (phase 10 K: another memo, no dot of the last one's)
             self._dot_due, self._dot_state = False, None
@@ -1813,16 +1795,74 @@ class NoteWindow:
         """Keep the current memo in the list and start a blank one in this window."""
         self.sync_from_widgets()
         if self.note.is_empty:          # nothing to keep: reuse the blank memo
+            note, day, end = self.note, self.note.date, self.note.end_date
             if self.note.end_date:      # (a period it was made for is not this one's)
                 self.note.end_date = None
             if date and date != self.note.date:
                 self.note.date = date
                 self._touch()
+            if (day, end) != (note.date, note.end_date):
+                self.offer_unmake(note, lambda: self._day_back(note, day, end))
             self.show_home()
             return self.note
+        before = self.note
         note = self.app.blank_note(self.note, date=date)
         self.open_note(note)
+        self.offer_unmake(note, lambda: self._unmake(note, before))
         return note
+
+    def offer_unmake(self, note, undo, text=None):
+        """``note`` was just made here: Ctrl+Z in it, before anything is typed, runs ``undo`` (v1.2.18);
+        with ``text`` the bottom bar offers the same Undo. Either one, once."""
+        def run():
+            if self._made is not None and self._made[0] is note:
+                self._made = None
+            undo()
+        self._made = (note, run)
+        if text:
+            self.show_undo_action(text, run)
+
+    def _ctrl_z(self, _event=None):
+        """Ctrl+Z in the text: a memo just made, nothing typed in it yet, is taken back; else the
+        text's own undo."""
+        made = self._made
+        if made is None or made[0] is not self.note:
+            return None
+        self.sync_from_widgets()
+        n = self.note                       # (nothing written: a period's days are not its words)
+        written = any(t.strip() for t in n.texts) or n.header.strip() or n.images or n.all_inline
+        if written or self.body.edit("canundo") or self.body.edit("canredo"):
+            self._made = None               # (typed in: its own undo from now on)
+            return None
+        if self._undo_action is made[1]:
+            self.hide_undo()                # (its Undo in the bar is done)
+        made[1]()
+        return "break"
+
+    def _unmake(self, note, before):
+        """A blank memo made here goes; the memo shown before comes back (or, up in another note now,
+        the latest one no note shows)."""
+        if self.note is not note or not note.is_empty:
+            return
+        app = self.app
+        free = (before is not note and not before.deleted and before.id in app.notes
+                and app.window_for(before.id) is None)
+        back = before if free else app._latest_unshown()
+        if back is None:
+            return
+        self.open_note(back)                # (the blank memo it leaves is forgotten: open_note)
+        if self.calendar:
+            self.calendar.draw()
+
+    def _day_back(self, note, day, end):
+        """A blank memo given a day (or a period) here gets its own back."""
+        if self.note is not note or not note.is_empty:
+            return
+        note.date, note.end_date = day, end
+        self._touch()
+        self.app.refresh_lists()
+        if self.calendar:
+            self.calendar.draw()
 
     # ---- bin -----------------------------------------------------------------------
     def trash_current(self):
@@ -2585,6 +2625,61 @@ class NoteWindow:
             self.make_calendar("user")
             self.show_tip("calendar")
 
+    def _key_action(self, action):
+        """What ``action``'s key does here (shortcuts.ACTIONS)."""
+        if action in ("bold", "italic", "underline", "strike"):
+            self.toggle_format({"bold": "b", "italic": "i", "underline": "u", "strike": "s"}[action])
+        elif action == "bullets":
+            self.toggle_bullets()
+        elif action == "todo":
+            self.toggle_todo()
+        elif action in ("prev_picture", "next_picture"):
+            self.step_tab(-1 if action == "prev_picture" else 1)
+        elif action == "new_memo":
+            self.new_memo()
+        elif action == "new_window":
+            self.app.new_window(self)
+        elif action == "close":
+            self.close()
+        elif action == "reopen":
+            self.app.reopen_closed(self)
+        elif action == "trash" and self.view == "home":
+            self.trash_current()
+
+    def bind_keys(self):
+        """The keys of shortcuts.ACTIONS bound here, as the user chose them (again after a change,
+        v1.2.18). The memo's own (bold ... to-do) in its text; the note's in the text, the title and the
+        window, each "break": a text box's own key (Ctrl+D, Ctrl+T ...) never runs as well. A default
+        given up does nothing in the text (no text box key of its own wakes)."""
+        for w, seq in self._key_binds:
+            try:
+                w.unbind(seq)
+            except tk.TclError:
+                pass
+        self._key_binds = []
+        chosen = self.app.prefs.shortcuts
+        in_use = {shortcuts.current(chosen, a) for a in shortcuts.ACTIONS}
+        for action, default in shortcuts.ACTIONS.items():
+            combo = shortcuts.current(chosen, action)
+            where = (self.body,) if action in shortcuts.IN_TEXT else (self.body, self.header_entry, self.win)
+            for w in where:
+                for seq in shortcuts.sequences(combo):
+                    w.bind(seq, lambda e, a=action: (self._key_action(a), "break")[1])
+                    self._key_binds.append((w, seq))
+            if default not in in_use:
+                for w in (self.body, self.header_entry):
+                    for seq in shortcuts.sequences(default):
+                        w.bind(seq, lambda e: "break")
+                        self._key_binds.append((w, seq))
+
+    def _escape(self, _event=None):
+        """Esc: a drag in its calendar stops (the keys stayed here, v1.2.18), else back to home."""
+        if self.calendar and self.calendar.cancel_drag() == "break":
+            return "break"
+        if self.view != "home":
+            self.go_back()
+        return None
+
     def make_calendar(self, how="user"):
         """Open its calendar: built withdrawn, planned and shown by CalendarPopup.open (after
         self.calendar is set, so the plan sees it)."""
@@ -2947,7 +3042,7 @@ class NoteWindow:
         self.win.attributes("-topmost", p.pinned)
         self.btn_pin.set_active(p.pinned)       # (icons C: on, it sits on its chip)
         if self.calendar:
-            self.calendar.recolor(self.app.theme_colors())
+            self.calendar.recolor(self.app.calendar_colors(self))
             self.calendar.apply_alpha()
             self.calendar.top.attributes("-topmost", p.pinned)
         self.bump_look()
