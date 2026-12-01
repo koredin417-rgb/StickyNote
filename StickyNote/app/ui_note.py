@@ -506,7 +506,7 @@ class NoteWindow:
             win.bind(f"<Control-{k}>", lambda e: (self.new_memo(), "break")[1])
         for k in ("N", "n"):
             win.bind(f"<Control-Shift-{k}>", lambda e: (app.new_window(self), "break")[1])
-        win.bind("<Escape>", lambda e: self.go_back() if self.view != "home" else None)
+        win.bind("<Escape>", self._escape)
         for key in ("<Shift-F10>", "<App>"):    # (item 14: a menu from the keyboard, as in Windows)
             self.body.bind(key, lambda e: (self._menu_key(text=True), "break")[1])
             win.bind(key, lambda e: (self._menu_key(text=False), "break")[1])
@@ -2584,6 +2584,14 @@ class NoteWindow:
                 other.close_calendar()
             self.make_calendar("user")
             self.show_tip("calendar")
+
+    def _escape(self, _event=None):
+        """Esc: a drag in its calendar stops (the keys stayed here, v1.2.18), else back to home."""
+        if self.calendar and self.calendar.cancel_drag() == "break":
+            return "break"
+        if self.view != "home":
+            self.go_back()
+        return None
 
     def make_calendar(self, how="user"):
         """Open its calendar: built withdrawn, planned and shown by CalendarPopup.open (after

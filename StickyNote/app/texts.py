@@ -194,6 +194,7 @@ TEXTS = {
     "period_days": ("{n}일", "{n} days"),
     "cal_one_day": ("기간 없애기 (첫날 하루만)", "Make it one day (the first)"),
     "one_day_done": ("하루 메모로 바꿨어요", "Now a one-day memo"),
+    "period_made": ("{span} 기간 메모를 만들었어요", "Period memo made · {span}"),
     "peek_count": ("{day} · {i} / {n}   휠: 이전 · 다음 메모", "{day} · {i} of {n}   Wheel: previous · next"),
     "tip_list": ("전체 메모", "All memos"),
     "tip_calendar": ("월 달력", "Month calendar"),

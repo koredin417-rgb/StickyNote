@@ -184,5 +184,99 @@ class CalendarColourTest(Case):
         self.assertTrue(Prefs.from_dict({"calendar_memo_color": True}).calendar_memo_color)
 
 
+
+class PeriodUndoTest(Case):
+    """A period memo made by dragging across days can be undone from the bottom bar (as moving a
+    memo can); Esc while dragging makes nothing."""
+
+    def setUp(self):
+        super().setUp()
+        self.nw.body.insert("1.0", "the memo before")
+        self.nw.sync_from_widgets()
+        self.before = self.nw.note
+        self.nw.make_calendar()
+        self.settle()
+        self.cal = self.nw.calendar
+        self.settle()
+
+    def centre(self, day):
+        x0, y0, x1, y1, _d = next(c for c in self.cal._cells if c[4] == day)
+        return (x0 + x1) // 2, (y0 + y1) // 2
+
+    def days(self):
+        month = [c[4] for c in self.cal._cells if c[4].month == self.cal.month[1]]
+        return month[3], month[5]
+
+    def drag(self, a, b, esc=False):
+        g = self.cal.grid
+        (ax, ay), (bx, by) = self.centre(a), self.centre(b)
+        g.focus_force()
+        g.event_generate("<ButtonPress-1>", x=ax, y=ay, when="tail")
+        self.settle(0.05)
+        for f in (0.3, 0.7, 1.0):
+            g.event_generate("<B1-Motion>", x=round(ax + f * (bx - ax)), y=round(ay + f * (by - ay)),
+                             state=0x100, when="tail")
+            self.settle(0.03)
+        if esc:                             # (to the calendar, or to the note that kept the keys)
+            (g if esc == "calendar" else self.nw.body).event_generate("<KeyPress-Escape>", when="tail")
+            self.settle(0.05)
+        g.event_generate("<ButtonRelease-1>", x=bx, y=by, when="tail")
+        self.settle(0.2)
+
+    def periods(self):
+        return [n for n in self.app.notes.values() if n.end_date and not n.deleted]
+
+    def undo(self):
+        self.assertTrue(self.nw.toast.place_info(), "Undo offered")     # (the bar shows; its button
+                                                                        # is packed in it always)
+        self.nw.undo_button.event_generate("<ButtonRelease-1>", x=2, y=2, when="tail")
+        self.settle(0.2)
+
+    def test_dragging_across_days_offers_undo(self):
+        a, b = self.days()
+        self.drag(a, b)
+        made = self.periods()
+        self.assertEqual(len(made), 1)
+        self.assertIs(self.nw.note, made[0])
+        self.assertTrue(self.nw.toast.place_info())
+        self.assertIn(f"{b.month}/{b.day}", self.nw.toast_text.cget("text"))
+
+    def test_undo_takes_it_away_and_shows_the_memo_before(self):
+        a, b = self.days()
+        self.drag(a, b)
+        made = self.periods()[0]
+        self.undo()
+        self.assertEqual(self.periods(), [])
+        self.assertNotIn(made.id, self.app.notes)
+        self.assertIs(self.nw.note, self.before)
+
+    def test_undo_after_typing_keeps_the_words_in_the_bin(self):
+        a, b = self.days()
+        self.drag(a, b)
+        made = self.periods()[0]
+        self.nw.body.insert("1.0", "typed in the period")
+        self.nw.sync_from_widgets()
+        self.undo()
+        self.assertIn(made.id, self.app.notes)
+        self.assertTrue(made.deleted)
+        self.assertIs(self.nw.note, self.before)
+
+    def test_esc_while_dragging_makes_nothing(self):
+        a, b = self.days()
+        count = len(self.app.notes)
+        self.drag(a, b, esc="calendar")
+        self.assertEqual(self.periods(), [])
+        self.assertEqual(len(self.app.notes), count)
+        self.assertEqual(self.cal.grid.find_withtag("ghost"), ())
+        self.assertIs(self.nw.note, self.before)
+
+    def test_esc_in_the_note_while_dragging_makes_nothing(self):
+        a, b = self.days()
+        self.drag(a, b, esc="note")
+        self.assertEqual(self.periods(), [])
+        self.assertEqual(self.cal.grid.find_withtag("ghost"), ())
+        self.assertEqual(self.nw.view, "home")
+
+
 if __name__ == "__main__":
     unittest.main()
