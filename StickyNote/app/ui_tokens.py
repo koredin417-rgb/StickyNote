@@ -78,6 +78,8 @@ TOAST_RADIUS, TOAST_INSET = 9, 3   # the bottom bar: a rounded card this round, 
 SETTINGS_MIN_W, SETTINGS_MIN_H = 320, 420     # Settings opens at least this big (the window only: D)
 SETTINGS_KEEP_MS = 60_000       # a note's Settings page is kept this long after it is left (back again: at
                                 # once), then freed: some 2-3 MB of widgets a note, made again when opened
+LIST_AHEAD_MS = 4000            # a note's list made this long after it shows, once the app is quiet (v1.2.27:
+                                # its first opening was cold, 69 ms against ~20 later; after Settings', not with it)
 SETTINGS_AHEAD_MS = 2500        # a note's Settings made this long after it shows, once the app is quiet (v1.2.14:
                                 # the first opening only shows it; its list is a dozen widgets, kept)
 SETTINGS_PREFETCH_MS = 120      # resting on the gear this long makes Settings' page ahead of the click

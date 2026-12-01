@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.2.27 — 2026-12-01
+
+### Faster
+- **The memo list opens sooner the first time.** It is made ahead, unseen, once the app has been quiet
+  a few seconds (as Settings is): its first opening from a memo took 69 ms to its first frame, now
+  55 ms; later ones stay ~18 ms. (What is left the first time is Windows making the list's own
+  windows as they first show.)
+
+### Looked into, nothing to fix
+- The new note's "139 ms hitch" in the benchmarks is the pause between its opening blink and the
+  caret starting to breathe: nothing moves then. Its frames come every ~14 ms while it slides in.
+
 ## 1.2.26 — 2026-12-01
 
 A second look over the UI, its motion and its code (a review of the animation, note, calendar and

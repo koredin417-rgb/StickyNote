@@ -435,6 +435,7 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             self.switch_tab(tab)
         self._built = True              # (App.open_calendars / set_language open the calendar, once every window is there)
         self._later("ready_settings", SETTINGS_AHEAD_MS, lambda: self.app.clock.idle(self._ready_settings))
+        self._later("ready_list", LIST_AHEAD_MS, lambda: self.app.clock.idle(self._ready_list))
         if self.pad.collapsed:              # it was folded up when the app closed
             self._apply_collapsed()
         if fade_in:
@@ -513,6 +514,26 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             return
         self.app._settings_made_at = now
         self.settings_view                  # (made: the property)
+
+    def _ready_list(self):
+        """The memo list made ahead, unseen, once the app is quiet: its first opening then finds its rows,
+        their colours and their text made (v1.2.27: 69 ms to the first frame cold, ~20 after). Once per
+        note; not while it shows another page, is folded, minimized or moving."""
+        lv = self.list_view
+        if getattr(self, "_list_made", False) or self._closing or lv.live_cards():
+            return                          # (made, or opened already: as warm)
+        try:
+            ready = (self.view == "home" and not self.minimized and not self.pad.collapsed
+                     and not self.app.moving and self.win.winfo_ismapped())
+        except tk.TclError:
+            return
+        if not ready:                       # (another page, folded, minimized, moving: a while later)
+            self._later("ready_list", LIST_AHEAD_MS, lambda: self.app.clock.idle(self._ready_list))
+            return
+        self._list_made = True
+        lv.day = None
+        lv.refresh()
+        lv._sync_window()                   # (the rows near the top: refresh leaves them to an idle pass)
 
     def _free_settings(self):
         """Settings left a while ago (SETTINGS_KEEP_MS): a view whose pages were opened goes (some 2-3 MB of
