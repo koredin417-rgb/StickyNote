@@ -1,0 +1,90 @@
+"""A newer version is out (v1.2.19, the user's ask): a small card beside the note's Settings (gear) button,
+once per version. It says which version, and its button opens Settings > Update. It never takes the keys
+(it comes on its own, maybe while the user types), and it follows the note when the note moves."""
+from __future__ import annotations
+
+import tkinter as tk
+
+import version
+import winapi
+from texts import tr
+from ui_common import (GLYPH, MENU_DROP, UI_FONT, FlatButton, IconButton, menu_in, menu_out, ui_font)
+
+CARD_W = 210                    # px at 100 %
+
+
+class UpdateCard:
+    def __init__(self, nw, new_version: str):
+        self.nw, self.app = nw, nw.app
+        px, c = self.app.px, self.app.theme_colors()      # (the main theme colour, as the menus)
+        top = self.top = tk.Toplevel(nw.win)
+        top.withdraw()
+        top.overrideredirect(True)
+        top.configure(bg=c.border)
+        body = self.body = tk.Frame(top, bg=c.bg, bd=0)
+        body.pack(fill="both", expand=True, padx=1, pady=1)
+        head = tk.Frame(body, bg=c.bg, bd=0)
+        head.pack(fill="x", padx=(px(12), px(4)), pady=(px(8), 0))
+        self.close_button = IconButton(head, self.app, GLYPH["close"], self.close, tr("upd_card_close"),
+                                       width=22, height=22, box=10)
+        self.close_button.recolor(c)
+        self.close_button.pack(side="right", anchor="n")
+        self.title = tk.Label(head, text=tr("upd_card_title", v=new_version), bg=c.bg, fg=c.fg, anchor="w",
+                              justify="left", font=ui_font(10, True), wraplength=px(CARD_W - 50))
+        self.title.pack(side="left", fill="x", expand=True)
+        self.words = tk.Label(body, text=tr("upd_card_words", v=version.VERSION), bg=c.bg, fg=c.muted_text,
+                              anchor="w", justify="left", font=(UI_FONT, 9), wraplength=px(CARD_W - 24))
+        self.words.pack(fill="x", padx=px(12), pady=(px(2), px(8)))
+        row = tk.Frame(body, bg=c.bg, bd=0)
+        row.pack(fill="x", padx=px(12), pady=(0, px(10)))
+        self.go = FlatButton(row, tr("upd_card_go"), self._go)
+        self.go.recolor(c)
+        self.go.pack(side="left")
+        top.update_idletasks()
+        self.w, self.h = max(px(CARD_W), top.winfo_reqwidth()), top.winfo_reqheight()
+        x, y = self._spot()
+        menu_in(top, x, y, self.w, self.h, px(MENU_DROP))
+        try:                            # Windows 11: rounded, with the menus' soft shadow
+            if winapi.round_corners(top, small=True):
+                top.configure(bg=c.bg)
+                body.pack_configure(padx=0, pady=0)
+        except tk.TclError:
+            pass
+        nw.win.bind("<Configure>", lambda e: self._follow(), add="+")    # (the note moved: it comes along)
+
+    def _spot(self):
+        """Beside the gear, their bottoms in line (the side with room); the note's lower corner when
+        the rail rests (the gear is hidden); inside the screen."""
+        nw, px = self.nw, self.app.px
+        gear = nw.btn_settings
+        if gear.winfo_ismapped():
+            gx, gy, gw, gh = gear.winfo_rootx(), gear.winfo_rooty(), gear.winfo_width(), gear.winfo_height()
+            x, y = gx + gw + px(6), gy + gh - self.h
+        else:
+            x = nw.win.winfo_rootx() + px(8)
+            y = nw.win.winfo_rooty() + nw.win.winfo_height() - self.h - px(8)
+            gx = x
+        area = self.app.area_of((x, y, x, y))
+        if x + self.w > area[2]:
+            x = max(area[0], gx - self.w - px(6))
+        return int(x), int(max(area[1], min(y, area[3] - self.h)))
+
+    def _follow(self):
+        if self.top is None:
+            return
+        try:
+            x, y = self._spot()
+            self.top.geometry(f"+{x}+{y}")
+        except tk.TclError:
+            pass
+
+    def _go(self):
+        self.close()
+        self.nw.show_update()
+
+    def close(self):
+        top, self.top = self.top, None
+        if self.nw.update_card is self:
+            self.nw.update_card = None
+        if top is not None:
+            menu_out(top)

@@ -150,6 +150,7 @@ SCREEN_SETTLE_MAX_MS = 3000      # ... or, if it keeps changing (a taskbar settl
 MULTI_MIN_MS = 60                # minimize messages this close together are Win+M: no animation
 MENU_FADE_MS = anim.FAST         # a menu fades in (and drops MENU_DROP px into place), and fades out in exit_ms of it
 MENU_DROP = 6                    # ... px at 100 %
+BADGE_COLOR = "#E5484D"          # the dot of news on a button (a newer version on the gear, v1.2.19)
 OPEN_FADE_MS = 160               # a new or reopened note fades in (and blinks)
 CLOSE_FADE_MS = anim.FAST        # a closed note fades out (ease-in: it lets go, then goes)
 CAL_SHOW_MS = anim.BASE          # the calendar slides out from its note and fades in (and back)
@@ -964,6 +965,27 @@ def keycap_photo(app, text, ink, fill, edge, size_px):
     return photo
 
 
+def pill_photo(app, text, ink, fill, size_px):
+    """``text`` in Pretendard Medium on a pill of ``fill`` (the palette's transparency number, v1.2.19).
+    Drawn 8x and shrunk, cached."""
+    key = ("pill", text, ink, fill, size_px)
+    photo = app.icons._photos.get(key)
+    if photo is None:
+        font = ImageFont.truetype(str(FONT_DIR / "Pretendard-Medium.ttf"), size_px)
+        x0, y0, x1, y1 = font.getbbox(text)
+        h = round(size_px * 1.05) + 2 * round(size_px * 0.3)
+        w = max(x1 - x0 + 2 * round(size_px * 0.65), h)
+        s = 8
+        big = Image.new("RGBA", (w * s, h * s), (0, 0, 0, 0))
+        ImageDraw.Draw(big).rounded_rectangle((0, 0, w * s - 1, h * s - 1), radius=h * s // 2,
+                                              fill=ImageColor.getrgb(fill))
+        img = big.reduce(s)
+        ImageDraw.Draw(img).text(((w - (x1 - x0)) / 2 - x0, (h - (y1 - y0)) / 2 - y0), text, font=font,
+                                 fill=ImageColor.getrgb(ink))
+        photo = app.icons._photos[key] = ImageTk.PhotoImage(img, master=app.icons.root)
+    return photo
+
+
 class Stepper(tk.Frame):
     """− value + (the pinned count in the Settings list, the font size): a click steps by one
     between ``lo`` and ``hi`` and calls ``command(value)``; the wheel steps too."""
@@ -1170,6 +1192,7 @@ class IconButton(tk.Canvas):
         self._x0 = self._y0 = 0
         self.photo = None
         self.active = False             # on (a format, the calendar, keep on top): its icon on a chip
+        self.badge = False              # a dot on its corner: news here (the gear: a newer version, v1.2.19)
         self._pulse_pad = None          # (phase 10 I: the chip's size while it pulses)
         self.tooltip = Tooltip(self, tip)
         self._hovered = False
@@ -1237,6 +1260,22 @@ class IconButton(tk.Canvas):
         self.glyph = glyph
         self._draw()
 
+    def set_badge(self, on):
+        if bool(on) != self.badge:
+            self.badge = bool(on)
+            self._draw()
+
+    def _draw_badge(self):
+        """The dot on the icon's upper right corner: a smooth picture (dot_photo), ringed in the
+        button's own colour so it stands off the icon."""
+        if not self.badge or not self.app.icons.available:
+            return
+        box, size = self.app.px(self.box), self.app.px(8)
+        red = readable(self, BADGE_COLOR, self._rest(), MARK_CONTRAST)
+        self._badge_photo = dot_photo(self.app, red, self._rest(), size, max(1, self.app.px(1.5)))
+        self.create_image(self._x0 + box - size * 0.45, self._y0 - size * 0.15, anchor="n",
+                          image=self._badge_photo, tags=("badge",))
+
     def _draw(self):
         self.delete("all")
         w, h = int(self.cget("width")), int(self.cget("height"))
@@ -1250,11 +1289,13 @@ class IconButton(tk.Canvas):
             chip = self._on_hover if self._hovered else self._on_bg
             self.photo = chip_photo(self.app, self.glyph, self._on_fg, chip, self.box, unit)
             self.create_image(self._x0 - pad, self._y0 - pad, anchor="nw", image=self.photo)
+            self._draw_badge()
             self._focus_ring()
             return
         if self.app.icons.available:
             self.photo = self.app.icons.photo(self.glyph, self._fg, box, badge=self.overlay is not None)
             self.create_image(self._x0, self._y0, anchor="nw", image=self.photo)
+            self._draw_badge()
             self._focus_ring()
             return
         size = max(6, round(self.box * 0.72))           # no icon font file: plain text glyphs
@@ -1614,9 +1655,10 @@ class Slider(tk.Canvas):
     """A thin track with a round knob, drawn in the note's colors.
     Click anywhere on the track to jump there; drag to adjust."""
 
-    def __init__(self, master, app, from_, to, command):
-        super().__init__(master, height=app.px(20), bd=0, highlightthickness=0, cursor="hand2")
+    def __init__(self, master, app, from_, to, command, ticks=None):
+        super().__init__(master, height=app.px(24 if ticks else 20), bd=0, highlightthickness=0, cursor="hand2")
         self.app, self.lo, self.hi, self.command = app, from_, to, command
+        self.ticks = tuple(ticks) if ticks else None    # (values with a small dot under the track: v1.2.19)
         self.value = from_
         self.colors = None
         self.bind("<Configure>", lambda e: self._draw())
@@ -1637,6 +1679,10 @@ class Slider(tk.Canvas):
         self.value = min(self.hi, max(self.lo, int(round(float(value)))))
         self._draw()
 
+    def ticks_on(self):
+        """The ticks the value has reached (their dots filled)."""
+        return [v for v in self.ticks or () if v <= self.value]
+
     def _draw(self):
         """Drawn 4x larger with Pillow and scaled down, so the knob and track are smooth."""
         c = self.colors
@@ -1645,12 +1691,17 @@ class Slider(tk.Canvas):
         w, h = max(8, self.winfo_width()), int(self.cget("height"))
         s = 4
         x0, x1 = self._span()
-        y, r, t = h / 2, self.app.px(7), self.app.px(2)
+        y, r, t = (self.app.px(9) if self.ticks else h / 2), self.app.px(7), self.app.px(2)
         x = x0 + (self.value - self.lo) / (self.hi - self.lo) * (x1 - x0)
         img = Image.new("RGBA", (w * s, h * s), (0, 0, 0, 0))
         d = ImageDraw.Draw(img)
         d.rounded_rectangle((x0 * s, (y - t) * s, x1 * s, (y + t) * s), radius=t * s, fill=c.border)
         d.rounded_rectangle((x0 * s, (y - t) * s, max(x, x0 + 2 * t) * s, (y + t) * s), radius=t * s, fill=c.muted)
+        dr, ty = self.app.px(1.5), h - self.app.px(3)
+        for v in self.ticks or ():          # (under the track: reached ones in ink, the rest in its line colour)
+            tx = x0 + (v - self.lo) / (self.hi - self.lo) * (x1 - x0)
+            d.ellipse(((tx - dr) * s, (ty - dr) * s, (tx + dr) * s, (ty + dr) * s),
+                      fill=c.fg if v <= self.value else c.border)
         d.ellipse(((x - r) * s, (y - r) * s, (x + r) * s, (y + r) * s), fill=c.fg, outline=c.bg, width=2 * s)
         photo = ImageTk.PhotoImage(img.resize((w, h), Image.LANCZOS), master=self)
         self.delete("all")                  # items first: Tk 9 dislikes images freed under them
@@ -2473,6 +2524,7 @@ class PopupMenu:
         self.rows: list = []            # (row frame, text label, item)
         self.swatch_cells: list = []    # (colour, its canvas): the swatch row at the top (phase 11)
         self._swatch = None             # (colours, the one in use, command(colour))
+        self._alpha = None              # (percent, all on, on_move, on_all): transparency under them (v1.2.19)
         self._icon_row = None           # [(glyph, command, on, tip)]: a row of icon buttons at the top
         self.icon_cells: list = []
         self.top = self.body = None
@@ -2515,6 +2567,48 @@ class PopupMenu:
         use is ticked; a click closes the menu and calls ``command(colour)``."""
         self._swatch = ([c.upper() for c in colors], str(current).upper(), command)
         return self
+
+    def alpha(self, value, all_on, on_move, on_all) -> PopupMenu:
+        """Under the swatches (v1.2.19, the user's place for it): the transparency slider at ``value``
+        and "Apply to all notes" (``all_on``). A move calls ``on_move(percent)``, a click on the box
+        ``on_all(on)``; neither closes the menu."""
+        self._alpha = (value, all_on, on_move, on_all)
+        return self
+
+    def _alpha_row(self, body, c):
+        px = self.app.px
+        value, all_on, on_move, on_all = self._alpha
+        tk.Frame(body, bg=c.border, height=1).pack(fill="x", padx=px(8), pady=(0, px(4)))
+        box = tk.Frame(body, bg=c.bg, bd=0)
+        box.pack(fill="x", padx=px(10), pady=(0, px(4)))
+        head = tk.Frame(box, bg=c.bg, bd=0)
+        head.pack(fill="x")
+        tk.Label(head, text=tr("set_transparency"), bg=c.bg, fg=c.fg, font=(UI_FONT, 9), bd=0).pack(side="left")
+        shown = self.alpha_value = tk.Label(head, bg=c.bg, bd=0)     # (look C, the user's pick: a pill)
+        shown.pack(side="right")
+
+        def number(v):
+            shown.configure(text=f"{v}%", image=pill_photo(self.app, f"{v}%", c.fg, c.select, px(11)))
+
+        def moved(v):
+            number(v)
+            on_move(v)
+        number(value)
+        slider = self.alpha_slider = Slider(box, self.app, 0, 90, moved, ticks=(0, 25, 50, 75, 90))
+        slider.configure(width=px(100))     # (the menu as wide as its colours; a Canvas asks 378 px)
+        slider.recolor(c)
+        slider.set(value)
+        slider.pack(fill="x", pady=(px(2), 0))
+        ink = readable(box, c.fg, c.bg, TEXT_CONTRAST)
+
+        def toggled(on):
+            on_all(on)
+            check.set(on, ink, c.bg)
+        check = self.alpha_check = CheckBox(box, self.app, tr("alpha_all"), toggled)
+        check.set(all_on, ink, c.bg)
+        check.pack(anchor="w", pady=(px(4), 0))
+        if self.items:
+            tk.Frame(body, bg=c.border, height=1).pack(fill="x", padx=px(8), pady=px(3))
 
     @property
     def swatch_current(self):
@@ -2575,6 +2669,8 @@ class PopupMenu:
         tk.Frame(body, bg=c.bg, height=px(4)).pack(fill="x")
         if self._swatch:
             self._swatch_row(body, c)
+        if self._alpha:
+            self._alpha_row(body, c)
         if self._icon_row:
             self._icon_buttons(body, c)
         icons = any(item and item[4] for item in self.items)

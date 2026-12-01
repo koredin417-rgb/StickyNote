@@ -307,6 +307,8 @@ class NoteWindow:
         self.btn_more.pack(side="bottom", pady=(0, px(RAIL_PAD)))
         self.btn_settings = rail_button(GLYPH["gear"], self.show_settings, tr("tip_settings"), master=rail)
         self.btn_settings.pack(side="bottom")
+        self.btn_settings.badge = bool(getattr(app, "update_waiting", None))    # (a newer version: v1.2.19)
+        self.update_card = None             # its popup beside the gear (update_card.py)
         self.btn_settings.bind("<Enter>", lambda e: self._later(          # (resting on it: Settings made now,
             "prefetch_settings", SETTINGS_PREFETCH_MS, self._prefetch_settings), add="+")    # not at the click)
         self.btn_settings.bind("<Leave>", lambda e: self._drop_job("prefetch_settings"), add="+")   # (v1.2.6, the user: Settings out of the menu, at every size;
@@ -1220,6 +1222,8 @@ class NoteWindow:
             self.show_home()
 
     def show_settings(self):
+        if self.update_card is not None:    # (gone to Settings: the popup has said it)
+            self.update_card.close()
         self.sync_from_widgets()
         folded = self.pad.collapsed
         grow = not self._wide and (folded or self._settings_box() is not None)
@@ -1368,6 +1372,18 @@ class NoteWindow:
         self._page_cover = card
         self._full_shot = None
         self._drill((img, (0, 0, W, H)), True, style="drill")
+
+    def show_update_card(self, new_version):
+        """A newer version: the popup beside the gear (once a version; App._update_heard)."""
+        if self.update_card is not None:
+            self.update_card.close()
+        from update_card import UpdateCard
+        self.update_card = UpdateCard(self, new_version)
+
+    def show_update(self):
+        """Settings, with the Update page open (the popup's button)."""
+        self.show_settings()
+        self.settings_view.open("set_update", animated=False)
 
     def show_keys(self):
         """Keys and gestures (U1): Settings, with that page open."""
@@ -3909,6 +3925,8 @@ class NoteWindow:
         """The colour dot (phase 11): the palette under it; a click sets the memo's colour."""
         d = self.btn_color
         menu = PopupMenu(self.app, self.frame).swatches(self._swatch_colors(), self.note.color, self.set_color)
+        menu.alpha(self.pad.transparency, self.app.prefs.transparency_all, self.set_transparency,   # (v1.2.19:
+                   lambda on: self.app.set_transparency_all(on, self))                             # under them)
         menu.popup(d.winfo_rootx(), d.winfo_rooty() + d.winfo_height())
         return menu
 

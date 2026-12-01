@@ -22,7 +22,7 @@ import version
 import winapi
 from store import BACKUPS_KEPT, CUSTOM_COLORS, SNAP_GAPS
 from texts import tr
-from ui_common import (GLYPH, ICON_BOX, MARK_CONTRAST, PALETTE, TEXT_CONTRAST, UI_FONT, CheckBox, Colors, EntryHint,
+from ui_common import (GLYPH, ICON_BOX, MARK_CONTRAST, PALETTE, TEXT_CONTRAST, UI_FONT, Colors, EntryHint,
                        FlatButton,
                        FontPicker, NumberBox, Slider, Stepper, Tooltip, _finish_typing_first, _mix, accent_color,
                        contrast, dot_photo, fit_text, hero_photo, keycap_photo, luminance, paint_glyph, readable,
@@ -125,7 +125,6 @@ class SettingsPages:
         self.page_recolor_steps: dict = {}      # key -> its recolor, a step at a time
         self.heroes: dict = {}                  # key -> (icon, title, words)
         self.alphas: dict = {}                  # page key -> its transparency (Slider, NumberBox) (v1.2.18)
-        self.alpha_checks: dict = {}            # page key -> its "Apply to all notes" CheckBox
         self.on_card: list = []                 # page widgets on a card: the card's colour
         self.card_labels: list = []             # ... text in the note's ink
         self.card_muted: list = []              # ... quieter text
@@ -417,9 +416,6 @@ class SettingsPages:
         self.flat.append(switch)
         self.warnings[which] = (warn, words, switch, Tooltip(words, ""), mine, dict(padx=0))
         yield
-        if which == "memo":                 # its transparency here too (v1.2.18: the user's ask)
-            self.page_recolors["set_color"] = self._alpha_card(p, "set_color", tr("set_transparency"))
-            yield
         prev = self._card(p, tr("preview"))
         if which == "theme":                # the calendar's today and the text cursor in that colour
             row = self._on_card(tk.Frame(prev, bd=0))
@@ -457,8 +453,6 @@ class SettingsPages:
             yield from self._sync_palette_steps(which)
             key = {"memo": "set_color", "default": "set_default_color", "theme": "set_theme_color"}[which]
             self.heroes[key][1].configure(text=f"{tr(key)} · {self._value_text(key)}")
-            if which == "memo":
-                self.sync_alpha()
             color = self._shown_color(which)
             if which == "theme":
                 today, caret = parts
@@ -569,8 +563,9 @@ class SettingsPages:
 
     # -- transparency: the slider and its number, marks, a note fading over a desktop
     def _alpha_card(self, p, key, caption=None):
-        """The transparency slider, its number and marks, and "Apply to all notes" on a card of ``key``'s
-        page (the Transparency page; the memo colour page too, v1.2.18). Returns its recolor."""
+        """The transparency slider, its number and marks on a card of ``key``'s page. Returns its recolor.
+        (v1.2.19: "Apply to all notes" is under the memo colour palette, not here; this page sets every
+        note, as before v1.2.18.)"""
         px = self.app.px
         inner = self._card(p, caption)
         row = self._on_card(tk.Frame(inner, bd=0))
@@ -589,17 +584,12 @@ class SettingsPages:
         col.pack(side="left", fill="x", expand=True)
         _finish_typing_first(box.entry)
         box.entry.bind("<FocusIn>", lambda e: winapi.hide_ime_box(self.nw.win.winfo_id()), add="+")
-        check = CheckBox(inner, self.app, tr("alpha_all"),
-                         lambda on: self.app.set_transparency_all(on, self.nw))
-        check.pack(anchor="w", pady=(px(6), 0))
         self.alphas[key] = (slider, box)
-        self.alpha_checks[key] = check
 
         def recolor(c, k):
             slider.recolor(c)
             slider.configure(bg=k.rest)
             box.recolor(c)
-            check.set(check.on, readable(self.frame, c.fg, k.rest, TEXT_CONTRAST), k.rest)
         return recolor
 
     def paint_switch(self, switch, on):
@@ -611,20 +601,15 @@ class SettingsPages:
         switch.set(on, ink=accent if on else off, pale=knob if on else k.rest, bg=k.rest)
 
     def sync_alpha(self):
-        """Every transparency slider, number and "Apply to all notes" on this Settings' pages as they
-        are now (one moved here or in another note's Settings, v1.2.18)."""
-        t, on = self.nw.pad.transparency, self.app.prefs.transparency_all
+        """The transparency slider and number on this Settings' page as they are now (one moved here,
+        in another note's Settings or under a palette)."""
+        t = self.nw.pad.transparency
         was, self._syncing = self._syncing, True
         try:
             for slider, box in self.alphas.values():
                 slider.set(t)
                 if str(box.var.get()) != str(t):
                     box.set(t)
-            if self.alpha_checks:
-                c, k = self.nw.colors, self._card_colors()
-                ink = readable(self.frame, c.fg, k.rest, TEXT_CONTRAST)
-                for check in self.alpha_checks.values():
-                    check.set(on, ink, k.rest)
             shown = getattr(self, "_alpha_shown", None)
             if shown is not None:
                 shown._photo = self._alpha_preview(t)

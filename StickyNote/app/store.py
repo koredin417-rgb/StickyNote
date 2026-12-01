@@ -573,6 +573,7 @@ class Prefs(_Tracked):
     custom_colors: list[str] = field(default_factory=list)   # personal colors (#RRGGBB), in the order added
     snap_gap: int | None = 8        # dragged notes snap to each other with this gap (SNAP_GAPS); None = off
     transparency: int | None = None     # percent 0..90, the same for every note; None = take the first window's
+    update_told: str = ""           # the newer version its popup told of (once a version, v1.2.19)
     transparency_all: bool = True   # the transparency is every note's (else each window keeps its own, v1.2.18)
     calendar_memo_color: bool = False   # calendars in their memo's colour (else the main theme colour, v1.2.18)
     shortcuts: dict = field(default_factory=dict)  # keys the user chose: {action: "Ctrl+K"} (shortcuts.py)
@@ -611,6 +612,7 @@ class Prefs(_Tracked):
         self.last_setup = self.last_setup if _is_key(self.last_setup) else None
         self.links_migrated = _flag(self.links_migrated)
         self.transparency_all = _flag(self.transparency_all)
+        self.update_told = self.update_told if isinstance(self.update_told, str) else ""
         self.calendar_memo_color = _flag(self.calendar_memo_color)
         self.shortcuts = shortcuts.clean(self.shortcuts)
         size = _ints(self.note_size, 2, -PX_MAX, PX_MAX)
