@@ -1,31 +1,23 @@
 """One sticky-note window."""
 from __future__ import annotations
 
-import calendar as _calendar
-import colorsys
 import gc
 import os
-import sys
 import time
 import tkinter as tk
 import tkinter.font as tkfont
-import traceback
 import math
-from datetime import date, datetime, timedelta
-from pathlib import Path
-from tkinter import colorchooser, filedialog, messagebox
+from datetime import date, datetime
+from tkinter import filedialog, messagebox
 
-from PIL import Image, ImageChops, ImageColor, ImageDraw, ImageFilter, ImageFont, ImageGrab, ImageTk
+from PIL import Image, ImageChops, ImageDraw, ImageTk
 
 import geom
-import holidays
 import shortcuts
 import texts
 import perf
 import winapi
-from icon import draw_icon
-from store import (BIN_DAY_CHOICES, CURSOR_COLORS, CUSTOM_COLORS, EMPTY_TITLE, INLINE, LIST_SORTS, MARK_KINDS,
-                   PIN_LIMIT_MAX, SNAP_GAPS, STYLES, TIDY_ORDERS, Note, NoteStore, Pad, Prefs)
+from store import INLINE, MARK_KINDS, STYLES, TIDY_ORDERS, Note, Pad
 from texts import tr
 from caret import GlideCaret
 from rail_calm import CalmRail
@@ -143,7 +135,6 @@ class ClipBatch:
         winapi.paint_now(*wins)
 
 
-SETTINGS_PICS_KEPT = 4      # pictures of Settings kept for the app (a few colours and sizes in use)
 
 
 class MiniSticker:
@@ -281,7 +272,7 @@ class NoteWindow:
 
         def rail_button(glyph, command, tip, master=None, **kw):
             def act():                      # (phase 11: not in the moment the rail came back under the pointer)
-                calm = getattr(self, "rail_calm", None)
+                calm = self.rail_calm
                 if calm is None or calm.armed():
                     command()
             return IconButton(master or self.rail_top, app, glyph, act, tip, width=RAIL_BUTTON[0],
@@ -521,7 +512,7 @@ class NoteWindow:
         """The note on the screen for the first time: laid out, painted, fading in. Opened while
         other notes move, it comes a frame after its widgets were built (App.new_window): the two
         cost some 9 and 10 ms, and together they missed the frame of what was moving (v1.2.12)."""
-        first, self._first = getattr(self, "_first", None), None
+        first, self._first = self._first, None
         if first is None:
             return
         tab, fade_in = first
@@ -638,10 +629,10 @@ class NoteWindow:
     def _show_view(self, view, animate=True):
         if self.pad.collapsed and getattr(self, "_built", False):   # e.g. a day clicked in the calendar
             self.toggle_collapse()
-        old_view = getattr(self, "view", view)
+        old_view = self.view
         if view != old_view and getattr(self, "_tip_up", False):   # (a one-time tip is for the page it
             self.hide_undo()                                        # came on: it covered other pages' rows)
-        calm = getattr(self, "rail_calm", None)
+        calm = self.rail_calm
         if calm is not None and calm.hidden and view != "home":    # pages keep the rail: back at once, before
             calm.show(cover=False)          # the page change takes its picture (phase 11)
         resize = self._wide and view != "settings"          # (the window changes size: no slide)
@@ -652,9 +643,7 @@ class NoteWindow:
         forward = PAGE_DEPTH.get(view, 1) >= PAGE_DEPTH.get(old_view, 0)
         self.view = view
         if view == "settings":              # (kept while it is used; freed a while after it is left)
-            job = self._jobs.pop("free_settings", None)
-            if job is not None:
-                self.win.after_cancel(job)
+            self._drop_job("free_settings")
         elif self._settings_view is not None:
             self._later("free_settings", SETTINGS_KEEP_MS, self._free_settings)
         PopupMenu.close_current()
@@ -1266,7 +1255,7 @@ class NoteWindow:
         width, then the rail's, then its own (260, 222, 282 px: some 70 ms of every opening, v1.2.17)."""
         try:
             self.home.pack_forget()         # (not laid out at the grown size for nothing)
-            calm = getattr(self, "rail_calm", None)
+            calm = self.rail_calm
             if calm is not None and calm.hidden:
                 calm.show(cover=False)      # (the rail, as on every page but the memo: its room taken now)
             self.win.update_idletasks()     # (the window's size taken; its frames still the old one's)
@@ -1702,7 +1691,6 @@ class NoteWindow:
         c = self.colors
         fmt = self._formats_at_cursor()
         font = self._preedit_font_for("b" in fmt, "i" in fmt)
-        self._preedit_font = font
         x, y, _w, h = box
         shown = (text, box, font, c.bg, c.fg)
         if shown != getattr(self, "_preedit_last", None) or not self.preedit.winfo_ismapped():
@@ -1742,8 +1730,8 @@ class NoteWindow:
             cv.create_image(x, h / 2, anchor="w", image=self._band_photo)
             x += px(15)
         days = (date.fromisoformat(note.end_date) - date.fromisoformat(note.date)).days + 1
-        self.period_text = f"{_span_label(note)} · {tr('period_days', n=days)}"
-        cv.create_text(x, h / 2, anchor="w", text=self.period_text, fill=c.fg, font=(UI_FONT, 8))
+        cv.create_text(x, h / 2, anchor="w", text=f"{_span_label(note)} · {tr('period_days', n=days)}", fill=c.fg,
+                       font=(UI_FONT, 8))
 
     def update_period_band(self):
         """The band shows while the memo is a period (it may become one, or stop, in the calendar)."""
@@ -1965,25 +1953,29 @@ class NoteWindow:
             btn._draw()
         anim.clock_of(btn).animate(btn, "bounce", anim.FAST, step, ease=lambda t: t)
 
-    def show_undo(self, note: Note):
+    def _toast(self, text, ms, note=None, action=None, tip=None, button=True):
+        """The bottom bar says ``text`` for ``ms``; with ``button``, Undo (its tooltip ``tip``, else
+        "Undo") brings ``note`` back from the bin, or calls ``action``. Each message sets all of it: an
+        earlier one's action never runs for this one's Undo (v1.2.22)."""
         self._unstick()
-        self._notice = False
-        self._undo_note = note
-        self.toast_text.configure(text=tr("toast_moved"))
-        self.undo_button.pack(side="left", padx=(0, self.app.px(4)))
+        self._undo_note, self._notice, self._undo_action = note, note is None, action
+        self.undo_button.tooltip.text = tip or tr("undo")
+        self.toast_text.configure(text=text)
+        if button:
+            self.undo_button.pack(side="left", padx=(0, self.app.px(4)))
+        else:
+            self.undo_button.pack_forget()
         self._place_toast()
-        self._later("toast", UNDO_MS, self.hide_undo)
+        self._later("toast", ms, self.hide_undo)
+
+    def show_undo(self, note: Note):
+        """Moved to the bin: Undo brings it back."""
+        self._toast(tr("toast_moved"), UNDO_MS, note=note)
 
     def show_undo_action(self, text, action, tip=None):
         """A message in the bottom bar with Undo (its tooltip ``tip``, else "Undo"), which calls
         ``action``."""
-        self._unstick()
-        self.undo_button.tooltip.text = tip or tr("undo")
-        self._undo_note, self._notice, self._undo_action = None, True, action
-        self.toast_text.configure(text=text)
-        self.undo_button.pack(side="left", padx=(0, self.app.px(4)))
-        self._place_toast()
-        self._later("toast", UNDO_MS, self.hide_undo)
+        self._toast(text, UNDO_MS, action=action, tip=tip)
 
     def show_sticky(self, text, action, glyph, tip):
         """A message in the bottom bar that stays until hide_undo (saving fails, Q8); its button
@@ -2029,12 +2021,7 @@ class NoteWindow:
 
     def show_notice(self, text):
         """A short message in the bottom bar (no Undo)."""
-        self._unstick()
-        self._undo_note, self._notice = None, True
-        self.toast_text.configure(text=text)
-        self.undo_button.pack_forget()
-        self._place_toast()
-        self._later("toast", NOTICE_MS, self.hide_undo)
+        self._toast(text, NOTICE_MS, button=False)
 
     def _place_toast(self):
         if self._undo_note is None and not self._notice:
@@ -2117,11 +2104,9 @@ class NoteWindow:
     def hide_undo(self, resume=True):
         """The bottom bar goes. While saving fails (Q8) its notice comes back in its place."""
         self._unstick()
-        if getattr(self, "rail_calm", None) is not None:
+        if self.rail_calm is not None:
             self.rail_calm.check_soon()         # (the notice held the rail)
-        job = self._jobs.pop("toast", None)
-        if job is not None:
-            self.win.after_cancel(job)
+        self._drop_job("toast")
         self._undo_note, self._notice, self._undo_action = None, False, None
         self._tip_up = False
         stop_animation(self.toast, "rise")
@@ -2332,7 +2317,7 @@ class NoteWindow:
     def _place_grip(self):
         """Bottom right; a little in from the corner when DWM rounds it (else the round cuts it). Not on
         Settings: it has its own size there and is not resized (the user's call, 2026-11-28)."""
-        view = getattr(self, "view", "home")
+        view = self.view
         if view == "settings":
             self.grip.place_forget()
             return
@@ -2358,7 +2343,7 @@ class NoteWindow:
 
     def _grip_follow(self, _event=None):
         """On a page, the grip shows only near the corner: placed or taken away as the pointer moves."""
-        if getattr(self, "view", "home") in ("list", "bin") and not self.pad.collapsed:
+        if self.view in ("list", "bin") and not self.pad.collapsed:
             if self._grip_near() != bool(self.grip.winfo_manager()):
                 self._place_grip()
 
@@ -2784,7 +2769,7 @@ class NoteWindow:
             return
         if height is None:                  # the note's own height: the window may not have caught up
             height = p.height               # yet (just unfolded, or a glide setting out)
-        calm = getattr(self, "rail_calm", None)
+        calm = self.rail_calm
         if calm is not None and calm.hidden:    # phase 11, resting: the memo has the rail's room
             if self.rail.winfo_manager():
                 self.rail.pack_forget()
@@ -2922,9 +2907,7 @@ class NoteWindow:
         SAVED_DOT_PAUSE_MS (typing on puts it off: no dot at every autosave while typing)."""
         if not ok:
             if self._dot_due:
-                job = self._jobs.pop("saved_dot", None)     # (a flash due from an earlier save: not now)
-                if job is not None:
-                    self.win.after_cancel(job)
+                self._drop_job("saved_dot")     # (a flash due from an earlier save: not now)
                 stop_animation(self.row, "saved_dot")
                 self._dot_state, self._dot_fill = "failed", self.colors.danger
                 self._draw_dot()
@@ -2989,7 +2972,7 @@ class NoteWindow:
         # the rail: the note's color a shade toward its ink; a strong color (a pale page) keeps
         # the color itself there, as its top bar did
         rail_bg = c.color if c.tinted else _mix(win, c.bg, c.fg, 0.07)
-        rc = self.rail_colors = Colors.of(win, rail_bg, solid=True)
+        rc = Colors.of(win, rail_bg, solid=True)
         win.configure(bg=c.frame)           # (seen only as the 1 px border: edge 1)
         for w in (self.frame, self.main, self.views, self.home, self.bar, self.row):
             w.configure(bg=c.bg)
@@ -3026,10 +3009,10 @@ class NoteWindow:
         self.body.tag_configure("bi", font=(fam, size, "bold", "italic"))
         self.body.tag_configure("u", underline=True)
         self.body.tag_configure("s", overstrike=True)
-        self.body.tag_configure("bullet", lmargin2=tkfont.Font(self.win, font=(fam, size)).measure(BULLET))
+        self.body.tag_configure("bullet", lmargin2=font_of(self.win, (fam, size)).measure(BULLET))
         box_font = (BOX_FONT, size + 1)
-        self.body.tag_configure("todo", lmargin2=tkfont.Font(self.win, font=box_font).measure(TODO[0])
-                                + tkfont.Font(self.win, font=(fam, size)).measure(" "))
+        self.body.tag_configure("todo", lmargin2=font_of(self.win, box_font).measure(TODO[0])     # (fonts kept:
+                                + font_of(self.win, (fam, size)).measure(" "))              # a look each)
         self.body.tag_configure("todo_box", font=box_font, foreground=c.bg)    # (unseen: a smooth box over it)
         self._boxes_soon()                  # (the boxes in the new colours and size)
         self.body.tag_configure("todo_done", overstrike=True, foreground=c.muted)    # done: crossed out, faint
@@ -3271,11 +3254,9 @@ class NoteWindow:
         if not self.body.edit_modified():
             return
         self.body.edit_modified(False)
-        if not getattr(self, "_loading", False):   # typed: a saved dot is due after the next save and a pause
+        if not self._loading:   # typed: a saved dot is due after the next save and a pause
             self._dot_due = True
-            job = self._jobs.pop("saved_dot", None)
-            if job is not None:
-                self.win.after_cancel(job)
+            self._drop_job("saved_dot")
         b = self.body
         count = int(b.index("end-1c").split(".")[0])
         row = int(b.index("insert").split(".")[0])
@@ -3299,9 +3280,7 @@ class NoteWindow:
         self._later("sync", TYPING_SYNC_MS, self.sync_from_widgets)
 
     def sync_from_widgets(self):
-        job = self._jobs.pop("sync", None)          # caught up now: no need to wait
-        if job is not None:
-            self.win.after_cancel(job)
+        self._drop_job("sync")          # caught up now: no need to wait
         if self._loading:
             return
         (body, inline), header = self._content(), self.header_var.get()
@@ -3913,13 +3892,8 @@ class NoteWindow:
             return None
 
     def _swatch_colors(self):
-        """The 10 colours, then the personal ones (Settings), each once."""
-        base = [c.upper() for _n, c in PALETTE]
-        out = list(base)
-        for c in self.app.prefs.custom_colors:
-            if c.upper() not in out:
-                out.append(c.upper())
-        return out
+        """The 10 colours, then the personal ones (Settings), each once (both kept upper case)."""
+        return list(dict.fromkeys([c for _n, c in PALETTE] + list(self.app.prefs.custom_colors)))
 
     def color_menu(self):
         """The colour dot (phase 11): the palette under it; a click sets the memo's colour."""
@@ -3958,7 +3932,7 @@ class NoteWindow:
         is now: on whichever side it went (it changes side near the screen's edge)."""
         dropped = getattr(self, "_dropped", None) or {}
         boxes = []
-        for w in [self] + [o for o, _dx, _dy in getattr(self, "_group", ())]:
+        for w in [self] + [o for o, _dx, _dy in self._group]:
             if not w.win.winfo_exists():
                 continue
             x, y = dropped.get(w, (w.pad.x, w.pad.y))
@@ -4108,7 +4082,7 @@ class NoteWindow:
         px_, py_, state = self._pointer
         dx, dy = self._drag
         x, y = px_ - dx, py_ - dy
-        group = getattr(self, "_group", [])
+        group = self._group
         self._snap_id = None
         self._drag_pt = (px_, py_)
         raw = (x, y)
@@ -4649,9 +4623,7 @@ class NoteWindow:
 
     def _end_fold_tip(self):
         """The fold tip goes: the strip shows what the memo says again."""
-        job = self._jobs.pop("fold_tip", None)
-        if job is not None:
-            self.win.after_cancel(job)
+        self._drop_job("fold_tip")
         if getattr(self, "_fold_tip", False):
             self._fold_tip, self._fold_fit = False, None
             self._draw_row()
