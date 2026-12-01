@@ -134,6 +134,36 @@ class CalendarLookTest(unittest.TestCase):
         pump(self.app, timeout=anim.FAST / 1000 + 0.4)
         self.assertAlmostEqual(float(card.top.attributes("-alpha")), CLICK_THROUGH_ALPHA, places=2)
 
+    def _shown_card(self):
+        import holidays
+        day = sorted(holidays.in_year(date.today().year))[0]
+        card = self.cal.holiday_card
+        card.show(day.isoformat())
+        pump(self.app, timeout=0.2)
+        self.assertTrue(card.top.winfo_viewable())
+        return card
+
+    def test_holiday_card_goes_when_the_calendar_moves(self):
+        """v1.2.26: the card stayed where it was shown, on top of every app, when the calendar was dragged,
+        rode with its note, or was resized: it goes once the calendar's box changes."""
+        card = self._shown_card()
+        top = self.cal.top
+        top.geometry(f"+{top.winfo_x() + 40}+{top.winfo_y() + 30}")
+        pump(self.app, timeout=0.2)
+        self.assertFalse(card.top.winfo_viewable())
+
+    def test_holiday_card_goes_when_the_view_changes(self):
+        card = self._shown_card()
+        self.cal.click_view("big")
+        self.settle(0.8)
+        self.assertFalse(card.top.winfo_viewable())
+
+    def test_holiday_card_is_on_top_only_with_its_calendar(self):
+        """Above other apps only when the calendar is (its note pinned)."""
+        self.assertFalse(self.nw.pad.pinned)
+        card = self._shown_card()
+        self.assertEqual(bool(card.top.attributes("-topmost")), bool(self.cal.top.attributes("-topmost")))
+
 
 class EnglishHeadTest(unittest.TestCase):
     """The head fits the mini view's width in English (long month names), at 100 % and 150 %."""

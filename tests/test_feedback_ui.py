@@ -389,6 +389,31 @@ class MinorFixesTest(FeedbackCase):
         self.assertTrue(nw.pad.collapsed)
         self.assertFalse(nw.minimized)
 
+    def test_reduced_minimize_and_restore_end_even_when_their_fade_is_stopped(self):
+        """v1.2.26 (review, two reviewers): Animations Reduced, a see-through note: minimize and restore end
+        in their fade's done, and a page change (a calendar day clicked while it comes back) stops that
+        fade; the done never ran and the note stayed "rolling" until the app restarted (no minimize,
+        restore or fold; moves not saved)."""
+        from ui_common import stop_animation
+        nw = self.nw
+        self.app.set_motion("reduced")
+        nw.set_transparency(30)
+        self.settle()
+        nw.minimize()
+        stop_animation(nw.win, "fade")                  # (something else stops its fade mid-way)
+        self.settle(0.6)
+        self.assertFalse(nw.rolling)
+        self.assertTrue(nw.minimized)
+        nw.restore()
+        nw._show_view("list")                           # (a day clicked: its list, while it fades in)
+        self.settle(0.8)
+        self.assertFalse(nw.rolling)
+        self.assertFalse(nw.minimized)
+        self.assertAlmostEqual(float(nw.win.attributes("-alpha")), nw.pad.alpha, places=2)
+        nw.minimize()                                   # (and it works again)
+        self.settle(0.6)
+        self.assertTrue(nw.minimized)
+
     def test_fading_menu_lets_clicks_through(self):
         import ctypes
         import winapi

@@ -629,10 +629,6 @@ class SettingsPages:
     def _alpha_preview(self, t):
         """A desktop of stripes with a note in this note's colour over it, ``t`` % see-through."""
         px, c = self.app.px, self.nw.colors
-        key = ("alpha_preview", t, c.bg, c.fg, px(1))
-        photo = self.app.icons._photos.get(key)
-        if photo is not None:
-            return photo
         w, h = px(220), px(96)
         img = Image.new("RGB", (w, h), (47, 77, 105))
         d = ImageDraw.Draw(img)
@@ -648,7 +644,11 @@ class SettingsPages:
         box = (px(60), px(18))
         under = img.crop((box[0], box[1], box[0] + note.width, box[1] + note.height))
         img.paste(Image.blend(note, under, t / 100), box)
-        photo = self.app.icons._photos[key] = ImageTk.PhotoImage(img, master=self.app.icons.root)
+        photo = getattr(self, "_alpha_photo", None)     # one picture, drawn again in place (v1.2.26: one kept
+        if photo is None or (photo.width(), photo.height()) != img.size:    # for every value passed, for good)
+            photo = self._alpha_photo = ImageTk.PhotoImage(img, master=self.app.icons.root)
+        else:
+            photo.paste(img)
         return photo
 
     # -- font: the picker, − size +, a sample in the font

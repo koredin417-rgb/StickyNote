@@ -33,6 +33,8 @@ class HolidayCard:
 
     def __init__(self, cal):
         self.cal, self.top, self._through = cal, None, False
+        self._under = None                      # the calendar's box when it was shown (v1.2.26: it goes when
+                                                # that changes: the calendar dragged, riding, resized, its view)
 
     def _build(self):
         cal = self.cal
@@ -40,13 +42,26 @@ class HolidayCard:
         top.withdraw()
         top.overrideredirect(True)
         top.attributes("-alpha", CLICK_THROUGH_ALPHA)       # before click-through: Tk owns the layering
-        top.attributes("-topmost", True)
         self.frame = tk.Frame(top, bd=0)
         self.frame.pack(fill="both", expand=True, padx=1, pady=1)
         self.name = tk.Label(self.frame, font=(UI_BOLD, 9, "bold"), anchor="w", justify="left")
         self.name.pack(fill="x", padx=cal.app.px(10), pady=(cal.app.px(6), 0))
         self.text = tk.Label(self.frame, font=(UI_FONT, 9), anchor="w", justify="left")
         self.text.pack(fill="x", padx=cal.app.px(10), pady=(0, cal.app.px(6)))
+        cal.top.bind("<Configure>", self._calendar_changed, add="+")
+
+    def _box(self):
+        t = self.cal.top
+        return t.winfo_x(), t.winfo_y(), t.winfo_width(), t.winfo_height()
+
+    def _calendar_changed(self, event):
+        if self._under is None or event.widget is not self.cal.top:
+            return                              # (a child's Configure reaches the toplevel's binding too)
+        try:
+            if self._box() != self._under:
+                self.hide()
+        except tk.TclError:
+            pass
 
     def show(self, iso):
         cal, px = self.cal, self.cal.app.px
@@ -72,6 +87,7 @@ class HolidayCard:
         x = min(max(x, left), max(left, right - w))
         y = min(max(y, top_), max(top_, bottom - h))
         top.geometry(f"+{x}+{y}")
+        top.attributes("-topmost", bool(cal.top.attributes("-topmost")))   # (above other apps only with it)
         appearing = not top.winfo_viewable()
         if appearing:
             top.attributes("-alpha", 0.0)
@@ -83,8 +99,10 @@ class HolidayCard:
         top.lift()
         if appearing:                           # fades in like the other pop-ups (anim.FAST)
             fade(top, "alpha", 0.0, CLICK_THROUGH_ALPHA, anim.FAST)
+        self._under = self._box()
 
     def hide(self):
+        self._under = None
         if self.top is not None:
             try:
                 self.top.withdraw()

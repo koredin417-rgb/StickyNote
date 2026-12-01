@@ -55,7 +55,9 @@ class UpdateCard:
                 body.pack_configure(padx=0, pady=0)
         except tk.TclError:
             pass
-        nw.win.bind("<Configure>", lambda e: self._follow(), add="+")    # (the note moved: it comes along)
+        nw.win.bind("<Configure>", lambda e: e.widget is nw.win and self._follow(), add="+")
+                                        # (the note moved: it comes along; its widgets' own Configure reach
+                                        # this binding too, and each laid out the card again: v1.2.26)
 
     def _spot(self):
         """Beside the gear, their bottoms in line (the side with room); the note's lower corner when
@@ -110,11 +112,15 @@ class UpdateCard:
         if text is None:
             return
         busy = u.state in ("downloading", "installing")
-        self.words.configure(text=text, fg=self.colors.danger if u.state == "error" else self.colors.muted_text)
-        if busy and self.buttons.winfo_manager():
-            self.buttons.pack_forget()
-        elif not busy and not self.buttons.winfo_manager():
-            self.buttons.pack(fill="x", padx=self.app.px(12), pady=(0, self.app.px(10)))
+        try:
+            self.words.configure(text=text, fg=self.colors.danger if u.state == "error" else self.colors.muted_text)
+            if busy and self.buttons.winfo_manager():
+                self.buttons.pack_forget()
+            elif not busy and not self.buttons.winfo_manager():
+                self.buttons.pack(fill="x", padx=self.app.px(12), pady=(0, self.app.px(10)))
+        except tk.TclError:                 # (gone with its note: it stops listening; an error here stopped
+            self.close()                    # the app's update polling, v1.2.26)
+            return
         self._follow()
 
     def later(self):

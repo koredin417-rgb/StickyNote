@@ -202,7 +202,7 @@ def _sync_tree(src: Path, dst: Path, swap: _Swap, base: Path) -> None:
         return
     for path in sorted(dst.rglob("*"), key=lambda p: len(p.parts), reverse=True):
         rel = path.relative_to(dst)
-        if rel in wanted:
+        if rel in wanted or "__pycache__" in rel.parts:     # (compiled files are Python's: v1.2.26)
             continue
         if path.is_dir():
             try:

@@ -1,5 +1,36 @@
 # Changelog
 
+## 1.2.26 — 2026-12-01
+
+A second look over the UI, its motion and its code (a review of the animation, note, calendar and
+Settings, and Windows parts; each fix below found there or in your recording, and pinned by a test
+that failed first).
+
+### Fixed
+- **No faint band under a note.** To make the rail's slide pictures ahead, an unseen copy of the
+  text was laid out 19 times in one window, the note's width by 19 of its heights, reaching far
+  below the note; 1/255 of its colour showed there for a quarter second (your recording, 8-10 s),
+  and it took the clicks. One copy now, inside the note's own box, at one width at a time.
+- **The holiday card goes with its calendar.** It stayed where it was shown, above every app, when
+  the calendar was dragged, rode with its note, was resized or changed view; and it is above other
+  apps only when the calendar is (its note pinned).
+- **Undo of a period memo after the calendar closed** no longer shows an error.
+- **The Update card goes with its note.** Closing that note while an update was downloading left the
+  card listening; its next news raised an error and stopped the app's update polling.
+- **Pinned count:** changed in one note's Settings, it shows the same in another's (stepping from the
+  old number there unpinned memos).
+- **Animations Reduced:** a minimize or restore whose fade was cut short (a calendar day clicked while
+  the note came back) left the note stuck until the app restarted (no minimize, restore or fold, its
+  moves not saved). It now ends a moment after its fade's time anyway.
+
+### Faster, lighter
+- The transparency preview in Settings keeps one picture, drawn again in place (it kept one for every
+  value the slider passed, ~190 KB each at 150 %, for good).
+- The Update card no longer lays itself out again for every widget of its note that changes size.
+- An update no longer journals, moves and deletes every compiled `.pyc` of the installed runtime (an
+  fsync a file); the first start after it need not compile the standard library again.
+- Window pictures (`winapi.snapshot`) take the bitmap out of its DC before reading it, as Windows asks.
+
 ## 1.2.25 — 2026-12-01
 
 The list, bin and Settings views' code tidied (the clean-up's fourth area). Nothing you see changes.

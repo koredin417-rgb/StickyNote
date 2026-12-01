@@ -104,6 +104,26 @@ class InstallSwapTest(unittest.TestCase):
         self.assertNotIn("main.py", {p.name for p in moved})
         self.assertIn("a.py", {p.name for p in moved})
 
+    def test_compiled_files_are_left_alone(self):
+        """v1.2.26: the installed __pycache__ folders (hundreds of .pyc under runtime\\Lib) are not the
+        zip's business: an update no longer journals, moves and deletes each one (an fsync a file),
+        and the next start need not compile the standard library again."""
+        tree(self.src, {**BASE, "app/a.py": b"one"})
+        install.install(self.src, self.dest, [])
+        pyc = [self.dest / "app/__pycache__/a.cpython-315.pyc",
+               self.dest / "runtime/Lib/__pycache__/os.cpython-315.pyc"]
+        for p in pyc:
+            write(p, b"compiled")
+        write(self.src / "app/a.py", b"two")
+        removed = []
+        real_remove = install._Swap.remove
+        with patched(install._Swap, "remove", lambda s, rel: (removed.append(str(rel)), real_remove(s, rel))[1]):
+            install.install(self.src, self.dest, [])
+        self.assertEqual([r for r in removed if "__pycache__" in r], [])
+        for p in pyc:
+            self.assertEqual(p.read_bytes(), b"compiled")
+        self.assertEqual((self.dest / "app/a.py").read_bytes(), b"two")
+
 
 if __name__ == "__main__":
     unittest.main()

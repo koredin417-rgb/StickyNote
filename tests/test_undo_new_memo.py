@@ -153,6 +153,26 @@ class PeriodTest(Case):
         self.settle(0.3)
         self.assertFalse(self.nw.toast.place_info())     # (its Undo is done: the bar goes)
 
+    def test_ctrl_z_after_the_calendar_closed(self):
+        """v1.2.26: a period made, the calendar closed, then Ctrl+Z: the period goes, with no error (it
+        redrew the closed calendar's canvas)."""
+        errors = []
+        self.app.root.report_callback_exception = lambda *e: errors.append(e[1])
+        before = self.write_before()
+        self.nw.make_calendar()
+        self.settle()
+        cal = self.nw.calendar
+        month = [c[4] for c in cal._cells if c[4].month == cal.month[1]]
+        made = cal.new_period(month[3], month[5])
+        self.settle()
+        self.nw.toggle_calendar()                       # (closed)
+        self.settle(0.5)
+        self.assertIsNone(self.nw.calendar)
+        self.ctrl_z()
+        self.assertEqual(errors, [])
+        self.assertIs(self.nw.note, before)
+        self.assertNotIn(made.id, self.app.notes)
+
 
 class ToastTest(Case):
     def test_undo_after_a_bin_brings_the_memo_back_not_an_earlier_action(self):

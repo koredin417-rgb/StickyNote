@@ -336,6 +336,7 @@ class SettingsMixin:
         for note in pinned[self.prefs.pin_limit:]:
             note.pinned = None
         self.refresh_lists()
+        self._sync_settings()               # (every open Settings shows the count: v1.2.26)
         self.request_save()
 
     def set_transparency(self, percent, source=None):

@@ -146,6 +146,8 @@ MENU_DROP = 6                    # ... px at 100 %
 BADGE_COLOR = "#E5484D"          # the dot of news on a button (a newer version on the gear, v1.2.19)
 OPEN_FADE_MS = 160               # a new or reopened note fades in (and blinks)
 CLOSE_FADE_MS = anim.FAST        # a closed note fades out (ease-in: it lets go, then goes)
+FADE_END_GRACE_MS = 120         # a Reduced minimize / restore ends this long after its fade's time, even if
+                                # the fade was stopped on the way (v1.2.26)
 CAL_SHOW_MS = anim.BASE          # the calendar slides out from its note and fades in (and back)
 CAL_SLIDE = 8                    # ... this far (px at 100 %)
 HOVER_FADE_MS = anim.FAST        # the calendar turns solid under the mouse
