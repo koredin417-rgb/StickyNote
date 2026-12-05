@@ -107,10 +107,22 @@ class Waker:
             except OSError:
                 pass
             self._sock = None
+        t = self.root.tk
         try:
-            self.root.tk.call("close", self._server)
+            t.call("close", self._server)
         except tk.TclError:
             pass
+        try:                                # the connections it accepted (v1.2.28: left open, they read
+            chans = t.splitlist(t.call("file", "channels"))    # their end after the app had gone)
+        except tk.TclError:
+            chans = ()
+        for chan in chans:
+            try:
+                if self._callback in str(t.call("fileevent", chan, "readable")):
+                    t.call("close", chan)
+            except tk.TclError:
+                pass
+        self._buffers.clear()
         if self.port_file is not None:
             try:
                 if self.port_file.read_text("ascii").split()[0] == str(self.port):

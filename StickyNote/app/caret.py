@@ -24,6 +24,8 @@ CARET_FAST_S = 0.1              # keys closer than this (a held Backspace, fast 
                                 # no glide (a glide restarted every repeat trailed behind the text)
 GLIDE_KEY = "caret"             # its run on the frame clock
 BREATH_KEY = "breath"           # a breath's run on the frame clock
+CARET_IDLE_S = 5.0              # this long without a key or a click: no caret at all, nothing runs for it
+                                # (v1.2.28, the user; Windows' own caret stops blinking after 5 s too)
 
 
 def blink_ms() -> int | None:
@@ -51,6 +53,9 @@ class GlideCaret:
         self._mouse = False             # the mouse put the insert point: Tk's own caret until a key
         self._since = 0.0               # when a key came last
         self._dead = False
+        self._asleep = False            # gone for quiet (CARET_IDLE_S): ours and Tk's both unseen
+        self._active = time.monotonic() # when a key, a click or the focus came last
+        self._quiet_job = None
         self.tk_off = self.body.cget("insertofftime")
         self.tk_on = self.body.cget("insertontime")
         self.color, self.bg = "#000000", "#FFFFFF"
@@ -58,8 +63,9 @@ class GlideCaret:
         self.rest_ms = blink if blink is not None else 530
         self._breathes = blink is not None
         b = self.body
-        for seq in ("<FocusIn>", "<FocusOut>", "<<Selection>>"):
+        for seq in ("<FocusOut>", "<<Selection>>"):
             b.bind(seq, lambda e: self.follow_soon(), add="+")
+        b.bind("<FocusIn>", lambda e: (self._wake(), self.follow_soon()), add="+")
         b.bind("<ButtonPress>", lambda e: self._pressed(), add="+")
         f = self.frame                  # (a press that lands on the 2 px overlay belongs to the text)
         for seq in ("<ButtonPress-1>", "<B1-Motion>", "<ButtonRelease-1>", "<ButtonPress-3>", "<ButtonRelease-3>"):
@@ -71,6 +77,9 @@ class GlideCaret:
         # held Backspace never told the caret and it stayed up to 10 characters behind (measured)
         self._key_tag = f"glidecaret{id(self)}"
         b.bind_class(self._key_tag, "<KeyPress>", lambda e: self.typed())
+        # every click too (v1.2.28): the text's own <ButtonPress-1> is more specific than <ButtonPress>
+        # above, so a plain click never reached it; gone for quiet, a click must bring the caret back
+        b.bind_class(self._key_tag, "<ButtonPress>", lambda e: self._wake())
         b.bindtags((self._key_tag,) + tuple(b.bindtags()))
 
     # -- colours
@@ -88,7 +97,7 @@ class GlideCaret:
     def recolor(self, color, bg):
         """The caret's colour and the page under it: the breathing ramp, cached."""
         self.color, self.bg = color, bg
-        if self._shown:                     # (apply_look just set Tk's caret colour back)
+        if self._shown or self._asleep:     # (apply_look just set Tk's caret colour back)
             try:
                 self._tk_caret(False)
             except tk.TclError:
@@ -113,10 +122,12 @@ class GlideCaret:
     def _pressed(self):
         """The mouse puts the insert point: Tk's own caret (double-clicks and drags are Tk's),
         until a key (typing is where the glide is)."""
+        self._wake()
         self._mouse = True
         self._hide()
 
     def _forward(self, e, seq):
+        self._wake()
         self._mouse = True
         x, y = e.x + self.frame.winfo_x(), e.y + self.frame.winfo_y()
         self._hide()
@@ -152,6 +163,8 @@ class GlideCaret:
     def follow(self, jump=False):
         """Go where the insert point is: a glide (CARET_GLIDE_MS), or a jump when the view itself
         moved (``jump``), when it was hidden, or with Motion Off (the clock's "move" kind)."""
+        if self._asleep:                    # (gone for quiet: a key, a click or the focus brings it)
+            return
         box = self.body.bbox("insert") if self._can_show() else None
         if not box:
             self._hide()
@@ -219,11 +232,14 @@ class GlideCaret:
         typing animates like any other, and Tk's own caret never shows before the syllable)."""
         if bool(on) != self._composing:
             self._composing = bool(on)
+        if on:
+            self._wake()
         self.follow()
 
     # -- breathing
     def typed(self):
         """A key: solid at once, breathing again after a rest; it follows where the key put it."""
+        self._wake()
         self._mouse = False
         now = time.monotonic()
         fast = now - self._since < CARET_FAST_S
@@ -237,6 +253,7 @@ class GlideCaret:
         self._dead = True
         try:
             self.body.unbind_class(self._key_tag, "<KeyPress>")
+            self.body.unbind_class(self._key_tag, "<ButtonPress>")
         except (AttributeError, tk.TclError):
             pass
         if self._idle_job is not None:
@@ -245,6 +262,53 @@ class GlideCaret:
             except tk.TclError:
                 pass
             self._idle_job = None
+        if self._quiet_job is not None:
+            try:
+                self.body.after_cancel(self._quiet_job)
+            except tk.TclError:
+                pass
+            self._quiet_job = None
+
+    # -- gone when quiet (v1.2.28)
+    def _wake(self):
+        """A key, a click or the focus: the caret may show again; quiet counts from now. One timer
+        watches for quiet, moved on only when it fires (not on every key)."""
+        self._active = time.monotonic()
+        if self._dead:
+            return
+        if self._asleep:
+            self._asleep = False
+            try:
+                self._tk_caret(True)            # (Tk's until ours shows: follow puts ours in its place)
+            except tk.TclError:
+                pass
+        if self._quiet_job is None:
+            try:
+                self._quiet_job = self.body.after(round(CARET_IDLE_S * 1000), self._quiet_check)
+            except tk.TclError:
+                pass
+
+    def _quiet_check(self):
+        self._quiet_job = None
+        if self._dead or self._asleep:
+            return
+        left = CARET_IDLE_S - (time.monotonic() - self._active)
+        if left > 0:
+            self._quiet_job = self.body.after(max(1, round(left * 1000)), self._quiet_check)
+            return
+        self._sleep()
+
+    def _sleep(self):
+        """Quiet: no caret at all, ours or Tk's, and nothing runs for it (no breath on the frame
+        clock, so Windows' 1 ms timer is let go; Tk's own caret steady, so no blink timer)."""
+        stop_animation(self.frame, GLIDE_KEY)
+        self._cancel_breath()
+        self._asleep, self._shown, self._goal = True, False, None
+        try:
+            self.frame.place_forget()
+            self._tk_caret(False)
+        except tk.TclError:
+            pass
 
     def _rest(self):
         self._cancel_breath()
