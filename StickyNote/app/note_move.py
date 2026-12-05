@@ -668,6 +668,9 @@ class MoveMixin:
                 self.app.arrange()
         elif plain_members:                 # P1-P3: pushes and the edge, from the boxes at the start
             self._finish_resize(plain_members)
+        elif (dropped and wide_off is not None and set(dropped) == {self}
+                and self._wide_back_in()):  # Settings' bigger window: back in at its size (v1.2.30)
+            wide_off = None                 # (it is settled: no _settle_wide, which would put it there at once)
         elif dropped:                       # notes of the group left off the screen glide back in
             places = {w: xy for w, xy in dropped.items() if w.win.winfo_exists()}
             if was_drag:                    # a user drag unstacks it (P5)

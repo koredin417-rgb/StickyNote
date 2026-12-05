@@ -1635,6 +1635,10 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
         if self.rolling or self.minimized:
             return
         self._end_wide()
+        card = self.update_card
+        if card is not None:                # its update popup goes with it: back with a note on the screen
+            card.close()                    # (v1.2.30: left alone, the note came back over it)
+            self.app.update_card_due = card.version
         if self.rail_calm._cover is not None or getattr(self, "_page_cover", None) is not None:
             self.rail_calm._end_cover()     # (a slide's picture would stay behind, over where it was;
             self._end_page_change()         # the roll's picture is of the note as it is now)
@@ -1667,6 +1671,7 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             if self.app.prefs.minimize_style == "sticker":
                 self._show_sticker()
             self.app.note_minimized(self)
+            self.app.update_card_back()     # (its update popup, if it had one: to a note still shown)
             self.app.space_changed()
             self.app.arrange_soon()         # auto layout: the others close up
 
@@ -1714,6 +1719,7 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             self.app._held_cal.pop(p.id, None)
             self.app.space_changed()
             self.app.return_note(self, "restore")
+            self.app.update_card_back(self)     # (an update popup waiting: beside this note)
 
         win.attributes("-alpha", 0.0)
         mode = self.app.clock.mode          # (B9: Off just comes back; Reduced fades in, no roll)
@@ -2272,6 +2278,8 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             self.calendar.recolor(self.app.calendar_colors(self))
             self.calendar.apply_alpha()
             self.calendar.top.attributes("-topmost", p.pinned)
+        if self.update_card is not None and self.update_card.top is not None:
+            self.update_card.top.attributes("-topmost", p.pinned)   # (pinned, the note went over it: v1.2.30)
         self.bump_look()
 
     def _draw_grip(self):

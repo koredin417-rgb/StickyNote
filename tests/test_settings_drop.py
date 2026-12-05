@@ -61,6 +61,8 @@ class SettingsDropTest(unittest.TestCase):
         nw.show_settings()
         self.settle(0.8)
         self.assertTrue(nw._wide)
+        b = self.box()
+        self.wide_size = (b[2] - b[0], b[3] - b[1])
         cal = nw.calendar
         self.assertTrue(cal.docked)
         self.assertTrue(self.apart(self.box(), self.cal_box()), (self.box(), self.cal_box()))
@@ -94,9 +96,11 @@ class SettingsDropTest(unittest.TestCase):
         nw, cal = self.nw, self.nw.calendar
         undocked = [s for s in seen if not s[0]]
         self.assertFalse(undocked, f"undocked after the drop: {undocked[:2]}")
-        over = [s for s in seen if not s[3] and not self.apart(s[1], s[2])]   # (big again once still: its
-        self.assertFalse(over, f"the calendar on the window: {over[:2]}")    # calendar slides out from under
-        self.assertTrue(any(s[3] for s in seen) or nw._wide)                  # it, as when Settings opens)
+        small = [s for s in seen if not s[3] or (s[1][2] - s[1][0], s[1][3] - s[1][1]) != self.wide_size]
+        self.assertFalse(small, f"not at Settings' size: {small[:2]}")    # (the user: it went back to the
+                                                                        # note's size for a few frames)
+        over = [s for s in seen if not self.apart(s[1], s[2])]
+        self.assertFalse(over, f"the calendar on the window: {over[:2]}")
         far = [s for s in seen if self.apart_by(s[1], s[2]) > self.app.px(80)]
         self.assertFalse(far, f"the calendar away from the window: {far[:2]}")  # (it jumped back to where the
                                                                         # drag began, at the release)
