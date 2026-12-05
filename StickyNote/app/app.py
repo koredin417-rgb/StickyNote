@@ -376,6 +376,16 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
             if nw.calendar and nw.calendar._click_job:
                 nw.calendar.grid.after_cancel(nw.calendar._click_job)
         self.clock.close()
+        t = self.root.tk                    # every timer still waiting, whoever set it (a note's rail check,
+        try:                                # its caret's next breath...): none runs into a window gone (v1.2.28)
+            jobs = t.splitlist(t.call("after", "info"))
+        except tk.TclError:
+            jobs = ()
+        for job in jobs:
+            try:
+                t.call("after", "cancel", job)
+            except tk.TclError:
+                pass
         self.root.destroy()
 
     # ---- clock, second launch, errors ---------------------------------------------------

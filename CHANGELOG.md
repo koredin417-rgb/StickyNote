@@ -1,5 +1,28 @@
 # Changelog
 
+## 1.2.28 — 2026-12-05
+
+A check-up after 1.2.27: memory, smoothness, idle cost and leftovers, each measured on a hidden desktop.
+
+### Changed
+- **No cursor at all once you stop.** The text cursor breathes while you type, and 5 seconds after the
+  last key or click it is gone: ours and Windows' own alike. A key, a click in the text or coming back
+  to the note brings it back. Before, it breathed forever while a note had the keys, which woke the app
+  about 36 times a second and held Windows' 1 ms timer: 394 wakeups in 10 s of idle, now 9 (the 1 ms
+  timer let go).
+
+### Fixed
+- **A note closed while the app runs leaves nothing behind.** Its rail's queued check, its text
+  pictures' warm-up and a new note's lift after its slide could each still fire after it closed, on a
+  window that was gone.
+- **Quitting leaves nothing behind.** Every timer still waiting is cancelled and the wake channel's
+  accepted connection is closed (they fired after quit; the test log held ~1800 such lines).
+
+### Looked into, nothing to fix
+- Memory: no leak over repeated page, note and calendar cycles (78.5 MB at start, ~88 MB steady).
+- Smoothness: every page change and slide draws a frame every ~14 ms; the work in a frame stays under
+  5 ms at the 95th percentile.
+
 ## 1.2.27 — 2026-12-01
 
 ### Faster
