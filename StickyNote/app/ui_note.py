@@ -2564,6 +2564,9 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
         # <Map>/<Unmap> binding for that, as ShowWindow (winapi.minimize) runs those at once,
         # inside a ctypes call that let go of the GIL
         self.app.space_changed()
+        if self._cover is not None and self._clip is None:      # frozen, sized by a glide (Motion): its
+            e = self.edge                                       # picture laid out for the window
+            self._fit_cover(event.width - 2 * e, event.height - 2 * e)
         if self._clip is not None:              # a group resize shows it through a region: the pad
             return                              # is what clip_to says, not the window's real size
         if self._wide:                          # Settings' bigger window: laid out, the pad kept
