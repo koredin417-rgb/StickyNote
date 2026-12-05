@@ -2278,8 +2278,6 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             self.calendar.recolor(self.app.calendar_colors(self))
             self.calendar.apply_alpha()
             self.calendar.top.attributes("-topmost", p.pinned)
-        if self.update_card is not None and self.update_card.top is not None:
-            self.update_card.top.attributes("-topmost", p.pinned)   # (pinned, the note went over it: v1.2.30)
         self.bump_look()
 
     def _draw_grip(self):

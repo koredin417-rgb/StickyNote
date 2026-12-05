@@ -40,6 +40,10 @@ if IS_WINDOWS:
     kernel32.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
     kernel32.OpenMutexW.restype = wintypes.HANDLE
     kernel32.CloseHandle.argtypes = (wintypes.HANDLE,)
+    user32.GetTopWindow.argtypes = (wintypes.HWND,)
+    user32.GetTopWindow.restype = wintypes.HWND
+    user32.GetWindow.argtypes = (wintypes.HWND, ctypes.c_uint)
+    user32.GetWindow.restype = wintypes.HWND
 
 
 _GDI = None
@@ -421,6 +425,22 @@ def set_owner(win, owner) -> None:
     hwnd, owner_hwnd = hwnd_of(win), hwnd_of(owner)
     if IS_WINDOWS and hwnd and owner_hwnd:
         user32.SetWindowLongPtrW(hwnd, GWLP_HWNDPARENT, owner_hwnd)
+
+
+def under_any(win, others) -> bool:
+    """Whether one of ``others`` (Tk toplevels) is above ``win`` on the screen (Windows' z-order)."""
+    hwnd = hwnd_of(win)
+    if not (IS_WINDOWS and hwnd):
+        return False
+    theirs = {hwnd_of(o) for o in others} - {0}
+    h = user32.GetTopWindow(None)
+    while h:
+        if h == hwnd:
+            return False
+        if h in theirs:
+            return True
+        h = user32.GetWindow(h, 2)          # (GW_HWNDNEXT: the next one down)
+    return False
 
 
 def is_iconic(win) -> bool:
