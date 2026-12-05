@@ -379,6 +379,9 @@ class MoveMixin:
             x, y = self._ease_snap(raw, (x, y))   # (a snap eases in and out: B8)
         clock = self.app.clock
         clock.move(self.win, x + (off[0] if off else 0), y + (off[1] if off else 0))
+        if off is not None:                 # (its box goes along: dock_box, the place its calendar is put
+            _bx, _by, ww, wh = self._wide_box   # beside at the release, was where the drag began)
+            self._wide_box = (x + off[0], y + off[1], ww, wh)
         self._dropped = {self: (x, y)}              # where the drag put each (winfo_rootx can lag behind)
         for w, ox, oy in group:
             if w.win.winfo_exists():

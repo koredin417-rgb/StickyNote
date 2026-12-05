@@ -11,6 +11,14 @@
   runs), the worst frames 29 → 20 ms, and no frame over twice the budget (was 5-22 of 60). Resizing one
   note alone: 8.2 → 6.4 ms. Nothing you see changes: captures before and after match pixel for pixel.
 
+### Fixed
+- **A note in Settings, dragged past the screen's edge, no longer loses its calendar.** With the
+  calendar docked, letting go past an edge or a corner made the calendar jump back to where the drag
+  began, come undocked and glide on alone (at the top left it ended on the note). Two causes: the
+  Settings window's box was not kept in step with the drag, and as the note glided back in, its
+  calendar was docked again against the note still off the screen, where no side fitted. Now the
+  calendar stays docked and beside the window every frame, and ends beside it on its side.
+
 ### Looked into
 - What is left of a group resize frame: Windows sizing the notes' windows (~7 ms for the 7 in line,
   the cost of each window being exactly the note) and the group line redrawn as it changes shape

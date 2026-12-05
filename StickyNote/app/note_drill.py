@@ -845,10 +845,12 @@ class PageChangeMixin:
             pass
         self._redock_calendar()
 
-    def _end_wide(self, back=True):
+    def _end_wide(self, back=True, redock=True):
         """Settings closes (or the note folds, goes away, is dragged): the window is the pad again.
         ``back``: the notes it moved aside go home now (Motion.run: not inside its plan; they go once
-        it is still and not wide again, _widen_when_still)."""
+        it is still and not wide again, _widen_when_still). ``redock``: its docked calendar to the
+        pad's side now; Motion.run, about to glide the pad, takes it along in that plan instead (the
+        pad not yet where it goes: past a screen edge no side fitted, and it came undocked)."""
         if not self._wide:
             return
         self._wide = False
@@ -860,9 +862,9 @@ class PageChangeMixin:
             return
         self._sized(x1 - x0, y1 - y0)       # (the date row, the rail, a picture: for its own size again)
         self.bump_look()
-        if self.app.motion.busy():          # (inside a plan that moves it: once it is still)
+        if redock and self.app.motion.busy():   # (inside a plan that moves it: once it is still)
             self.app.motion.when_still(self._redock_calendar)
-        else:
+        elif redock:
             self._redock_calendar()
         if back and not self._closing:      # the notes it moved aside go home (where free)
             self.app.give_back(toward=(x0, y0, x1, y1))

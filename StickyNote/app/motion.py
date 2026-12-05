@@ -163,7 +163,7 @@ class Motion:
                 if nw is not None and nw._wide:
                     if tuple(int(round(v)) for v in b) == tuple(pad_box(nw.pad)):
                         continue                # it stays (its calendar grew, say): Settings stays as big
-                    nw._end_wide(back=False)    # (the user: expanding the calendar shrank Settings; the notes
+                    nw._end_wide(back=False, redock=False)  # (the user: expanding the calendar shrank Settings; the notes
                                                 # it moved go home later: not a plan inside this one)
                     nw._later("widen", 40, nw._widen_when_still)    # moved: big again once it is still
                 if nw is not None and tuple(int(round(v)) for v in b) != tuple(pad_box(nw.pad)):
