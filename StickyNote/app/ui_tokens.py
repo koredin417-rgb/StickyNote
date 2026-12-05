@@ -58,6 +58,8 @@ ICON_BOX = 14                    # every other bar icon (the top bar, the bottom
 SMALL_ICON_BOX = 12              # icons inside the list
 SECTION_ICON_BOX = 12            # ▾ / ▸ and the sort icon beside the list's part heads, Settings' ›
 CHIP_PAD = 3                     # a button that is on: its icon on a rounded chip this much bigger a side
+PRESS_MIX = 0.10                 # a button held down: its hover this far toward its ink (v1.2.27: it showed
+                                 # nothing until the release)
 FORMAT_CONFIRM_MS = anim.BASE    # phase 10 I: a button's chip grows in (or out) once; the text's tint
                                  # fades over twice this
 BIN_ICON_BOX = 18                # the bin's icon under the memo list (px at 100 %)
@@ -78,9 +80,12 @@ TOAST_RADIUS, TOAST_INSET = 9, 3   # the bottom bar: a rounded card this round, 
 SETTINGS_MIN_W, SETTINGS_MIN_H = 320, 420     # Settings opens at least this big (the window only: D)
 SETTINGS_KEEP_MS = 60_000       # a note's Settings page is kept this long after it is left (back again: at
                                 # once), then freed: some 2-3 MB of widgets a note, made again when opened
+LIST_AHEAD_MS = 4000            # a note's list made this long after it shows, once the app is quiet (v1.2.27:
+                                # its first opening was cold, 69 ms against ~20 later; after Settings', not with it)
 SETTINGS_AHEAD_MS = 2500        # a note's Settings made this long after it shows, once the app is quiet (v1.2.14:
                                 # the first opening only shows it; its list is a dozen widgets, kept)
-SETTINGS_PREFETCH_MS = 120      # resting on the gear this long makes Settings' page ahead of the click
+PAGE_PREFETCH_MS = 120          # resting on the gear, the list button or the bin link this long makes that
+                                # page ahead of the click (Settings v1.2.12; the list and bin v1.2.27)
 SAVE_DELAY_MS = 400
 SAVE_SOON_MS = 1000              # save_soon: once the motion an action started is over, at most this late
 SIGNAL_POLL_MS = 10_000          # the signal files (an older launcher or installer): the port is the way now
