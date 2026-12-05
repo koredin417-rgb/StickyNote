@@ -791,9 +791,10 @@ class PageChangeMixin:
             return x, y, x + w, y + h
         return _pad_box(self.pad)
 
-    def _shift_wide(self, dx, dy):
+    def _shift_wide(self, dx, dy, ride=None):
         """Settings' bigger window glides by (dx, dy) (its calendar expanding by a screen edge needs the
-        room); the pad stays where it is."""
+        room); the pad stays where it is. ``ride``: its docked calendar, which comes along beside it in
+        the same frames (_wide_back_in)."""
         if not self._wide:
             return
         x, y, w, h = self._wide_box
@@ -803,9 +804,43 @@ class PageChangeMixin:
             x0, y0 = win.winfo_rootx(), win.winfo_rooty()
         except tk.TclError:
             return
+        ox = oy = 0
+        if ride is not None:
+            ox, oy = ride.target_box[0] - x0, ride.target_box[1] - y0
+
+        def write(v):
+            if not win.winfo_exists():
+                return
+            vx, vy = round(v[0]), round(v[1])
+            clock.move(win, vx, vy)
+            if ride is not None and ride.docked and ride.nw is self:
+                ride.ride(vx + ox, vy + oy)
         clock.tween(win, "wide_shift", (x + dx, y + dy), anim.glide_ms(math.hypot(dx, dy)),
-                    read=lambda: (float(x0), float(y0)), frm=(x0, y0),
-                    write=lambda v: win.winfo_exists() and clock.move(win, round(v[0]), round(v[1])))
+                    read=lambda: (float(x0), float(y0)), frm=(x0, y0), write=write)
+
+    def _wide_back_in(self):
+        """Let go in Settings with the bigger window (and its docked calendar) past the screen's edge: it
+        glides back in at its size, the pad along under it, its calendar beside it (v1.2.30, the user: it
+        went back to the note's size for a few frames). True when it glides; False: on the screen already."""
+        if not self._wide or self._closing:
+            return False
+        x, y, w, h = self._wide_box
+        pair = (x, y, x + w, y + h)
+        cal = self.calendar
+        ride = cal if cal is not None and cal.docked and cal.target_box is not None else None
+        if ride is not None:
+            pair = geom.union([pair, tuple(ride.target_box)])
+        ax0, ay0, ax1, ay1 = self.app.area_of(pair)
+        dx = ax0 - pair[0] if pair[0] < ax0 else min(0, ax1 - pair[2])
+        dy = ay0 - pair[1] if pair[1] < ay0 else min(0, ay1 - pair[3])
+        if not dx and not dy:
+            return False
+        p = self.pad
+        p.x, p.y = p.x + dx, p.y + dy       # (the pad where it lands: the window shows over it till then)
+        self._shift_wide(dx, dy, ride=ride)
+        self.app.space_changed()
+        self._room_for_wide()               # (the notes it would cover move aside, as when it opened)
+        return True
 
     def _redock_calendar(self):
         """Its docked calendar glides to its side of dock_box (Settings opened or closed, the window

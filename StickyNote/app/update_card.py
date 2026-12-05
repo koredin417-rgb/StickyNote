@@ -17,7 +17,7 @@ CARD_W = 210                    # px at 100 %
 
 class UpdateCard:
     def __init__(self, nw, new_version: str):
-        self.nw, self.app = nw, nw.app
+        self.nw, self.app, self.version = nw, nw.app, new_version
         px, c = self.app.px, self.app.theme_colors()      # (the main theme colour, as the menus)
         self.colors = c
         top = self.top = tk.Toplevel(nw.win)
@@ -49,6 +49,8 @@ class UpdateCard:
         self.w, self.h = max(px(CARD_W), top.winfo_reqwidth()), top.winfo_reqheight()
         x, y = self._spot()
         menu_in(top, x, y, self.w, self.h, px(MENU_DROP))
+        winapi.set_owner(top, nw.win)   # above its note always (v1.2.30: brought back, the note went over
+        top.attributes("-topmost", nw.pad.pinned)   # it), and on top as the note is when pinned
         try:                            # Windows 11: rounded, with the menus' soft shadow
             if winapi.round_corners(top, small=True):
                 top.configure(bg=c.bg)

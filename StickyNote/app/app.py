@@ -181,6 +181,7 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         self.auto_update = self.AUTO_UPDATE         # (tests: off; see AUTO_UPDATE)
         self.update_waiting = None                  # a newer version found (v1.2.19)
         self.update_dot = False                     # ... the gear's red dot: after Later, or found unasked
+        self.update_card_due = None                 # ... its popup to show once a note is on the screen (v1.2.30)
         self._auto_checking = False
 
         data = self.store.load()
@@ -275,16 +276,33 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         u = self.updater
         if u.state == "available" and u.release is not None and u.release.version != self.update_waiting:
             v = self.update_waiting = u.release.version
-            target = self.last_note if self.last_note in self.windows.values() else None
-            target = target or next(iter(self.windows.values()), None)
-            if self._auto_checking and self.prefs.update_told != v and target is not None                     and target.win.winfo_exists():
-                self.prefs.update_told = v
-                self.request_save()
-                target.show_update_card(v)
+            if self._auto_checking and self.prefs.update_told != v:
+                self.update_card_due = v            # (v1.2.30: no note on the screen, every one minimized:
+                self.update_card_back()             # it waited, not alone where a note had been)
             else:
                 self.update_later()
         if u.state != "checking":
             self._auto_checking = False
+
+    def update_card_back(self, nw=None) -> None:
+        """The popup waiting to ask (update_card_due) shows beside ``nw``'s gear, or the note used last,
+        if one is on the screen; else it waits on (NoteWindow.restore brings it)."""
+        v = self.update_card_due
+        u = self.updater
+        if v is None or self.closed:
+            return
+        if u.state != "available" or u.release is None or u.release.version != v:
+            self.update_card_due = None         # (installing, or gone: nothing to ask any more)
+            return
+        shown = [w for w in self._shown_notes() if not w.rolling and not w.minimized and w.win.winfo_exists()]
+        if nw not in shown:
+            nw = self.last_note if self.last_note in shown else (shown[-1] if shown else None)
+        if nw is None:
+            return
+        self.update_card_due = None
+        self.prefs.update_told = v
+        self.request_save()
+        nw.show_update_card(v)
 
     def update_later(self) -> None:
         """Not now (the popup's Later or x): the red dot on every note's gear until the update is in."""

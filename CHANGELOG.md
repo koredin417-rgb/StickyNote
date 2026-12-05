@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.2.30 — 2026-12-06
+
+### Fixed
+- **The "Update now?" card no longer hides under a note.** When the app's own check found a new version
+  while your notes were minimized, the card opened anyway, alone where the note had been, and the note
+  came back over it. Now it waits until a note is on the screen and opens beside that note's gear. If
+  you minimize the note while the card shows, the card goes with it and comes back with it. The card
+  always stays above its note, also when the note is brought forward or kept on top (pinned).
+- **Settings keeps its size when it slides back from past the screen's edge.** Let go of a note in
+  Settings past an edge or a corner and the window went back to the note's size while it slid in, then
+  grew again. Now the Settings window slides back in at its own size, its docked calendar beside it in
+  the same frames.
+
 ## 1.2.29 — 2026-12-06
 
 ### Smoother
