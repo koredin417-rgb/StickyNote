@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.2.31 — 2026-12-06
+
+### Fixed
+- **The "Update now?" card stays above every note, also ones kept on top.** Since 1.2.30 it stayed above
+  its own note, but another note set to stay on top could still go over it when you clicked it or it
+  was brought forward (of two windows on top, the one brought forward last wins). The card now stays
+  on top, and if one of your notes or calendars ends up above it, it comes forward again within a
+  fifth of a second.
+
 ## 1.2.30 — 2026-12-06
 
 ### Fixed

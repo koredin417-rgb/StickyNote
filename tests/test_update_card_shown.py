@@ -95,6 +95,28 @@ class CardShownTest(test_update_notice.Case):
         self.settle()
         self.assertTrue(self.above(card.top, nw.win))
 
+    def test_above_every_note_kept_on_top(self):
+        """v1.2.31 (the user: "is it because of stay on top? i want the update pop up on top of that"): another
+        note kept on top, over where the card is, never covers it."""
+        nw = self.start()
+        self.heard()
+        card = self.shown_card(nw)
+        other = self.app.new_window(from_window=nw)
+        self.settle()
+        other.toggle_pin()
+        x, y = card.top.winfo_rootx(), card.top.winfo_rooty()
+        other.win.geometry(f"+{x - 20}+{y - 20}")               # (right over the card)
+        self.settle()
+        other.win.lift()
+        other.win.focus_force()
+        self.settle()
+        self.assertTrue(self.above(card.top, other.win))
+        nw.toggle_pin()                                         # (its own note: on, then off again)
+        nw.toggle_pin()
+        other.win.lift()
+        self.settle()
+        self.assertTrue(self.above(card.top, other.win))
+
 
 if __name__ == "__main__":
     unittest.main()

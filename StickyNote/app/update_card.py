@@ -13,6 +13,7 @@ from texts import tr
 from ui_common import (GLYPH, MENU_DROP, UI_FONT, FlatButton, IconButton, menu_in, menu_out, ui_font)
 
 CARD_W = 210                    # px at 100 %
+KEEP_ON_TOP_MS = 200            # how often it looks whether a note went over it (v1.2.31)
 
 
 class UpdateCard:
@@ -50,7 +51,7 @@ class UpdateCard:
         x, y = self._spot()
         menu_in(top, x, y, self.w, self.h, px(MENU_DROP))
         winapi.set_owner(top, nw.win)   # above its note always (v1.2.30: brought back, the note went over
-        top.attributes("-topmost", nw.pad.pinned)   # it), and on top as the note is when pinned
+        top.attributes("-topmost", True)    # it), and above every note kept on top too (v1.2.31, the user)
         try:                            # Windows 11: rounded, with the menus' soft shadow
             if winapi.round_corners(top, small=True):
                 top.configure(bg=c.bg)
@@ -58,6 +59,7 @@ class UpdateCard:
         except tk.TclError:
             pass
         nw.win.bind("<Configure>", lambda e: e.widget is nw.win and self._follow(), add="+")
+        self._on_top_job = top.after(KEEP_ON_TOP_MS, self._keep_on_top)
                                         # (the note moved: it comes along; its widgets' own Configure reach
                                         # this binding too, and each laid out the card again: v1.2.26)
 
@@ -77,6 +79,25 @@ class UpdateCard:
         if x + self.w > area[2]:
             x = max(area[0], gx - self.w - px(6))
         return int(x), int(max(area[1], min(y, area[3] - self.h)))
+
+    def _keep_on_top(self):
+        """Above every note, kept-on-top ones too (v1.2.31, the user): two windows on top, the one
+        brought forward last is above, so a pinned note clicked or brought back went over the card. A
+        few times a second it looks, and comes forward if one of the app's windows is above it."""
+        top = self.top
+        if top is None:
+            return
+        try:
+            mine = []
+            for w in self.app.windows.values():
+                mine.append(w.win)
+                if w.calendar is not None:
+                    mine.append(w.calendar.top)
+            if top.winfo_ismapped() and winapi.under_any(top, mine):
+                top.lift()
+            self._on_top_job = top.after(KEEP_ON_TOP_MS, self._keep_on_top)
+        except tk.TclError:
+            pass
 
     def _follow(self):
         if self.top is None:
