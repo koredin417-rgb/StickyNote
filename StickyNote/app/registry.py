@@ -268,7 +268,7 @@ class RegistryMixin:
                 target, src = (pad.x, pad.y), (from_window.pad.x, from_window.pad.y)
                 nw.win.lower(from_window.win)
                 nw.glide_to(*target, ms=NEW_SLIDE_MS, start_at=src)
-                nw.win.after(NEW_SLIDE_MS + 20, lambda: nw.win.winfo_exists() and nw.win.lift())
+                nw._later("lift_new", NEW_SLIDE_MS + 20, nw.win.lift)     # (cancelled if it closes first)
             nw.flash()                      # the top bar in the theme color, fading back
             self.save_soon()                # once it has come out (no fsync in its first frames)
         if later:

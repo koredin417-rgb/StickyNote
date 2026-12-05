@@ -148,14 +148,45 @@ class CalmRail:
         return self._quiet() and not self._busy()
 
     # -- deciding
+    def _after(self, key, ms, fn):
+        """A timer of the rail's own on its note's window (``ms`` None: when idle), the earlier one of
+        ``key`` dropped. close() cancels them all: one left behind failed in the background on the
+        destroyed window ("invalid command name", v1.2.28). None: none set (closed: the window going
+        sends its own focus and leave events, which asked a check after close() had run)."""
+        if getattr(self, "_closed", False):
+            return None
+        jobs = self.__dict__.setdefault("_timers", {})
+        old = jobs.pop(key, None)
+        if old is not None:
+            try:
+                self.nw.win.after_cancel(old)
+            except tk.TclError:
+                pass
+
+        def run():
+            jobs.pop(key, None)
+            fn()
+        try:
+            jobs[key] = self.nw.win.after_idle(run) if ms is None else self.nw.win.after(ms, run)
+        except tk.TclError:
+            return None
+        return jobs[key]
+
+    def _cancel_timers(self):
+        jobs = self.__dict__.get("_timers", {})
+        for job in jobs.values():
+            try:
+                self.nw.win.after_cancel(job)
+            except tk.TclError:
+                pass
+        jobs.clear()
+        self._check_queued = False
+
     def check_soon(self):
         if getattr(self, "_check_queued", False):
             return                          # (one check for every crossing until it runs: v1.2.7 review)
-        try:
-            self.nw.win.after_idle(self._queued_check)
+        if self._after("check", None, self._queued_check) is not None:
             self._check_queued = True
-        except tk.TclError:
-            pass
 
     def _queued_check(self):
         self._check_queued = False
@@ -387,13 +418,7 @@ class CalmRail:
 
     # -- the text at the other width, made ahead (its new line breaks blend in during the slide)
     def _wrap_soon(self, ms=0):
-        job = getattr(self, "_wrap_job", None)
-        try:
-            if job is not None:
-                self.nw.win.after_cancel(job)
-            self._wrap_job = self.nw.win.after(ms, lambda: self.app.clock.quiet(self._warm_wrap))
-        except tk.TclError:
-            self._wrap_job = None
+        self._after("wrap", ms, lambda: self.app.clock.quiet(self._warm_wrap))
 
     def _wrap_target(self, hidden=None):
         """(key, its width): the memo text as it shows, and the width the next swap gives it (wider by
@@ -423,7 +448,6 @@ class CalmRail:
         _wrap_pic_matches), and the copy gone. v1.2.26: one copy, inside the note's own box, laid out at
         one width a quiet moment and captured there (the 19 copies stacked made a window 19 note heights
         tall below the note: the user's recording showed it there, faintly, and it took the clicks)."""
-        self._wrap_job = None
         got = self._wrap_target()
         if got is None or self._cover is not None or self.app.moving:
             return
@@ -494,9 +518,8 @@ class CalmRail:
                 gone()
                 return
             self.app.clock.quiet(take_next)
-        try:                                # (its first paint once it is on the screen, then a width at a time)
-            nw.win.after(RAIL_WRAP_PAINT_MS, lambda: self.app.clock.quiet(take_next))   # (never in a motion's frames)
-        except tk.TclError:
+        if self._after("wrap_paint", RAIL_WRAP_PAINT_MS,      # (its first paint once it is on the screen, then
+                       lambda: self.app.clock.quiet(take_next)) is None:   # a width at a time; never in a motion's frames)
             gone()
 
     def _reflowed(self, reflow, k):
@@ -908,7 +931,9 @@ class CalmRail:
         """(The note's colours changed: nothing kept here depends on them any more.)"""
 
     def close(self):
+        self._closed = True
         self._cancel()
+        self._cancel_timers()
         self._end_cover()
         self._rail_cache = None
         self._wrap_pics = None              # (19 pictures of the text, 4-15 MB: v1.2.26)
