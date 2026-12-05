@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.2.29 — 2026-12-06
+
+### Smoother
+- **Resizing linked notes together is faster again.** Since 1.2.11 (which made each window exactly the
+  note at every frame, to stop faint shadow boxes) a group of 16 took about 24 ms a frame, against a
+  13.9 ms frame. Each note standing in as a picture kept a canvas as big as its window, so every frame
+  resized it too and Tk drew all of it again. The picture now keeps its size while the window changes
+  (it grows only in steps, never shrinks) and only what moved is drawn: 24 → 17 ms a frame (p50, three
+  runs), the worst frames 29 → 20 ms, and no frame over twice the budget (was 5-22 of 60). Resizing one
+  note alone: 8.2 → 6.4 ms. Nothing you see changes: captures before and after match pixel for pixel.
+
+### Looked into
+- What is left of a group resize frame: Windows sizing the notes' windows (~7 ms for the 7 in line,
+  the cost of each window being exactly the note) and the group line redrawn as it changes shape
+  (~3-4 ms).
+
 ## 1.2.28 — 2026-12-05
 
 A check-up after 1.2.27: memory, smoothness, idle cost and leftovers, each measured on a hidden desktop.

@@ -15,6 +15,10 @@ from store import TIDY_ORDERS
 from texts import tr
 from ui_picture import *  # noqa: F401,F403  (the parts before this one)
 
+COVER_SLACK = 96        # px at 100 %: room a frozen note's picture keeps to grow into (v1.2.29: a canvas
+                        # resized with its window every frame was drawn whole again, ~5 ms a frame for a group)
+
+
 class ClipBatch:
     """One resize frame's frozen notes (NoteWindow.clip_to): their windows sized in one
     DeferWindowPos, then painted in one pass, the ones that grew (a window just made bigger shows
@@ -732,6 +736,12 @@ class MoveMixin:
         if rail:
             bars.append((cover.create_rectangle(0, 0, 0, 0, width=0, fill=self.rail.cget("bg"), tags=("rail",)),
                          lambda W, H: (0, 0, rail, H)))
+        if e:                               # (square corners: the window's colour is a 1 px border round the
+            edge_bg = self.win.cget("bg")   # note; the picture, bigger than the note, draws it right and below)
+            bars.append((cover.create_rectangle(0, 0, 0, 0, width=0, fill=edge_bg, tags=("edge_r",)),
+                         lambda W, H: (W, 0, W + e, H + e)))
+            bars.append((cover.create_rectangle(0, 0, 0, 0, width=0, fill=edge_bg, tags=("edge_b",)),
+                         lambda W, H: (0, H, W + e, H + e)))
         photos, pieces = [], []
 
         def piece(crop, where, tag=(), src=None):
@@ -750,12 +760,28 @@ class MoveMixin:
         def lay(W, H):
             for item, where in bars + pieces:
                 cover.coords(item, *where(W, H))
-        cover.bind("<Configure>", lambda e: lay(e.width, e.height))
         lay(fw, fh)
         cover.lay = lay
+        cover.room = (fw, fh)
         self._cover, self._cover_photos = cover, photos
-        cover.place(x=e, y=e, relwidth=1, relheight=1, width=-2 * e, height=-2 * e)
+        cover.place(x=e, y=e, width=fw, height=fh)  # (its own size, not the window's: _fit_cover)
         self.frame.pack_forget()
+
+    def _fit_cover(self, W, H):
+        """The frozen picture laid out for the size shown inside the note (W x H, the edge off). Its
+        canvas keeps its size while the window changes and grows only in steps (COVER_SLACK): a canvas
+        resized each frame is drawn again whole; one that keeps its size draws only what moved, and the
+        window cuts off the rest."""
+        cover = self._cover
+        try:
+            cw, ch = cover.room
+            if W > cw or H > ch:
+                slack = self.app.px(COVER_SLACK)
+                cover.room = cw, ch = max(cw, W + slack), max(ch, H + slack)
+                cover.place_configure(width=cw, height=ch)
+            cover.lay(W, H)
+        except tk.TclError:
+            pass
 
     def _cover_alive(self):
         try:
@@ -786,11 +812,9 @@ class MoveMixin:
         if own:
             batch = ClipBatch()
         real = getattr(self, "_clip_real", None) or (self.win.winfo_width(), self.win.winfo_height())
-        if self._clip is None:                  # the cover stays as big as the window: its pieces are
-            cover.unbind("<Configure>")         # laid out here, for the size shown, not on <Configure>
         if self._clip is None or tuple(self._clip[2:]) != (w, h):
             e = self.edge
-            cover.lay(w - 2 * e, h - 2 * e)     # (first: the one paint below shows them where they go)
+            self._fit_cover(w - 2 * e, h - 2 * e)   # (first: the one paint below shows them where they go)
             self._sized_late = True             # (laid out for its size when thawed)
         if (w, h) != tuple(real):
             self.app.clock._moves.pop(id(self.win), None)   # (a move still due this frame: this one wins)
