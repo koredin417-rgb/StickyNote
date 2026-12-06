@@ -71,12 +71,14 @@ class SaveSoonTest(unittest.TestCase):
     setUp, tearDown, saved = SavingTest.setUp, SavingTest.tearDown, SavingTest.saved
 
     def record_saves(self):
-        saves, real = [], self.app.store.save
+        """When the app saves: when it takes what to save (v1.2.33: the autosaves are written after, on
+        the save thread; a save at once, right then)."""
+        saves, real = [], self.app.store.snapshot
 
-        def save(*a, **k):
+        def snapshot(*a, **k):
             saves.append((time.perf_counter(), self.app.clock.busy))
             return real(*a, **k)
-        return saves, patched(self.app.store, "save", save)
+        return saves, patched(self.app.store, "snapshot", snapshot)
 
     def test_new_note_saves_after_motion(self):
         saves, patch = self.record_saves()
