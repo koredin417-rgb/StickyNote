@@ -481,6 +481,11 @@ class CalmRail:
             return
         self._wrap_top = top
         pics = []
+        try:                                # (the text's own background: a narrower picture is the same
+            bg = tuple(c // 257 for c in win.winfo_rgb(b.cget("bg")))     # as a wider one there)
+        except tk.TclError:
+            bg = (255, 255, 255)
+        seen = {"n": 0, "last": None}       # (widths taken; the last kept, at the widest's size)
 
         def gone():
             if self._wrap_top is top:
@@ -496,7 +501,7 @@ class CalmRail:
             if self._cover is not None or self.app.moving or (self._wrap_target() or (None,))[0] != key:
                 gone()
                 return
-            i = len(pics)
+            i = seen["n"]                   # (the widths taken so far: fewer are kept)
             try:
                 top.tk.call("place", path, "-x", 0, "-y", 0, "-width", widths[i], "-height", h)
                 top.update_idletasks()
@@ -512,8 +517,15 @@ class CalmRail:
             if img is None or img.size != (wide, h):
                 gone()
                 return
-            pics.append((widths[i], img.crop((0, 0, widths[i], h))))
-            if len(pics) == len(widths):
+            pic = img.crop((0, 0, widths[i], h))
+            seen["n"] += 1
+            whole = Image.new("RGB", (wide, h), bg)
+            whole.paste(pic, (0, 0))
+            final = seen["n"] == len(widths)
+            if seen["last"] is None or final or ImageChops.difference(seen["last"], whole).getbbox() is not None:
+                pics.append((widths[i], pic))   # (only where a word moves to another line, and the last width:
+                seen["last"] = whole            # the slide uses no other; all 19 were 7 MB a note, v1.2.34)
+            if final:
                 self._wrap_pics = (key, pics)
                 gone()
                 return
