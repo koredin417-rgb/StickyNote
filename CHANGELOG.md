@@ -9,6 +9,9 @@
   are gone, and "Apply to all notes" is an on/off switch, like those in Settings.
 - **Switches slide.** Every on/off switch moves its knob across in 180 ms, its colours going over
   with it; clicked again half way, it turns back from where it is. With Animations off it jumps.
+- **Choices in Settings fade.** In rows such as Animations (전체 / 줄임 / 끔), a choice under the
+  mouse glows in slowly and fades back when the mouse leaves; a click fades the new choice in while
+  the one before fades out, both at once. With Animations off they change at once.
 
 ## 1.2.36 — 2026-12-06
 

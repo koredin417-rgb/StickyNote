@@ -385,6 +385,11 @@ class ColorDot(tk.Canvas):
         self.create_image((w - tw) // 2, 0, anchor="nw", image=self._photo)
 
 
+CHIP_GLOW_IN, CHIP_GLOW_OUT = 220, 320   # ms: a choice chip glowing under the mouse, and back (2026-12-07,
+                                        # the user: "a bit slowed glow")
+CHIP_PICK_MS = 260                      # ms: a new choice's chip fading in, the old one's out
+
+
 class FlatButton(tk.Label):
     """A text button that looks like part of the note: a smooth rounded chip (its back a picture,
     chip_back; v1.2.6, item 11: they were square). ``configure(bg=...)`` sets the chip's colour (the
@@ -402,11 +407,13 @@ class FlatButton(tk.Label):
                          font=(UI_FONT, 9), highlightthickness=0)
         self._command, self.danger = command, danger
         self._bg = self._hover = "#FFFFFF"
+        self.glows = False                      # (a choice chip: its colours fade, fade_to)
+        self._hovering, self._goal = False, None
         if kw:
             self.configure(**kw)
         super().configure(takefocus=1)
-        self.bind("<Enter>", lambda e: self.configure(bg=self._hover))
-        self.bind("<Leave>", lambda e: self.configure(bg=self._bg))
+        self.bind("<Enter>", lambda e: self._hover_to(True))
+        self.bind("<Leave>", lambda e: self._hover_to(False))
         self.bind("<ButtonRelease-1>", self._release)
         self.bind("<FocusIn>", lambda e: self._focus_to(True), add="+")
         self.bind("<FocusOut>", lambda e: self._focus_to(False), add="+")
@@ -417,6 +424,41 @@ class FlatButton(tk.Label):
         if on != self._focused:
             self._focused = on
             self._paint()
+
+    def _hover_to(self, on):
+        self._hovering = on
+        fill = self._hover if on else self._bg
+        if self.glows:
+            self.fade_to(fill, ms=CHIP_GLOW_IN if on else CHIP_GLOW_OUT)
+        else:
+            self.configure(bg=fill)
+
+    def fade_to(self, fill, edge=None, ms=CHIP_PICK_MS):
+        """The chip's colour (and its edge ring's) over ``ms`` to ``fill`` (``edge``), from where they
+        are now, turning if a fade runs. Hidden, never painted, or Animations off: at once. Asked again
+        for where it is going already: nothing (a sync does not start it over)."""
+        edge = edge if edge is not None else (self._goal[1] if self._goal else self._edge)
+        goal = (str(fill), str(edge) if edge else None)
+        if goal == self._goal:
+            return
+        self._goal = goal
+        clock = anim.clock_of(self)
+        if self._fill is None or not self.winfo_viewable():
+            clock.stop(self, "chip")
+            self._chip_colors(fill, edge)
+            return
+        rgb = lambda col: tuple(v * 255 for v in _rgb(self, col))
+        now = (self._fill, self._edge or self._fill)
+        clock.tween(self, "chip", rgb(fill) + rgb(edge or fill), ms, kind="fade",
+                    read=lambda: rgb(now[0]) + rgb(now[1]),
+                    write=lambda v: self._chip_colors("#%02X%02X%02X" % tuple(round(x) for x in v[:3]),
+                                                      "#%02X%02X%02X" % tuple(round(x) for x in v[3:])))
+
+    def _chip_colors(self, fill, edge):
+        self._fill = fill
+        if edge is not None:
+            self._edge = edge
+        self._paint()
 
     def configure(self, cnf=None, **kw):
         if cnf:
@@ -435,7 +477,9 @@ class FlatButton(tk.Label):
         if kw:
             super().configure(**kw)
         if fill is not None:
-            self._fill = fill
+            self._fill, self._goal = fill, None
+            if self.glows:
+                anim.clock_of(self).stop(self, "chip")      # (set outright: a fade must not paint over it)
         if ring is not None:
             self._ring = int(ring) > 0
         if edge is not None:
