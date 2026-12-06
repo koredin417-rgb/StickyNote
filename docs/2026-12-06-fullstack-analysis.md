@@ -102,6 +102,20 @@ Of the 19 widths' pictures only those where the text's picture changes are kept,
 start, 90.3 → 61.1 MB after three cycles. The ~1 MB a cycle that remains is outside Tk's pictures and
 Python's objects (both flat).
 
+## D, done (v1.2.33)
+Autosaves written on a save thread; autosave time on the UI thread 3.6 → 0.5 ms (20 notes), 7.3 → 3.0 ms
+(500). The startup save no longer rewrites and re-reads an unchanged file.
+
+## E and the smaller items, measured (v1.2.35)
+- Imports, warm (`-X importtime`, with bytecode caching on, as the installed app runs): 128 ms in all;
+  what could load later is ~17 ms (updater 12, which the app creates at the start anyway; file dialog 2,
+  screen grab 1.4, web browser 0.9, colour chooser 0.8). Left as is.
+- The font list: 0.3 ms (cached after). The icon at 5 sizes: 12.8 ms. The fade table per page-change
+  frame: 0.05 ms. Left as is.
+- error.log: capped at the start (over 1 MB: its newest 256 KB kept) and read only to that much (done).
+- Note for measuring: this machine's shells set PYTHONDONTWRITEBYTECODE=1, which makes every import
+  compile again (354 ms instead of 128); unset it for startup timings.
+
 ## Suggested order
 1. C (small, clear, no look change), with tests for each.
 2. A (the lag you feel most).

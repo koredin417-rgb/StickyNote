@@ -88,6 +88,8 @@ UPDATE_NOTICE_MS = 600          # "Updated to v..." shows this long after start-
 UPDATE_CLEAN_DELAY = 3.0        # seconds before the old downloads are deleted (see _after_update)
 ERROR_NOTICE_GAP_S = 60         # error reports: an error shows its notice at most this often (report.py)
 ERROR_NOTICE_MS = 15_000        # ... for this long
+ERROR_LOG_MAX = 1024 * 1024     # error.log over this at the start: cut to its newest ERROR_LOG_KEEP (v1.2.35)
+ERROR_LOG_KEEP = 256 * 1024     # ... and no more than this much of it read for the newest errors
 ERROR_START_MS = 2_000          # errors since the last told (a crash): told this long after the start
 REPORT_DAYS = 7                 # a report carries the errors of the last days only
 
@@ -107,6 +109,7 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         self._fake_screens = list(screens) if screens is not None else None
         self._screens = None                        # the real monitors, read once (screens())
         self.store = NoteStore(folder)
+        self._trim_error_log()
         self.root = root or tk.Tk()
         self.clock = anim.install(self.root)        # the one frame clock every animation runs on
         self.shots = ShotCache(self)                # stand-in pictures of the notes (rolls, covers, fly)
@@ -496,10 +499,35 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
 
     # ---- error reports (report.py, v1.2.7: the user, an error or a crash sent to GitHub in one click)
     def _error_log_text(self) -> str:
+        """The newest ERROR_LOG_KEEP of error.log, from an entry's start (the newest errors are what is
+        reported; it was read whole, at every start)."""
         try:
-            return (self.store.folder / "error.log").read_text(encoding="utf-8", errors="replace")
+            with open(self.store.folder / "error.log", "rb") as f:
+                f.seek(0, os.SEEK_END)
+                size = f.tell()
+                f.seek(max(0, size - ERROR_LOG_KEEP))
+                data = f.read()
         except OSError:
             return ""
+        text = data.decode("utf-8", errors="replace").replace("\r\n", "\n")    # (written as text: \n again)
+        if len(data) < size:                # (cut: from the first whole entry)
+            m = report._ENTRY.search(text)
+            text = text[m.start():] if m else ""
+        return text
+
+    def _trim_error_log(self) -> None:
+        """At the start, a log over ERROR_LOG_MAX keeps only its newest ERROR_LOG_KEEP (from an entry's
+        start). It was never cut: an error repeated a frame at a time wrote megabytes (v1.2.35)."""
+        log = self.store.folder / "error.log"
+        try:
+            if log.stat().st_size <= ERROR_LOG_MAX:
+                return
+            kept = self._error_log_text()
+            tmp = log.with_name(log.name + ".tmp")
+            tmp.write_text(kept, encoding="utf-8")
+            os.replace(tmp, log)
+        except OSError:
+            pass
 
     def last_error(self):
         """The newest error in error.log: (when, its exception's line), or None."""
