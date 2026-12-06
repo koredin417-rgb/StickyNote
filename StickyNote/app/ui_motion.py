@@ -80,33 +80,151 @@ def _alpha(win) -> float:
         return 1.0
 
 
+_RING_CORNERS: dict = {}            # radius -> the four anti-aliased corner pieces (TL, TR, BL, BR)
+
+
+def _ring_corners(rad: int):
+    """A quarter disc of radius ``rad`` px, drawn 8x and shrunk (soft edge), for each corner."""
+    got = _RING_CORNERS.get(rad)
+    if got is None:
+        big = Image.new("L", (8 * rad, 8 * rad), 0)
+        ImageDraw.Draw(big).ellipse((0, 0, 16 * rad, 16 * rad), fill=255)
+        tl = big.resize((rad, rad), Image.BOX)
+        got = _RING_CORNERS[rad] = (tl, tl.transpose(Image.FLIP_LEFT_RIGHT), tl.transpose(Image.FLIP_TOP_BOTTOM),
+                                    tl.transpose(Image.ROTATE_180))
+    return got
+
+
+def _fill_round(img, box, rad: int, color) -> None:
+    """Paint ``color`` over the rounded rectangle ``box`` in ``img`` (L: coverage), its corners
+    soft: a pixel a corner covers in part is mixed by how much. Three rectangles and four corner
+    pieces, nothing else touched."""
+    x0, y0, x1, y1 = box
+    w, h = x1 - x0, y1 - y0
+    if w <= 0 or h <= 0:
+        return
+    rad = max(0, min(rad, w // 2, h // 2))
+    if w - 2 * rad > 0:
+        img.paste(color, (x0 + rad, y0, x1 - rad, y1))
+    if h - 2 * rad > 0 and rad > 0:
+        img.paste(color, (x0, y0 + rad, x0 + rad, y1 - rad))
+        img.paste(color, (x1 - rad, y0 + rad, x1, y1 - rad))
+    if rad > 0:
+        tl, tr, bl, br = _ring_corners(rad)
+        img.paste(color, (x0, y0, x0 + rad, y0 + rad), tl)
+        img.paste(color, (x1 - rad, y0, x1, y0 + rad), tr)
+        img.paste(color, (x0, y1 - rad, x0 + rad, y1), bl)
+        img.paste(color, (x1 - rad, y1 - rad, x1, y1), br)
+
+
+def ring_mask(w: int, h: int, shape, gap: int, r: int, lw: int):
+    """The line round boxes (``shape``: x0, y0, x1, y1 in a w x h picture) as one outline, how much
+    of each pixel it covers (L, 0-255): every box grown by gap and line, rounded (r + lw), painted
+    in; then every box grown by the gap only, rounded (r), painted out. What is left is the line,
+    soft at its edges. Only those boxes are touched."""
+    m = Image.new("L", (w, h), 0)
+    e = gap + lw
+    for a0, b0, a1, b1 in shape:
+        _fill_round(m, (a0 - e, b0 - e, a1 + e, b1 + e), r + lw, 255)
+    for a0, b0, a1, b1 in shape:
+        _fill_round(m, (a0 - gap, b0 - gap, a1 + gap, b1 + gap), r, 0)
+    return m
+
+
+_RING_PALETTES: dict = {}           # rgb -> a palette: coverage a -> the line's B, G, R premultiplied, a
+
+
+def _ring_palette(rgb):
+    pal = _RING_PALETTES.get(rgb)
+    if pal is None:
+        pal = _RING_PALETTES[rgb] = [v for a in range(256) for v in
+                                     ((rgb[2] * a + 127) // 255, (rgb[1] * a + 127) // 255,
+                                      (rgb[0] * a + 127) // 255, a)]
+    return pal
+
+
+def ring_picture(mask, rgb):
+    """``mask`` (ring_mask) in the line's colour, as winapi.LayeredBitmap wants it once in an RGBA
+    picture: B, G, R, A, premultiplied. Made a palette picture in place (same bytes, P): its one
+    look-up a pixel is done where it is pasted, only there."""
+    mask.putpalette(_ring_palette(rgb), rawmode="RGBA")
+    return mask
+
+
+def ring_bands(shape, gap: int, r: int, lw: int, w: int, h: int):
+    """Where ring_mask can be other than 0: along each box's outer edge, as deep as its corner
+    (r + lw). Deeper in, a box's own gap covers it; outside every box's line there is nothing."""
+    e, d = gap + lw, r + lw
+    out = []
+    for a0, b0, a1, b1 in shape:
+        x0, y0, x1, y1 = a0 - e, b0 - e, a1 + e, b1 + e
+        for b in ((x0, y0, x1, y0 + d), (x0, y1 - d, x1, y1), (x0, y0 + d, x0 + d, y1 - d),
+                  (x1 - d, y0 + d, x1, y1 - d)):
+            b = (max(0, b[0]), max(0, b[1]), min(w, b[2]), min(h, b[3]))
+            if b[0] < b[2] and b[1] < b[3]:
+                out.append(b)
+    return out
+
+
+def _drawable(bmp):
+    """A PIL picture on the LayeredBitmap's own memory (drawing in it draws in the bitmap), or None
+    if PIL would copy it (then the bytes are written in)."""
+    if bmp.bits is None:
+        return None
+    try:
+        view = Image.frombuffer("RGBA", (bmp.w, bmp.h), bmp.bits, "raw", "RGBA", 0, 1)
+        view.readonly = 0           # (PIL marks pictures on outside memory read-only: it is ours)
+        view.putpixel((0, 0), (1, 2, 3, 4))
+        shared = bytes(bmp.bits[0:4]) == bytes((1, 2, 3, 4))
+        view.putpixel((0, 0), (0, 0, 0, 0))
+    except Exception:
+        return None
+    return view if shared else None
+
+
 class GroupRing:
     """One rounded line in the main theme color around the notes (and docked calendars)
-    moving or resizing together: they read as one piece. A see-through window over them."""
+    moving or resizing together: they read as one piece. A see-through window over them.
+
+    v1.2.36: the line is a picture with soft edges (it was Tk's curve, its corners steps of whole
+    pixels), shown by a window see-through pixel by pixel (winapi.LayeredBitmap); clicks pass
+    through it. It is drawn only when the outline's shape changes: a drag moves the window."""
 
     RING_SLACK = 96                 # px at 100 %: room the window keeps around the line, so a resize
                                     # (the line grows a little every frame) does not resize the window
 
     def __init__(self, app):
         self.app, self.top, self._size, self._frame = app, None, None, None
+        self.layered, self._mask, self._a = False, None, 0.0
+        self._bmp = self._view = None
+        self._at, self._bands = (0, 0, 0, 0), []
+
+    @property
+    def picture(self):
+        """What the window shows: the line in its colour, the rest see-through (RGBA)."""
+        a = Image.new("L", (self._bmp.w, self._bmp.h), 0)
+        a.paste(Image.frombytes("L", self._mask.size, self._mask.tobytes()), self._at[:2])
+        pic = Image.new("RGBA", a.size, ImageColor.getrgb(self.color) + (0,))
+        pic.putalpha(a)
+        return pic
 
     def show(self, boxes, near, alpha=1.0):
         """``alpha``: as see-through as the notes it goes around."""
-        if self.top is None:
+        if self.top is not None:
+            stop_animation(self.top, "show")
+        else:
             t = self.top = tk.Toplevel(self.app.root)
             t.withdraw()
             t.overrideredirect(True)
-            t.configure(bg=TIP_KEY)
-            try:
-                t.attributes("-transparentcolor", TIP_KEY)
+            try:                            # (withdrawn, its frame window is made: styled before it shows)
+                t.update_idletasks()
             except tk.TclError:
                 pass
-            self.cv = tk.Canvas(t, bg=TIP_KEY, bd=0, highlightthickness=0)
-            self.cv.pack(fill="both", expand=True)
+            winapi.make_layered(t)
         self.color = accent_color(near, self.app.theme_colors().bg, "#FFFFFF")
         self._size = self._frame = self._need = None
-        self.move(boxes, now=True)          # (withdrawn: put there now, before it shows)
-        self.top.attributes("-alpha", 0.0)
+        self._a = 0.0
+        self.move(boxes, now=True)          # (withdrawn: drawn and put there now, before it shows)
         self.top.deiconify()
         self.top.attributes("-topmost", True)
         try:                                # mapped now: its frame window (what a frame's batch moves)
@@ -114,7 +232,44 @@ class GroupRing:
         except tk.TclError:
             pass
         winapi.no_shadow(self.top)          # (only the line shows: no shadow round its whole window)
-        fade(self.top, "show", 0.0, alpha, MENU_FADE_MS)
+
+        def step(k):
+            self._a = alpha * k
+            winapi.layered_alpha(self.top, self._a)
+        animate(self.top, "show", MENU_FADE_MS, step, kind="fade")
+
+    def _paint(self, shape, w, h, pos):
+        """Draw the line for ``shape`` and give it to the window (at ``pos`` and size w x h, in the
+        same step, when given). The bitmap is kept while the window keeps its size, and only the
+        bands where a line can be (ring_bands) are written: the last line's cleared, the new one's
+        drawn; the rest of it stays see-through."""
+        if self._bmp is None or (self._bmp.w, self._bmp.h) != (w, h):
+            if self._bmp is not None:
+                self._bmp.close()
+            self._bmp = winapi.LayeredBitmap(w, h)
+            self._view = _drawable(self._bmp)
+            if self._view is not None:
+                self._view.paste((0, 0, 0, 0), (0, 0, w, h))
+            self._bands = []
+        gap, r, lw = (self.app.px(v) for v in GROUP_RING)
+        e = gap + lw
+        at = (max(0, min(s[0] for s in shape) - e), max(0, min(s[1] for s in shape) - e),
+              min(w, max(s[2] for s in shape) + e), min(h, max(s[3] for s in shape) + e))
+        ax, ay = at[0], at[1]
+        mask = ring_mask(at[2] - ax, at[3] - ay, [(a0 - ax, b0 - ay, a1 - ax, b1 - ay)
+                                                  for a0, b0, a1, b1 in shape], gap, r, lw)
+        self._mask, self._at = ring_picture(mask, ImageColor.getrgb(self.color)), at
+        if self._view is not None:                  # (in the bitmap itself)
+            for b in self._bands:
+                self._view.paste((0, 0, 0, 0), b)
+            self._bands = ring_bands(shape, gap, r, lw, w, h)
+            for b in self._bands:
+                self._view.paste(self._mask.crop((b[0] - ax, b[1] - ay, b[2] - ax, b[3] - ay)), b[:2])
+        else:
+            whole = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+            whole.paste(self._mask, at[:2])
+            self._bmp.write(whole.tobytes())
+        self.layered = self._bmp.show(self.top, self._a, pos)
 
     def move(self, boxes, now=False):
         """Around ``boxes``: the window goes in the frame's one batch with the notes it goes around
@@ -142,22 +297,19 @@ class GroupRing:
         x0, y0 = f[0], f[1]
         w, h = f[2] - f[0], f[3] - f[1]
         shape = tuple(sorted(tuple(int(v) for v in (b[0] - x0, b[1] - y0, b[2] - x0, b[3] - y0)) for b in boxes))
-        if shape != self._size:             # the line follows the outline of the boxes, not their bounding box:
-            self._size = shape              # each box grown by the gap and the line, in the line's color,
-            self.cv.delete("all")           # then each grown by the gap only, see-through
-            for a0, b0, a1, b1 in shape:
-                self.cv.create_polygon(_round_rect(a0 - gap - lw, b0 - gap - lw, a1 + gap + lw, b1 + gap + lw, r + lw),
-                                       smooth=True, fill=self.color, outline="")
-            for a0, b0, a1, b1 in shape:
-                self.cv.create_polygon(_round_rect(a0 - gap, b0 - gap, a1 + gap, b1 + gap, r),
-                                       smooth=True, fill=TIP_KEY, outline="")
         geo = f"{w}x{h}+{x0}+{y0}"
-        if geo != getattr(self, "_geo", None):
+        moved = geo != getattr(self, "_geo", None)
+        if now and moved:
+            self.top.geometry(geo)          # (withdrawn: Tk's own idea of it, before it maps)
+        if shape != self._size:             # the line follows the outline of the boxes, not their bounding box
+            self._size = shape              # (ring_mask). A new size of window comes with its picture, in one
+            bmp = self._bmp                 # step: never the old picture in the new box
+            sized = now or bmp is None or (w, h) != (bmp.w, bmp.h)
+            self._paint(shape, w, h, (x0, y0) if sized else None)
+        if moved:
             self._geo = geo
-            if now:
-                self.top.geometry(geo)
-            else:
-                anim.clock_of(self.top).move(self.top, x0, y0, w, h)
+            if not now:                     # (the frame's batch: with the notes; after a new size it is
+                anim.clock_of(self.top).move(self.top, x0, y0, w, h)     # where the picture put it already)
 
     def hide(self):
         if self.top is not None:
