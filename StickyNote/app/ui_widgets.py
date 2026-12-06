@@ -178,7 +178,8 @@ class IconButton(tk.Canvas):
         self.tooltip = Tooltip(self, tip)
         self._hovered = False
         self._focused = False                   # (item 23: Tab reaches it; a ring shows it has the keys)
-        self.configure(takefocus=1)
+        self.enabled = True             # off (set_enabled): dimmed, and nothing it does (v1.2.37: minimize on
+        self.configure(takefocus=1)     # Settings, the user)
         self.bind("<Enter>", lambda e: self._hover_to(True), add="+")
         self.bind("<Leave>", lambda e: self._hover_to(False), add="+")
         self.bind("<ButtonPress-1>", self._press_down, add="+")
@@ -186,7 +187,22 @@ class IconButton(tk.Canvas):
         self.bind("<FocusIn>", lambda e: self._focus_to(True), add="+")
         self.bind("<FocusOut>", lambda e: self._focus_to(False), add="+")
         for key in ("<Return>", "<space>"):
-            self.bind(key, lambda e: (self._command(), "break")[1])
+            self.bind(key, lambda e: (self._command() if self.enabled else None, "break")[1])
+
+    def set_enabled(self, on):
+        """On, or off: its icon dimmed (_ink), no hover or press shade, a click or a key does nothing,
+        and Tab passes it by."""
+        on = bool(on)
+        if on == self.enabled:
+            return
+        self.enabled = on
+        self._pressed = False
+        self.configure(takefocus=1 if on else 0, bg=self._shade())
+        self._draw()
+
+    def _ink(self):
+        """The icon's colour now: its own, or dimmed toward its ground when it is off."""
+        return self._fg if self.enabled else _mix(self, self._fg, self._bg, DISABLED_MIX)
 
     def _focus_to(self, on):
         if on != self._focused:
@@ -212,14 +228,18 @@ class IconButton(tk.Canvas):
             self._draw()
 
     def _shade(self):
-        """Its ground now: pressed (held and under the pointer), hovered, or at rest."""
+        """Its ground now: pressed (held and under the pointer), hovered, or at rest (always, when off)."""
+        if not self.enabled:
+            return self._rest()
         if self._pressed and self._hovered:     # (a step past its hover, toward its ink: from the hover set
             return _mix(self, self._hover, self._fg, PRESS_MIX)     # now, a red bin button's too)
         return self._hover if self._hovered else self._rest()
 
     def _press_down(self, event):
         """Pressed: it shows so at once (painted now, before anything the press starts), then
-        ``prepare`` runs; the release (on it) runs the command as before."""
+        ``prepare`` runs; the release (on it) runs the command as before. Off: nothing."""
+        if not self.enabled:
+            return
         self._pressed = self._hovered = True
         self.configure(bg=self._shade())
         try:
@@ -240,7 +260,7 @@ class IconButton(tk.Canvas):
         self._pressed = False
         self._hovered = inside
         self.configure(bg=self._shade())
-        if inside:
+        if inside and self.enabled:
             self._command()
 
     def pulse(self):
@@ -298,13 +318,13 @@ class IconButton(tk.Canvas):
             self._focus_ring()
             return
         if self.app.icons.available:
-            self.photo = self.app.icons.photo(self.glyph, self._fg, box)
+            self.photo = self.app.icons.photo(self.glyph, self._ink(), box)
             self.create_image(self._x0, self._y0, anchor="nw", image=self.photo)
             self._draw_badge()
             self._focus_ring()
             return
         size = max(6, round(self.box * 0.72))           # no icon font file: plain text glyphs
-        self.create_text(w / 2, h / 2, text=self.glyph, font=(self.app.icon_font, size), fill=self._fg)
+        self.create_text(w / 2, h / 2, text=self.glyph, font=(self.app.icon_font, size), fill=self._ink())
 
     def set_ink(self, color):
         """Draw the icon in ``color`` (a fade steps through colours: see CalendarPopup._draw_head)."""

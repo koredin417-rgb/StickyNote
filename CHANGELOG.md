@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.2.37 — 2026-12-07
 
 ### Improved
 - **A new look for Transparency.** The slider under the memo colour palette, and the one on Settings'
@@ -12,6 +12,12 @@
 - **Choices in Settings fade.** In rows such as Animations (전체 / 줄임 / 끔), a choice under the
   mouse glows in slowly and fades back when the mouse leaves; a click fades the new choice in while
   the one before fades out, both at once. With Animations off they change at once.
+
+### Fixed
+- **Settings keeps its size when you minimize it.** Settings shows in a window bigger than a small
+  note; after minimizing and opening it again, it came back at the note's size. Now the minimize
+  button is off on Settings (dimmed, and a click does nothing). Minimized another way (the taskbar
+  button, Win+M), it fades out and comes back at Settings' size the whole way.
 
 ## 1.2.36 — 2026-12-06
 
