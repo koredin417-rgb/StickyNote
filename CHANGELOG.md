@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.34 — 2026-12-06
+
+### Improved
+- **About a third less memory.** For the side rail's slide, each note kept a picture of its text at 19
+  widths, about 7 MB a note, though most of them were the same picture (a short memo looks the same at
+  all of them). It now keeps only the widths where a word moves to another line. With five notes the
+  app starts at 51 MB instead of 79 MB. The slide looks the same.
+
 ## 1.2.33 — 2026-12-06
 
 ### Improved

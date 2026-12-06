@@ -96,6 +96,12 @@ Timed without the profiler (`tools/slow_calls.py --wait 6`, and marks in the cod
   click meanwhile would wait for: a worse trade than the 40 ms it saves once per Settings visit.
 - Verdict: nothing safe to take off; left as it is.
 
+## B, done (v1.2.34)
+Of the 19 widths' pictures only those where the text's picture changes are kept, and the last width's
+(1 of 19 for a short memo, 4-5 for long text). memory_bench, private bytes with 5 notes: 79.0 → 51.5 MB at
+start, 90.3 → 61.1 MB after three cycles. The ~1 MB a cycle that remains is outside Tk's pictures and
+Python's objects (both flat).
+
 ## Suggested order
 1. C (small, clear, no look change), with tests for each.
 2. A (the lag you feel most).

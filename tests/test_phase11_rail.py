@@ -645,7 +645,7 @@ class Review2Test(Case):
         best = min(runs, key=max)
         self.assertLess(max(best) * 1000, 30, [[round(x * 1000, 1) for x in r] for r in runs])
         key, pics = self.rail._wrap_pics
-        self.assertGreater(len(pics), 5)                    # (a picture every few px, as before)
+        self.assertGreaterEqual(len(pics), 2)               # (where the text changes, and the last width: v1.2.34)
 
     def test_warming_stays_inside_the_note(self):
         """v1.2.26 (the user's recording, 8-10 s: a long faint band under the note, twice, ~0.25 s): the
@@ -678,10 +678,44 @@ class Review2Test(Case):
             self.assertTrue(box[0] <= r[0] and box[1] <= r[1] and r[2] <= box[2] and r[3] <= box[3], (r, box))
         key, pics = self.rail._wrap_pics
         h = nw.body.winfo_height()
-        self.assertGreater(len(pics), 5)
+        self.assertGreaterEqual(len(pics), 2)               # (where the text changes, and the last width: v1.2.34)
         for width, pic in pics:                             # (each the text at its width, the body's height)
             self.assertEqual(pic.size, (width, h))
         self.assertEqual(pics[-1][0], self.rail._wrap_target()[1])
+
+    def kept_pictures(self, text):
+        nw = self.nw
+        nw.body.delete("1.0", "end")
+        nw.body.insert("1.0", text)
+        self.settle()
+        self.rail._wrap_pics = None
+        self.rail._warm_wrap()
+        end = time.perf_counter() + 6
+        while time.perf_counter() < end and getattr(self.rail, "_wrap_pics", None) is None:
+            self.app.root.dooneevent(2)
+        self.assertIsNotNone(self.rail._wrap_pics)
+        return self.rail._wrap_pics[1]
+
+    def test_only_the_widths_where_the_text_changes_are_kept(self):
+        """v1.2.34 (the whole-program analysis, part B): the text's picture at 19 widths was kept for the
+        next slide, 7 MB a note, though a short memo looks the same at all of them; the slide uses only
+        those where a word moves to another line. Only those are kept (and the last width's)."""
+        from PIL import Image, ImageChops
+        pics = self.kept_pictures("장보기: 우유, 달걀, 빵")
+        self.assertLessEqual(len(pics), 2, [w for w, _p in pics])      # (the first width and the last)
+        self.assertEqual(pics[-1][0], self.rail._wrap_target()[1])
+        pics = self.kept_pictures(chr(10).join("line %d: " % i + "word " * 12 for i in range(40)))
+        self.assertGreaterEqual(len(pics), 2)
+        self.assertLess(len(pics), 19)
+        W, H = max(p.width for _w, p in pics), pics[0][1].height
+        bg = tuple(c // 257 for c in self.nw.win.winfo_rgb(self.nw.body.cget("bg")))
+        frames = []
+        for _w, p in pics:
+            f = Image.new("RGB", (W, H), bg)
+            f.paste(p, (0, 0))
+            frames.append(f)
+        for a, b in zip(frames[:-2], frames[1:-1]):         # (each kept one differs from the one before; the
+            self.assertIsNotNone(ImageChops.difference(a, b).getbbox())     # last may be the same, its width the end)
 
     def test_a_wrong_text_picture_is_never_blended(self):
         """v1.2.13 (the user's screenshot: a second rail beside the first): a picture made ahead that is
