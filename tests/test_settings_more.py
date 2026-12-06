@@ -7,7 +7,7 @@ from pathlib import Path
 
 from _support import close_app, make_app, pump
 from texts import tr
-from ui_common import CheckBox, PopupMenu, Slider
+from ui_common import PopupMenu, Slider, ToggleRow
 
 
 class Case(unittest.TestCase):
@@ -79,19 +79,15 @@ class TransparencyTest(Case):
         inside = menu.top.winfo_rootx() + menu.top.winfo_width()
         self.assertLessEqual(menu.alpha_check.winfo_rootx() + menu.alpha_check.winfo_reqwidth(), inside)
 
-    def test_look_c_ticks_and_a_smooth_pill(self):
-        """The user's pick (v1.2.19, look C): five dots under the track (0 25 50 75 90), those up to the
-        value filled; the number in a pill drawn as a smooth picture, following the knob."""
+    def test_the_number_follows_the_knob(self):
+        """(The pill and the five dots went with C1, 2026-12-07: test_glass_slider.) The number says the
+        value as the knob moves."""
         self.nw.set_transparency(30)
         menu = self.palette()
-        self.assertEqual(menu.alpha_slider.ticks, (0, 25, 50, 75, 90))
-        self.assertEqual(menu.alpha_slider.ticks_on(), [0, 25])
-        pill = str(menu.alpha_value.cget("image"))
-        self.assertTrue(pill)                               # (a picture: no square Tk box)
+        self.assertEqual(menu.alpha_value.cget("text"), "30%")
         self.slide(menu.alpha_slider, 0.9)
-        self.assertEqual(menu.alpha_slider.ticks_on(), [0, 25, 50, 75])
-        self.assertNotEqual(str(menu.alpha_value.cget("image")), pill)
-        self.assertIn(str(self.nw.pad.transparency), menu.alpha_value.cget("text"))
+        self.assertEqual(menu.alpha_value.cget("text"), f"{self.nw.pad.transparency}%")
+        self.assertGreater(self.nw.pad.transparency, 75)
 
     def test_sliding_sets_every_note_when_checked_and_the_menu_stays(self):
         other = self.other()
@@ -187,7 +183,7 @@ class TransparencyTest(Case):
         sv.open("set_transparency", animated=False)
         self.settle(0.1)
         page = sv.pages["set_transparency"]
-        self.assertFalse([w for w in _all(page) if isinstance(w, CheckBox)])
+        self.assertFalse([w for w in _all(page) if isinstance(w, ToggleRow)])
         self.app.set_transparency_all(False, self.nw)
         self.slide(sv.alpha, 0.5)
         self.assertGreater(other.pad.transparency, 30)

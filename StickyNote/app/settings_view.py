@@ -84,24 +84,6 @@ SETTING_COLORS = {"set_color": "memo", "set_default_color": "default", "set_them
 SETTING_SLIDE_MS = anim.LONG     # a setting's page slides in over the list
 
 
-class Switch(tk.Label):
-    """An on/off switch (Settings C: auto layout). A click calls ``command(not on)``; ``set`` shows a
-    state (the picture comes from switch_photo's cache)."""
-
-    def __init__(self, master, app, command):
-        super().__init__(master, bd=0, cursor="hand2")
-        self.app, self.command, self.on = app, command, False
-        self.bind("<ButtonRelease-1>", lambda e: self.command(not self.on))
-
-    def set(self, on, ink, pale, bg):
-        """On: an ``ink`` track with a ``pale`` knob. Off: a ``pale`` track ringed in ``ink`` with an
-        ``ink`` knob (an off switch never reads as on: Windows' own look)."""
-        self.on = bool(on)
-        photo = (switch_photo(self.app, True, ink, pale) if self.on
-                 else switch_photo(self.app, False, pale, ink, outline=ink))
-        self.configure(bg=bg, image=photo)
-
-
 class SettingsView(SettingsPages):
     def __init__(self, nw: NoteWindow):
         self.nw, self.app = nw, nw.app
@@ -224,13 +206,22 @@ class SettingsView(SettingsPages):
         return track, chip, _mix(self.frame, track, c.fg, 0.22)
 
     def _paint_choices(self, buttons, now, track):
+        """The one in use raised (2026-12-07, the user: it fades in, the one before fades out; under the
+        mouse a chip glows in slowly). New colours (a note's colour changed): at once."""
         c = self.nw.colors
-        track, chip, edge = self._choice_colors(c, track)
+        track, chip, edge = scheme = self._choice_colors(c, track)
         for value, b in buttons.items():
             chosen = value == now
             b._bg = chip if chosen else track
-            b.configure(bg=b._bg, font=ui_font(9, chosen), highlightthickness=self.app.px(1),
-                        highlightbackground=edge if chosen else track, highlightcolor=edge if chosen else track)
+            b.glows = True
+            b.configure(font=ui_font(9, chosen), highlightthickness=self.app.px(1))
+            fill, ring = (b._hover if b._hovering else b._bg), (edge if chosen else track)
+            if getattr(b, "_scheme", None) != scheme or b._goal is None:     # (set outright since: at once)
+                b._scheme = scheme
+                b.configure(bg=fill, highlightbackground=ring, highlightcolor=ring)
+                b._goal = (fill, ring)
+            else:
+                b.fade_to(fill, ring)
 
     def _value_text(self, key) -> str:
         n, p, prefs = self.nw.note, self.nw.pad, self.app.prefs

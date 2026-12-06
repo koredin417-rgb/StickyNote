@@ -60,6 +60,7 @@ SECTION_ICON_BOX = 12            # ▾ / ▸ and the sort icon beside the list's
 CHIP_PAD = 3                     # a button that is on: its icon on a rounded chip this much bigger a side
 PRESS_MIX = 0.10                 # a button held down: its hover this far toward its ink (v1.2.27: it showed
                                  # nothing until the release)
+DISABLED_MIX = 0.6               # a button that is off: its icon this far toward its ground (v1.2.37)
 FORMAT_CONFIRM_MS = anim.BASE    # phase 10 I: a button's chip grows in (or out) once; the text's tint
                                  # fades over twice this
 BIN_ICON_BOX = 18                # the bin's icon under the memo list (px at 100 %)

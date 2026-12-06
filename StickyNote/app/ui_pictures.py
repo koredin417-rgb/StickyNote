@@ -288,10 +288,11 @@ def dot_photo(app, fill, ring, size, ring_w=1, check=None):
     return img
 
 
-@_kept
+@_kept(trim=True)
 def switch_photo(app, on, track, knob, w=28, h=16, outline=None):
     """An on/off switch (Settings C): a round-ended ``track`` with a round ``knob`` at its right end
-    (on) or left (off), ``w`` x ``h`` px at 100 %. Smooth, and cached like the icons."""
+    (on) or left (off), ``w`` x ``h`` px at 100 %. ``on`` may be a fraction: the knob that far across
+    (a switch sliding over, Switch). Smooth, and cached like the icons."""
     W, H = app.px(w), app.px(h)
     s = 8
     shape = Image.new("L", (W * s, H * s), 0)
@@ -307,12 +308,67 @@ def switch_photo(app, on, track, knob, w=28, h=16, outline=None):
         fill.putalpha(inner.reduce(s))
         img = Image.alpha_composite(img, fill)
     r, m = (H * s) // 2 - app.px(2) * s, app.px(2) * s
-    cx = W * s - m - r if on else m + r
+    cx = (m + r) + float(on) * (W * s - 2 * (m + r))
     dot = Image.new("L", (W * s, H * s), 0)
     ImageDraw.Draw(dot).ellipse((cx - r, H * s // 2 - r, cx + r, H * s // 2 + r), fill=255)
     top = Image.new("RGBA", (W, H), ImageColor.getrgb(knob)[:3] + (0,))
     top.putalpha(dot.reduce(s))
     return Image.alpha_composite(img, top)
+
+
+def glass_track_image(app, w, h, paper, light, dark, edge, x0, x1):
+    """The transparency slider's track (2026-12-07, the user's pick C1): ``w`` x ``h`` px, round-ended,
+    the note's ``paper`` laid over a checkerboard (``light``/``dark``) solid at ``x0`` (0 %) and fading
+    to a tenth of itself at ``x1`` (90 %): glass. Ringed thinly in ``edge``. Smooth (drawn 8x)."""
+    from PIL import ImageChops
+    s, cell = 8, max(1, app.px(2))
+    board = Image.new("RGB", (w, h), ImageColor.getrgb(light))
+    d = ImageDraw.Draw(board)
+    for y in range(0, h, cell):
+        for x in range(0, w, cell):
+            if (x // cell + y // cell) % 2:
+                d.rectangle((x, y, x + cell - 1, y + cell - 1), fill=ImageColor.getrgb(dark))
+    span = max(1, x1 - x0)
+    ramp = Image.new("L", (w, 1))
+    ramp.putdata([round(255 * (1 - 0.9 * min(1.0, max(0.0, (x + 0.5 - x0) / span)))) for x in range(w)])
+    glass = Image.composite(Image.new("RGB", (w, h), ImageColor.getrgb(paper)), board, ramp.resize((w, h)))
+    shape = Image.new("L", (w * s, h * s), 0)
+    ImageDraw.Draw(shape).rounded_rectangle((0, 0, w * s - 1, h * s - 1), radius=h * s // 2, fill=255)
+    e = max(2, round(0.75 * s * app.scale))
+    inner = Image.new("L", (w * s, h * s), 0)
+    ImageDraw.Draw(inner).rounded_rectangle((e, e, w * s - 1 - e, h * s - 1 - e), radius=max(1, h * s // 2 - e),
+                                            fill=255)
+    ring = ImageChops.subtract(shape, inner).reduce(s)
+    img = Image.composite(Image.new("RGB", (w, h), ImageColor.getrgb(edge)), glass, ring).convert("RGBA")
+    img.putalpha(shape.reduce(s))
+    return img
+
+
+glass_track_photo = _kept(glass_track_image, trim=True)
+
+
+def ring_knob_image(app, ring):
+    """The transparency slider's knob (C1): a white disc ringed in ``ring``, a soft shadow under it.
+    Smooth (drawn 8x, the shadow blurred), its centre at the picture's centre."""
+    from PIL import ImageFilter
+    s, size = 8, app.px(18)
+    big, c = size * s, size * s / 2
+    r, lw, dy = app.px(13) * s / 2, max(1, round(1.4 * s * app.scale)), 0.8 * s * app.scale
+    blur = Image.new("L", (big, big), 0)
+    ImageDraw.Draw(blur).ellipse((c - r, c - r + dy, c + r, c + r + dy), fill=255)
+    blur = blur.filter(ImageFilter.GaussianBlur(s * app.scale)).reduce(s).point(lambda a: a * 50 // 255)
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    img.putalpha(blur)
+    for rad, color in ((r, ImageColor.getrgb(ring)), (r - lw, (255, 255, 255))):
+        disc = Image.new("L", (big, big), 0)
+        ImageDraw.Draw(disc).ellipse((c - rad, c - rad, c + rad, c + rad), fill=255)
+        top = Image.new("RGBA", (size, size), color[:3] + (0,))
+        top.putalpha(disc.reduce(s))
+        img = Image.alpha_composite(img, top)
+    return img
+
+
+ring_knob_photo = _kept(ring_knob_image)
 
 
 @_kept

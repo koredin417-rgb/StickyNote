@@ -267,45 +267,48 @@ class PopupMenu:
         self._swatch = ([c.upper() for c in colors], str(current).upper(), command)
         return self
 
-    def alpha(self, value, all_on, on_move, on_all) -> PopupMenu:
+    def alpha(self, value, all_on, on_move, on_all, paper=None) -> PopupMenu:
         """Under the swatches (v1.2.19, the user's place for it): the transparency slider at ``value``
-        and "Apply to all notes" (``all_on``). A move calls ``on_move(percent)``, a click on the box
-        ``on_all(on)``; neither closes the menu."""
-        self._alpha = (value, all_on, on_move, on_all)
+        and "Apply to all notes" (``all_on``). A move calls ``on_move(percent)``, a click on the switch
+        ``on_all(on)``; neither closes the menu. ``paper``: the note's own colour, its glass tint (the
+        menu is in the theme's)."""
+        self._alpha = (value, all_on, on_move, on_all, paper)
         return self
 
     def _alpha_row(self, body, c):
         px = self.app.px
-        value, all_on, on_move, on_all = self._alpha
+        value, all_on, on_move, on_all, paper = self._alpha
         tk.Frame(body, bg=c.border, height=1).pack(fill="x", padx=px(8), pady=(0, px(4)))
         box = tk.Frame(body, bg=c.bg, bd=0)
         box.pack(fill="x", padx=px(10), pady=(0, px(4)))
         head = tk.Frame(box, bg=c.bg, bd=0)
         head.pack(fill="x")
         tk.Label(head, text=tr("set_transparency"), bg=c.bg, fg=c.fg, font=(UI_FONT, 9), bd=0).pack(side="left")
-        shown = self.alpha_value = tk.Label(head, bg=c.bg, bd=0)     # (look C, the user's pick: a pill)
+        shown = self.alpha_value = tk.Label(head, bg=c.bg, bd=0, font=(UI_FONT, 9),    # (C1, 2026-12-07: quiet
+                                            fg=_mix(head, c.muted, c.fg, 0.45))        # text, no pill)
         shown.pack(side="right")
 
-        def number(v):
-            shown.configure(text=f"{v}%", image=pill_photo(self.app, f"{v}%", c.fg, c.select, px(11)))
-
         def moved(v):
-            number(v)
+            shown.configure(text=f"{v}%")
             on_move(v)
-        number(value)
-        slider = self.alpha_slider = Slider(box, self.app, 0, 90, moved, ticks=(0, 25, 50, 75, 90))
+        shown.configure(text=f"{value}%")
+        slider = self.alpha_slider = Slider(box, self.app, 0, 90, moved)
         slider.configure(width=px(100))     # (the menu as wide as its colours; a Canvas asks 378 px)
-        slider.recolor(c)
+        slider.recolor(c, paper)
         slider.set(value)
         slider.pack(fill="x", pady=(px(2), 0))
         ink = readable(box, c.fg, c.bg, TEXT_CONTRAST)
+        off = readable(box, c.muted, c.bg, MARK_CONTRAST)
+
+        def paint(on):                      # (as Settings' switches: on an ink track, off a ring)
+            check.set(on, ink if on else off, c.bg, c.bg, ink)
 
         def toggled(on):
             on_all(on)
-            check.set(on, ink, c.bg)
-        check = self.alpha_check = CheckBox(box, self.app, tr("alpha_all"), toggled)
-        check.set(all_on, ink, c.bg)
-        check.pack(anchor="w", pady=(px(4), 0))
+            paint(on)
+        check = self.alpha_check = ToggleRow(box, self.app, tr("alpha_all"), toggled)
+        paint(all_on)
+        check.pack(anchor="w", pady=(px(6), 0))
         if self.items:
             tk.Frame(body, bg=c.border, height=1).pack(fill="x", padx=px(8), pady=px(3))
 

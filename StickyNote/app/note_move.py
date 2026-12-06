@@ -186,7 +186,7 @@ class MoveMixin:
         d = self.btn_color
         menu = PopupMenu(self.app, self.frame).swatches(self._swatch_colors(), self.note.color, self.set_color)
         menu.alpha(self.pad.transparency, self.app.prefs.transparency_all, self.set_transparency,   # (v1.2.19:
-                   lambda on: self.app.set_transparency_all(on, self))                             # under them)
+                   lambda on: self.app.set_transparency_all(on, self), paper=self.colors.bg)       # under them)
         menu.popup(d.winfo_rootx(), d.winfo_rooty() + d.winfo_height())
         return menu
 

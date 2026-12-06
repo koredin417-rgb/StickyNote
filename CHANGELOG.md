@@ -1,5 +1,24 @@
 # Changelog
 
+## 1.2.37 — 2026-12-07
+
+### Improved
+- **A new look for Transparency.** The slider under the memo colour palette, and the one on Settings'
+  Transparency page, is a thin track tinted like glass: the note's own colour solid at 0 %, fading
+  into a checkerboard at 90 %, with a white knob. The number is quiet text (no pill), the tick dots
+  are gone, and "Apply to all notes" is an on/off switch, like those in Settings.
+- **Switches slide.** Every on/off switch moves its knob across in 180 ms, its colours going over
+  with it; clicked again half way, it turns back from where it is. With Animations off it jumps.
+- **Choices in Settings fade.** In rows such as Animations (전체 / 줄임 / 끔), a choice under the
+  mouse glows in slowly and fades back when the mouse leaves; a click fades the new choice in while
+  the one before fades out, both at once. With Animations off they change at once.
+
+### Fixed
+- **Settings keeps its size when you minimize it.** Settings shows in a window bigger than a small
+  note; after minimizing and opening it again, it came back at the note's size. Now the minimize
+  button is off on Settings (dimmed, and a click does nothing). Minimized another way (the taskbar
+  button, Win+M), it fades out and comes back at Settings' size the whole way.
+
 ## 1.2.36 — 2026-12-06
 
 ### Improved
