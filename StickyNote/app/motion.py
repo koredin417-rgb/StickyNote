@@ -541,7 +541,10 @@ class Outlines:
         self.cv.pack(fill="both", expand=True)
 
     def show(self, boxes) -> None:
-        self.boxes = [tuple(int(v) for v in b) for b in boxes]
+        boxes = [tuple(int(v) for v in b) for b in boxes]
+        if boxes and boxes == self.boxes and self._through and self.top.state() == "normal":
+            return                              # (unchanged and shown: every frame of a live resize, v1.2.32)
+        self.boxes = boxes
         if not self.boxes:
             self.hide()
             return

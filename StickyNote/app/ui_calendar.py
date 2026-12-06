@@ -498,14 +498,20 @@ class CalendarPopup(CalendarDrawMixin, CalendarDockMixin, CalendarMorphMixin, Ca
     def _move_to(self, event):
         if self._move == "note":
             self.nw._drag_move(event)
-        elif self._move:
+        elif self._move:                    # noted, and applied once at the next frame (as a note's
+            self._move_pointer = (event.x_root, event.y_root, event.state)       # drag: v1.2.32)
+            self.app.clock.request(self._apply_move)
+
+    def _apply_move(self):
+        if self._move and self._move != "note" and getattr(self, "_move_pointer", None) is not None:
+            px_, py_, state = self._move_pointer
             dx, dy = self._move
-            x, y = event.x_root - dx, event.y_root - dy
+            x, y = px_ - dx, py_ - dy
             if self.target_box is not None:
                 app, group = self.app, self._move_group
                 b = self.target_box
                 self._snap_id = None
-                if not event.state & 0x20000:       # Alt held: move freely
+                if not state & 0x20000:             # Alt held: move freely
                     parts = [(x, y, x + b[2] - b[0], y + b[3] - b[1])] + \
                         [(x + ox, y + oy, x + ox + w.pad.width, y + oy + geom.shown_h(w.pad)) for w, ox, oy in group]
                     shape = geom.union(parts)
@@ -533,7 +539,11 @@ class CalendarPopup(CalendarDrawMixin, CalendarDockMixin, CalendarMorphMixin, Ca
             self._move = None
             self.nw._drag_end()
         elif self._move:
-            self._move = None
+            clock = self.app.clock
+            if clock.take(self._apply_move):        # let go before the next frame: the last place now
+                self._apply_move()
+            clock.flush_moves()
+            self._move, self._move_pointer = None, None
             app = self.app
             app.moving = False
             places = {w: xy for w, xy in getattr(self, "_move_places", {}).items() if w.win.winfo_exists()}

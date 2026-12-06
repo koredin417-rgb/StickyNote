@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.32 — 2026-12-06
+
+### Improved
+- **Less work behind the scenes over a long session.** Each time Settings was opened again a minute or
+  more after you left it, its scrollbars left two more handlers on the note that ran on every mouse
+  move over it. They now go when Settings is freed.
+- **The "Update now?" card leaves nothing behind when it closes.** It kept following its note's moves
+  and kept checking that it was on top after it had gone.
+- **Dragging a calendar on its own is smoother.** It and the notes linked to it now move once a screen
+  frame, as notes do, not at every mouse event.
+- **Resizing redraws less.** The dashed outlines showing where things will go are no longer drawn
+  again on frames where they have not changed.
+- **Long memo titles in the big calendar fit faster.** Cutting a title to its day's width now takes a
+  few measurements instead of one for every character.
+
 ## 1.2.31 — 2026-12-06
 
 ### Fixed

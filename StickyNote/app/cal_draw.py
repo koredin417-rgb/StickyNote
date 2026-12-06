@@ -642,9 +642,16 @@ class CalendarDrawMixin:
     def _split_line(text, width, measure):
         """(the first line of ``text`` that fits ``width``, the rest): at a space when there is one."""
         text = " ".join(str(text).split())
-        cut = len(text)
-        while cut > 1 and measure(text[:cut]) > width:
-            cut -= 1
+        cut = len(text)                     # the longest start that fits (at least 1), found by halves
+        if cut > 1 and measure(text) > width:   # (was one character at a time, on every draw: v1.2.32)
+            lo, hi = 1, cut - 1
+            while lo < hi:
+                mid = (lo + hi + 1) // 2
+                if measure(text[:mid]) <= width:
+                    lo = mid
+                else:
+                    hi = mid - 1
+            cut = lo
         space = text.rfind(" ", 0, cut + 1)
         if 0 < space and cut < len(text):
             cut = space
@@ -667,9 +674,14 @@ class CalendarDrawMixin:
         """``text`` cut short with "…" so it fits ``width`` pixels."""
         if measure(text) <= width:
             return text
-        while text and measure(text + "…") > width:
-            text = text[:-1]
-        return text + "…"
+        lo, hi = 0, len(text) - 1           # the longest start that fits with "…" after it, by halves
+        while lo < hi:                      # (was one character at a time: v1.2.32)
+            mid = (lo + hi + 1) // 2
+            if measure(text[:mid] + "…") <= width:
+                lo = mid
+            else:
+                hi = mid - 1
+        return text[:lo] + "…"
 
 
 # every name (underscored ones too) goes on to the next part: see app.py

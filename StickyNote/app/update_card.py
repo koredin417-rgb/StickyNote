@@ -58,7 +58,7 @@ class UpdateCard:
                 body.pack_configure(padx=0, pady=0)
         except tk.TclError:
             pass
-        nw.win.bind("<Configure>", lambda e: e.widget is nw.win and self._follow(), add="+")
+        self._follow_id = nw.win.bind("<Configure>", lambda e: e.widget is nw.win and self._follow(), add="+")
         self._on_top_job = top.after(KEEP_ON_TOP_MS, self._keep_on_top)
                                         # (the note moved: it comes along; its widgets' own Configure reach
                                         # this binding too, and each laid out the card again: v1.2.26)
@@ -159,5 +159,10 @@ class UpdateCard:
             self.app.updater.listeners.remove(self._sync)
         except ValueError:
             pass
-        if top is not None:
+        if top is not None:                 # (v1.2.32: its note's <Configure> handler and the on-top
+            try:                            # check went on after it closed)
+                top.after_cancel(self._on_top_job)
+                self.nw.win.unbind("<Configure>", self._follow_id)
+            except (tk.TclError, AttributeError):
+                pass
             menu_out(top)
