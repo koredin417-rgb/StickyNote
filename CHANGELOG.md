@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.35 — 2026-12-06
+
+### Fixed
+- **The error log no longer grows without end.** `error.log` was never trimmed, and the app read all of
+  it at every start. An error that repeats can write a lot, so a log over 1 MB is now cut to its newest
+  256 KB when the app starts, and only that part is read to find the newest errors for a report.
+
 ## 1.2.34 — 2026-12-06
 
 ### Improved
