@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.36 — 2026-12-06
+
+### Improved
+- **The line around notes moving together has smooth corners.** When notes move or resize as a group,
+  the line around them was Tk's own curve in a window with a see-through key colour, so its round
+  corners were steps of whole pixels. It is now a picture with soft edge pixels, in a window that is
+  see-through pixel by pixel, and clicks still pass through it. It costs no more than before: a drag
+  only moves it, and a resize writes only the narrow bands where the line can be (a group resize with
+  16 notes takes about 18 ms a frame, it was about 19).
+
 ## 1.2.35 — 2026-12-06
 
 ### Fixed

@@ -229,7 +229,7 @@ class QuietGestureTest(InteractTest):
         boxes = [(100, 100, 420, 420), (430, 100, 750, 420)]
         ring.show(boxes, self.nw.win)
         pump(self.app, timeout=0.1)
-        with patched(ring.cv, "delete", Spy(wraps=ring.cv.delete)) as spy:
+        with patched(ring, "_paint", Spy(wraps=ring._paint)) as spy:        # (drawn again: v1.2.36's picture)
             for k in range(1, 11):              # the same outline, moved 7 px a frame
                 ring.move([(a + 7 * k, b + 3 * k, c + 7 * k, d + 3 * k) for a, b, c, d in boxes])
                 pump(self.app, timeout=0.01)

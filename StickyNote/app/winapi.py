@@ -490,6 +490,131 @@ def set_click_through(win, on: bool) -> None:
         user32.SetWindowLongW(hwnd, GWL_EXSTYLE, wanted)
 
 
+# ---- a window shown from a picture with see-through pixels (v1.2.36, the group ring) ---------------
+# A -transparentcolor window has only whole pixels, in or out: a soft (anti-aliased) edge pixel would
+# show a fringe of the key colour. UpdateLayeredWindow takes a picture with an alpha byte per pixel.
+# It does not work on a window Tk layered (-alpha, -transparentcolor: SetLayeredWindowAttributes)
+# until the layered bit is cleared and set again; such a window then must not be given -alpha again.
+_ulw = None
+
+
+def _ulw_api():
+    global _ulw
+    if _ulw is None:
+        from ctypes import wintypes
+        H = wintypes.HANDLE
+
+        class BLEND(ctypes.Structure):
+            _fields_ = [("op", ctypes.c_ubyte), ("flags", ctypes.c_ubyte), ("alpha", ctypes.c_ubyte),
+                        ("format", ctypes.c_ubyte)]
+
+        class SIZE(ctypes.Structure):
+            _fields_ = [("cx", ctypes.c_long), ("cy", ctypes.c_long)]
+        g, u = ctypes.WinDLL("gdi32"), ctypes.WinDLL("user32")
+        P = ctypes.POINTER
+        u.UpdateLayeredWindow.argtypes = (wintypes.HWND, H, P(wintypes.POINT), P(SIZE), H, P(wintypes.POINT),
+                                          wintypes.DWORD, P(BLEND), wintypes.DWORD)
+        u.UpdateLayeredWindow.restype = wintypes.BOOL
+        u.SetWindowPos.argtypes = (wintypes.HWND, wintypes.HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                   ctypes.c_int, wintypes.UINT)
+        g.CreateCompatibleDC.restype, g.CreateCompatibleDC.argtypes = H, (H,)
+        g.CreateDIBSection.restype = H
+        g.CreateDIBSection.argtypes = (H, ctypes.c_void_p, wintypes.UINT, P(ctypes.c_void_p), H, wintypes.DWORD)
+        g.SelectObject.restype, g.SelectObject.argtypes = H, (H, H)
+        g.DeleteObject.argtypes = (H,)
+        g.DeleteDC.argtypes = (H,)
+        _ulw = (g, u, BLEND, SIZE)
+    return _ulw
+
+
+def make_layered(win, click_through: bool = True) -> bool:
+    """Make ``win`` (mapped once, or withdrawn after) a window that a LayeredBitmap draws, and
+    clicks pass through it (``click_through``). Its later Tk ``-alpha`` must not be set."""
+    hwnd = hwnd_of(win) if IS_WINDOWS else 0
+    if not hwnd:
+        return False
+    ex = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+    if ex & WS_EX_LAYERED:                          # (layered by Tk: ULW refuses it till set again)
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex & ~WS_EX_LAYERED)
+    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex | WS_EX_LAYERED | (WS_EX_TRANSPARENT if click_through else 0))
+    return True
+
+
+class LayeredBitmap:
+    """A w x h 32-bit picture in Windows' memory (a DIB section), kept while its window keeps its
+    size: ``bits`` is that memory (top row first; B, G, R, A, premultiplied), to draw straight into
+    (no copy each frame); show() gives it to a window made by make_layered(). ``bits`` is None
+    where it could not be made."""
+
+    def __init__(self, w: int, h: int):
+        self.w, self.h, self.bits, self._mdc, self._dib, self._old = w, h, None, None, None, None
+        if not IS_WINDOWS or w <= 0 or h <= 0:
+            return
+        g, _u, _BLEND, _SIZE = _ulw_api()
+        _g, _u2, BIH = _snapshot_api()
+        bih = BIH(biSize=ctypes.sizeof(BIH), biWidth=w, biHeight=-h, biPlanes=1, biBitCount=32)
+        at = ctypes.c_void_p()
+        mdc = g.CreateCompatibleDC(None)
+        if not mdc:
+            return
+        dib = g.CreateDIBSection(mdc, ctypes.byref(bih), 0, ctypes.byref(at), None, 0)
+        if not dib or not at.value:
+            g.DeleteDC(mdc)
+            return
+        self._mdc, self._dib, self._old = mdc, dib, g.SelectObject(mdc, dib)
+        self.bits = (ctypes.c_ubyte * (w * h * 4)).from_address(at.value)
+
+    def write(self, data: bytes) -> None:
+        """Copy a whole picture's bytes in (where it was not drawn in place)."""
+        if self.bits is not None:
+            ctypes.memmove(self.bits, data, min(len(data), self.w * self.h * 4))
+
+    def show(self, win, alpha: float = 1.0, pos=None) -> bool:
+        """``win`` shows this picture, its size w x h and at ``pos`` (x, y on the screen) if given,
+        in one step (never the old picture in the new box); ``alpha`` fades the whole of it."""
+        hwnd = hwnd_of(win) if IS_WINDOWS else 0
+        if not hwnd or self.bits is None:
+            return False
+        from ctypes import wintypes
+        g, u, BLEND, SIZE = _ulw_api()
+        _g, _u, _BIH = _snapshot_api()
+        blend = BLEND(0, 0, max(0, min(255, round(alpha * 255))), 1)       # AC_SRC_OVER, AC_SRC_ALPHA
+        dst = ctypes.byref(wintypes.POINT(int(pos[0]), int(pos[1]))) if pos is not None else None
+        r = wintypes.RECT()
+        _u.GetWindowRect(hwnd, ctypes.byref(r))
+        ok = bool(u.UpdateLayeredWindow(hwnd, None, dst, ctypes.byref(SIZE(self.w, self.h)), self._mdc,
+                                        ctypes.byref(wintypes.POINT(0, 0)), 0, ctypes.byref(blend), 2))
+        if ok and (r.right - r.left, r.bottom - r.top) != (self.w, self.h):    # (ULW_ALPHA) Tk follows a
+            u.SetWindowPos(hwnd, None, 0, 0, 0, 0, _SWP_NOSIZE | 0x0002 | _SWP_NOZORDER   # move, not a new
+                           | _SWP_NOACTIVATE | 0x0020)                     # size: told now (NOMOVE, FRAMECHANGED)
+        return ok
+
+    def close(self) -> None:
+        if self._mdc:
+            g, _u, _BLEND, _SIZE = _ulw_api()
+            if self._old:
+                g.SelectObject(self._mdc, self._old)
+            g.DeleteObject(self._dib)
+            g.DeleteDC(self._mdc)
+        self.bits = self._mdc = self._dib = self._old = None
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
+def layered_alpha(win, alpha: float) -> bool:
+    """Fade a window a LayeredBitmap was shown in, its picture kept (nothing drawn again)."""
+    hwnd = hwnd_of(win) if IS_WINDOWS else 0
+    if not hwnd:
+        return False
+    g, u, BLEND, SIZE = _ulw_api()
+    blend = BLEND(0, 0, max(0, min(255, round(alpha * 255))), 1)
+    return bool(u.UpdateLayeredWindow(hwnd, None, None, None, None, None, 0, ctypes.byref(blend), 2))
+
+
 def disable_transitions(win) -> None:
     """Turn off Windows' own minimize/restore animation for ``win`` (the app animates itself).
     Ignored when DWM is unavailable."""
