@@ -84,24 +84,6 @@ SETTING_COLORS = {"set_color": "memo", "set_default_color": "default", "set_them
 SETTING_SLIDE_MS = anim.LONG     # a setting's page slides in over the list
 
 
-class Switch(tk.Label):
-    """An on/off switch (Settings C: auto layout). A click calls ``command(not on)``; ``set`` shows a
-    state (the picture comes from switch_photo's cache)."""
-
-    def __init__(self, master, app, command):
-        super().__init__(master, bd=0, cursor="hand2")
-        self.app, self.command, self.on = app, command, False
-        self.bind("<ButtonRelease-1>", lambda e: self.command(not self.on))
-
-    def set(self, on, ink, pale, bg):
-        """On: an ``ink`` track with a ``pale`` knob. Off: a ``pale`` track ringed in ``ink`` with an
-        ``ink`` knob (an off switch never reads as on: Windows' own look)."""
-        self.on = bool(on)
-        photo = (switch_photo(self.app, True, ink, pale) if self.on
-                 else switch_photo(self.app, False, pale, ink, outline=ink))
-        self.configure(bg=bg, image=photo)
-
-
 class SettingsView(SettingsPages):
     def __init__(self, nw: NoteWindow):
         self.nw, self.app = nw, nw.app

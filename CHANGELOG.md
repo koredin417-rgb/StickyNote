@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Improved
+- **A new look for Transparency.** The slider under the memo colour palette, and the one on Settings'
+  Transparency page, is a thin track tinted like glass: the note's own colour solid at 0 %, fading
+  into a checkerboard at 90 %, with a white knob. The number is quiet text (no pill), the tick dots
+  are gone, and "Apply to all notes" is an on/off switch, like those in Settings.
+- **Switches slide.** Every on/off switch moves its knob across in 180 ms, its colours going over
+  with it; clicked again half way, it turns back from where it is. With Animations off it jumps.
+
 ## 1.2.36 — 2026-12-06
 
 ### Improved

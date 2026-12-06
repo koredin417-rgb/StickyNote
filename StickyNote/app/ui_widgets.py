@@ -1,4 +1,4 @@
-"""Small widgets: tooltips, buttons, steppers, sliders, check boxes, number boxes, font picker (split
+"""Small widgets: tooltips, buttons, steppers, sliders, switches, number boxes, font picker (split
 from ui_common.py, v1.2.23)."""
 from __future__ import annotations
 
@@ -483,23 +483,35 @@ class FlatButton(tk.Label):
         self.configure(bg=colors.well, fg=colors.danger if self.danger else colors.fg)
 
 
-class Slider(tk.Canvas):
-    """A thin track with a round knob, drawn in the note's colors.
-    Click anywhere on the track to jump there; drag to adjust."""
+SWITCH_MS = anim.BASE           # an on/off switch slides across in this long (2026-12-07, the user: "smoother")
+SWITCH_STEPS = 24               # ... through this many pictures (cached: each made once per colours)
 
-    def __init__(self, master, app, from_, to, command, ticks=None):
-        super().__init__(master, height=app.px(24 if ticks else 20), bd=0, highlightthickness=0, cursor="hand2")
+
+class Slider(tk.Canvas):
+    """The transparency slider (2026-12-07, the user's pick C1): a thin track tinted like glass, the
+    note's paper solid at the low end fading into a checkerboard at the high end, and a hollow white
+    knob. Both are smooth pictures made once (cached); a drag only moves the knob's. Click anywhere on
+    the track to jump there; drag to adjust."""
+
+    def __init__(self, master, app, from_, to, command):
+        super().__init__(master, height=app.px(20), bd=0, highlightthickness=0, cursor="hand2")
         self.app, self.lo, self.hi, self.command = app, from_, to, command
-        self.ticks = tuple(ticks) if ticks else None    # (values with a small dot under the track: v1.2.19)
         self.value = from_
-        self.colors = None
+        self.colors, self.paper = None, None
+        self.track_photo = self.knob_photo = self.track_item = self.knob_item = None
+        self.track_look = self.knob_look = None
         self.bind("<Configure>", lambda e: self._draw())
         self.bind("<Button-1>", self._pointer)
         self.bind("<B1-Motion>", self._pointer)
 
     def _span(self):
+        """Where the knob's centre goes, from the lowest value to the highest."""
         r = self.app.px(7)
         return r + 1, max(r + 2, self.winfo_width() - r - 1)
+
+    def _knob_x(self):
+        x0, x1 = self._span()
+        return x0 + (self.value - self.lo) / (self.hi - self.lo) * (x1 - x0)
 
     def _pointer(self, event):
         x0, x1 = self._span()
@@ -509,65 +521,109 @@ class Slider(tk.Canvas):
 
     def set(self, value):
         self.value = min(self.hi, max(self.lo, int(round(float(value)))))
-        self._draw()
-
-    def ticks_on(self):
-        """The ticks the value has reached (their dots filled)."""
-        return [v for v in self.ticks or () if v <= self.value]
+        if self.knob_item is not None:
+            self.coords(self.knob_item, round(self._knob_x()), int(self.cget("height")) // 2)
 
     def _draw(self):
-        """Drawn 4x larger with Pillow and scaled down, so the knob and track are smooth."""
         c = self.colors
         if c is None:
             return
         w, h = max(8, self.winfo_width()), int(self.cget("height"))
-        s = 4
         x0, x1 = self._span()
-        y, r, t = (self.app.px(9) if self.ticks else h / 2), self.app.px(7), self.app.px(2)
-        x = x0 + (self.value - self.lo) / (self.hi - self.lo) * (x1 - x0)
-        img = Image.new("RGBA", (w * s, h * s), (0, 0, 0, 0))
-        d = ImageDraw.Draw(img)
-        d.rounded_rectangle((x0 * s, (y - t) * s, x1 * s, (y + t) * s), radius=t * s, fill=c.border)
-        d.rounded_rectangle((x0 * s, (y - t) * s, max(x, x0 + 2 * t) * s, (y + t) * s), radius=t * s, fill=c.muted)
-        dr, ty = self.app.px(1.5), h - self.app.px(3)
-        for v in self.ticks or ():          # (under the track: reached ones in ink, the rest in its line colour)
-            tx = x0 + (v - self.lo) / (self.hi - self.lo) * (x1 - x0)
-            d.ellipse(((tx - dr) * s, (ty - dr) * s, (tx + dr) * s, (ty + dr) * s),
-                      fill=c.fg if v <= self.value else c.border)
-        d.ellipse(((x - r) * s, (y - r) * s, (x + r) * s, (y + r) * s), fill=c.fg, outline=c.bg, width=2 * s)
-        photo = ImageTk.PhotoImage(img.resize((w, h), Image.LANCZOS), master=self)
+        if luminance(self, c.bg) > 0.4:
+            light, dark = _mix(self, c.bg, "#FFFFFF", 0.55), _mix(self, c.bg, c.muted, 0.42)
+        else:                               # (a dark note: one a step up toward its ink, one down toward black)
+            light, dark = _mix(self, c.bg, c.fg, 0.2), _mix(self, c.bg, "#000000", 0.35)
+        self.track_look = (w, self.app.px(5), self.paper or c.bg, light, dark,
+                           _mix(self, c.border, c.fg, 0.15), x0, x1)
+        self.knob_look = (_mix(self, c.muted, c.fg, 0.2),)
+        self.track_photo = glass_track_photo(self.app, *self.track_look)
+        self.knob_photo = ring_knob_photo(self.app, *self.knob_look)
         self.delete("all")                  # items first: Tk 9 dislikes images freed under them
-        self.create_image(0, 0, anchor="nw", image=photo)
-        self._photo = photo
+        self.track_item = self.create_image(0, h // 2, anchor="w", image=self.track_photo)
+        self.knob_item = self.create_image(round(self._knob_x()), h // 2, anchor="center", image=self.knob_photo)
 
-    def recolor(self, colors):
-        self.colors = colors
+    def recolor(self, colors, paper=None):
+        """``colors``: the slider's surroundings; ``paper``: the note's colour, its glass (else colors.bg)."""
+        self.colors, self.paper = colors, paper
         self.configure(bg=colors.bg)
         self._draw()
 
 
-class CheckBox(tk.Frame):
-    """A box to tick and its words (v1.2.18: "Apply to all notes"). A click on either calls
-    ``command(not on)``; ``set`` shows a state. The box is a smooth picture (todo_box_photo)."""
+class Switch(tk.Label):
+    """An on/off switch (Settings C: auto layout; "Apply to all notes"). A click calls
+    ``command(not on)``; ``set`` shows a state. A new state slides there (2026-12-07): the knob goes
+    across over SWITCH_MS, the track's and knob's colours going over with it; set again mid-way it
+    turns back from where it is. ``u``: where the knob is now, 0 (off) to 1 (on). Hidden, or with
+    Animations off, it is there at once."""
+
+    def __init__(self, master, app, command, w=28, h=16):
+        super().__init__(master, bd=0, cursor="hand2")
+        self.app, self.command, self.on, self.u = app, command, False, 0.0
+        self.size = (w, h)
+        self.looks: dict = {}               # on -> (ink, pale) as last given for that state
+        self._painted = False
+        self.shown = None
+        self.bind("<ButtonRelease-1>", lambda e: self.command(not self.on))
+
+    def set(self, on, ink, pale, bg):
+        """On: an ``ink`` track with a ``pale`` knob. Off: a ``pale`` track ringed in ``ink`` with an
+        ``ink`` knob (an off switch never reads as on: Windows' own look)."""
+        on = bool(on)
+        self.looks[on] = (ink, pale)
+        self.configure(bg=bg)
+        clock, to = anim.clock_of(self), 1.0 if on else 0.0
+        changed, self.on = on != self.on, on
+        if changed and self._painted and self.winfo_viewable():
+            clock.tween(self, "knob", to, SWITCH_MS, read=lambda: self.u, write=self._show)
+        elif changed or not clock.active(self, "knob"):
+            clock.stop(self, "knob")
+            self._show(to)                  # (sliding to this state already: its next frame takes the colours)
+
+    def _between(self, a, b, t):
+        return a if t <= 0 else b if t >= 1 else _mix(self, a, b, t)
+
+    def _show(self, u):
+        self.u = u = min(1.0, max(0.0, float(u)))
+        q = round(u * SWITCH_STEPS) / SWITCH_STEPS
+        off = self.looks.get(False) or self.looks.get(True)
+        on = self.looks.get(True) or off
+        if off is None:
+            return
+        (off_ink, off_pale), (on_ink, on_pale) = off, on
+        track = self._between(off_pale, on_ink, q)
+        # the knob: never the track's tone half way (both fading at once, it melted into it). The darker
+        # one deepens toward the on ink twice as fast as the track; the knob is whichever stands out more
+        dark = self._between(off_ink, on_ink, min(1.0, 2 * q))
+        knob = dark if contrast(self, track, dark) >= contrast(self, track, on_pale) else on_pale
+        self.shown = (track, knob, self._between(off_ink, on_ink, q))       # (track, knob, ring) now
+        photo = switch_photo(self.app, q, *self.shown[:2], *self.size, outline=self.shown[2])
+        self.configure(image=photo)
+        self._painted = True
+
+
+class ToggleRow(tk.Frame):
+    """A Switch and its words (2026-12-07: "Apply to all notes", a check box before). A click on
+    either calls ``command(not on)``; ``set`` shows a state."""
 
     def __init__(self, master, app, text, command):
         super().__init__(master, bd=0, cursor="hand2")
-        self.app, self.command, self.on = app, command, False
-        self.box = tk.Label(self, bd=0, cursor="hand2")
-        self.box.pack(side="left")
+        self.app, self.command = app, command
+        self.switch = Switch(self, app, command)
+        self.switch.pack(side="left")
         self.words = tk.Label(self, text=text, bd=0, cursor="hand2", font=(UI_FONT, 9))
         self.words.pack(side="left", padx=(app.px(6), 0))
-        for w in (self, self.box, self.words):
+        for w in (self, self.words):
             w.bind("<ButtonRelease-1>", lambda e: self.command(not self.on))
 
-    def set(self, on, ink, bg):
-        """On: a box filled in ``ink`` with a tick in ``bg``; off: ringed in ``ink``."""
-        self.on = bool(on)
-        photo = todo_box_photo(self.app, self.app.px(14), self.on, ink, ink, bg, bg)
+    @property
+    def on(self):
+        return self.switch.on
+
+    def set(self, on, ink, pale, bg, fg):
         self.configure(bg=bg)
-        self.box.configure(image=photo, bg=bg)
-        self.box._photo = photo
-        self.words.configure(bg=bg, fg=ink)
+        self.switch.set(on, ink, pale, bg)
+        self.words.configure(bg=bg, fg=fg)
 
 
 class NumberBox(tk.Frame):
