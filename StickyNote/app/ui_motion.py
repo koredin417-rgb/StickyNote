@@ -185,9 +185,12 @@ class OverlayScroll:
         self._wk = 0.0                      # 0: SCROLL_W, 1: SCROLL_W_HOVER (eased between)
         self.on_scroll = None               # called when the view moves (the note's caret follows it)
         self.wheel_to = None                # the wheel over the thumb goes here (a smooth scroll)
-        target.winfo_toplevel().bind("<Motion>", self._near, add="+")
+        top = target.winfo_toplevel()
+        near = top.bind("<Motion>", self._near, add="+")
         target.configure(yscrollcommand=self._set)
         cv = self.cv
+        cv.bind("<Destroy>", lambda e: self._unbind_near(top, near), add="+")   # (v1.2.32: Settings is
+                                    # built again after it is freed; each left one more handler on the note)
         cv.bind("<Configure>", lambda e: self._draw())
         cv.bind("<Enter>", lambda e: self._set_hover(True))
         cv.bind("<Leave>", lambda e: self._set_hover(False))
@@ -195,6 +198,13 @@ class OverlayScroll:
         cv.bind("<B1-Motion>", self._motion)
         cv.bind("<ButtonRelease-1>", self._release)
         cv.bind("<MouseWheel>", self._wheel)
+
+    @staticmethod
+    def _unbind_near(top, funcid):
+        try:
+            top.unbind("<Motion>", funcid)      # (only this one: the note's own handlers stay)
+        except tk.TclError:
+            pass
 
     def recolor(self, bg):
         self.bg = bg
