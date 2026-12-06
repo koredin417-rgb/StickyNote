@@ -79,7 +79,7 @@ class PersistMixin:
             except tk.TclError:
                 pass
         if not self.closed:
-            self.save_now()
+            self.save_now(background=True)
 
     def _autosave(self):
         self._save_job = None
@@ -105,7 +105,7 @@ class PersistMixin:
             self._autosave_now()
 
     def _autosave_now(self):
-        self.save_now()
+        self.save_now(background=True)
         # keep the calendars in step with edits, but only when what they show changed
         # (titles, days, colors): not at every pause in typing the rest of a memo
         shown = tuple((n.id, memo_title(n), n.date, n.end_date, n.color, bool(n.deleted), n.is_empty)
@@ -119,10 +119,12 @@ class PersistMixin:
                     w.list_view.refresh(keep_view=True)         # "no memos yet" while one was being written)
 
     @perf.timed("save")
-    def save_now(self, force: bool = False):
+    def save_now(self, force: bool = False, background: bool = False):
         """Write the notes, the windows and the settings. Nothing to do (no attribute set since
         the last save, no save asked for, no typing waiting to be read): it returns at once.
-        ``force``: everything is read and compared anyway (at exit: a list changed in place)."""
+        ``force``: everything is read and compared anyway (at exit: a list changed in place).
+        ``background`` (the autosaves): what to save is taken now and written on the save thread
+        (v1.2.33); otherwise it is written now, after a background write under way."""
         shape = (frozenset(self.notes), frozenset(self.windows), len(self._keep_pads))   # (a memo deleted:
         if (not force and not getattr(self, "_dirty", True) and _store.edits == getattr(self, "_saved_edits", -1)
                 and shape == getattr(self, "_saved_shape", None)             # no attribute set, the dict changed)
@@ -151,15 +153,50 @@ class PersistMixin:
             self._save_job = None
         if not self.screens_pending:
             self._stamp_setups()
+        st = self.store
+        notes, pads = list(self.notes.values()), [w.pad for w in self.windows.values()] + self._keep_pads
+        self._dirty, self._saved_edits, self._saved_shape = False, _store.edits, shape
+        if background and not self.closed:
+            self._writer.submit(st.snapshot(notes, pads, self.prefs), st.next_seq())
+            self._watch_writes()
+            return
         try:
-            self.store.save(list(self.notes.values()), [w.pad for w in self.windows.values()] + self._keep_pads,
-                            self.prefs)
-            self._dirty, self._saved_edits, self._saved_shape = False, _store.edits, shape
+            st.save(notes, pads, self.prefs)
         except OSError as exc:              # (still dirty: the next save tries again)
+            self._dirty = True
             self._log(f"save failed: {exc!r}")
             self._save_result(False)
         else:
             self._save_result(True)
+
+    @property
+    def _writer(self):
+        w = getattr(self, "_writer_", None)
+        if w is None:
+            w = self._writer_ = _store.BackgroundWriter(self.store)
+        return w
+
+    def _watch_writes(self):
+        """The save thread's outcomes, on the UI thread, while a write is out (no timer otherwise)."""
+        if getattr(self, "_writes_job", None) is None and not self.closed:
+            self._writes_job = self.root.after(SAVE_POLL_MS, self._writes_done)
+
+    def _writes_done(self):
+        self._writes_job = None
+        if self.closed:
+            return
+        w = self._writer
+        for seq, err in w.take_results():
+            if seq < self.store._seq_done:  # (a newer save is in the file: its outcome stands, not this one's)
+                continue
+            if err is not None:
+                self._dirty = True          # (the next save tries again)
+                self._log(f"save failed: {err!r}")
+                self._save_result(False)
+            else:
+                self._save_result(True)
+        if w.pending():
+            self._watch_writes()
 
     def _save_result(self, ok: bool) -> None:
         """Saving fails SAVE_FAILS_NOTICE times in a row: every note says so, with Open folder,

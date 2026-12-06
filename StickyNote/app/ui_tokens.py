@@ -87,6 +87,7 @@ SETTINGS_AHEAD_MS = 2500        # a note's Settings made this long after it show
 PAGE_PREFETCH_MS = 120          # resting on the gear, the list button or the bin link this long makes that
                                 # page ahead of the click (Settings v1.2.12; the list and bin v1.2.27)
 SAVE_DELAY_MS = 400
+SAVE_POLL_MS = 30                # a background save's outcome looked for this often, while one is out
 SAVE_SOON_MS = 1000              # save_soon: once the motion an action started is over, at most this late
 SIGNAL_POLL_MS = 10_000          # the signal files (an older launcher or installer): the port is the way now
 DOUBLE_CLICK_MS = 260

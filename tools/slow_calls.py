@@ -19,6 +19,7 @@ from _support import close_app, make_app, pump  # noqa: E402
 ACTION = sys.argv[1]
 SEE = int(sys.argv[sys.argv.index("--see") + 1]) if "--see" in sys.argv else 0
 MS = float(sys.argv[sys.argv.index("--ms") + 1]) if "--ms" in sys.argv else 5.0
+WAIT = float(sys.argv[sys.argv.index("--wait") + 1]) if "--wait" in sys.argv else 2.5
 
 tmp = tempfile.TemporaryDirectory()
 app = make_app(Path(tmp.name), rail=True)
@@ -41,12 +42,12 @@ def settle(s=0.8):
     pump(app, timeout=s)
 
 
-settle(2.5)
+settle(WAIT)
 pre = {"home": nw.show_list, "bin_home": nw.show_bin, "settings_home": nw.show_settings,
        "drill": nw.show_settings, "expand": nw.toggle_calendar}
 if ACTION in pre:
     pre[ACTION]()
-    settle(2.5)
+    settle(WAIT)
 act = {"list": nw.show_list, "home": nw.show_home, "bin": nw.show_bin, "bin_home": nw.show_home,
        "settings": nw.show_settings, "settings_home": nw.show_home,
        "drill": lambda: nw.settings_view.open("set_color"),

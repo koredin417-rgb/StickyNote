@@ -80,6 +80,22 @@ work in a 3000-line memo: the checkbox drawing, ~0.8 ms (`note_text._draw_boxes`
 - The group line is a Tk `smooth=True` polygon redrawn each group-resize frame (the look rule says
   anti-aliased pictures for curves).
 
+## A, looked into (2026-12-06): no change
+Timed without the profiler (`tools/slow_calls.py --wait 6`, and marks in the code, removed after):
+- **memo → Settings** (66–80 ms to the drill's first frame): the grown card is painted on the screen
+  at ~8 ms, so the click is answered at once; then the window's frames to its size 14–17 ms, Settings'
+  sync and layout ~15–17, the page view 3, the drill's first frame 22–25. Each step is there for a past
+  fix (black growing parts v1.2.7, layout at the old width v1.2.17).
+- **Settings → memo**: Settings' picture is put up where the note will be before the window shrinks
+  (`_hold_for_shrink`), so it too answers at once.
+- **Other page changes**: the first moving frame comes 25–45 ms after the click; nearly all of it is
+  Tk laying out and drawing the new page under the cover (`_drill_now`'s `update_idletasks`).
+- **A setting's page, first opened**: ~40 ms more than later (82 vs 36 ms for colours), even with the
+  page made ahead. Making every widget's window ahead (753 windows, 219 ms) took off ~13 ms; laying each
+  page out once ahead took it all off, but costs 30–167 ms a page in one piece (keys: 167), which a
+  click meanwhile would wait for: a worse trade than the 40 ms it saves once per Settings visit.
+- Verdict: nothing safe to take off; left as it is.
+
 ## Suggested order
 1. C (small, clear, no look change), with tests for each.
 2. A (the lag you feel most).

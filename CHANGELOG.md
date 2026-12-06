@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.2.33 — 2026-12-06
+
+### Improved
+- **Saving no longer holds up the app.** The save after a pause in typing (and after a note moves) was
+  written to the disk while the app waited, 3-9 ms each time, enough to skip a frame of something
+  moving. It is now written in the background; the app only takes a copy of what to save (under a
+  millisecond with 20 memos). Saving when you quit, when Windows shuts down, or after an action like
+  deleting a memo still happens at once, and a failed save still shows red on the note.
+- **Starting the app no longer rewrites your memos' file.** The first save after starting wrote the
+  file it had just read and read it back, even when nothing had changed.
+
 ## 1.2.32 — 2026-12-06
 
 ### Improved

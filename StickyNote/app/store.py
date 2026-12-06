@@ -19,6 +19,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import uuid
 from dataclasses import asdict, dataclass, field, fields
 from datetime import date as _date
@@ -709,6 +710,56 @@ def _parse(payload: dict) -> Data:
     return Data(notes, pads)
 
 
+class BackgroundWriter:
+    """Saves written on a thread of their own (v1.2.33: 3-9 ms of writing, flushing to the disk and
+    putting the file in place each pause in typing, on the UI thread). ``submit`` hands it a snapshot and
+    returns; only the newest waiting one is written. ``results`` (taken on the UI thread): (seq, None or
+    the OSError) of each write since."""
+
+    def __init__(self, store: "NoteStore"):
+        self.store = store
+        self._cond = threading.Condition()
+        self._slot = None                   # (data, seq) waiting
+        self._busy = False                  # one being written
+        self._results: list = []
+        self._thread = None
+
+    def submit(self, data: dict, seq: int) -> None:
+        with self._cond:
+            self._slot = (data, seq)        # (one still waiting: this newer one in its place)
+            if self._thread is None:
+                self._thread = threading.Thread(target=self._run, name="sticky-save", daemon=True)
+                self._thread.start()
+            self._cond.notify()
+
+    def pending(self) -> bool:
+        with self._cond:
+            return self._busy or self._slot is not None or bool(self._results)
+
+    def take_results(self) -> list:
+        with self._cond:
+            out, self._results = self._results, []
+            return out
+
+    def _run(self) -> None:
+        while True:
+            with self._cond:
+                while self._slot is None:
+                    self._cond.wait()
+                (data, seq), self._slot = self._slot, None
+                self._busy = True
+            try:
+                self.store.write(data, seq)
+                err = None
+            except OSError as exc:
+                err = exc
+            except Exception as exc:        # (anything else: said as a failed save, the thread goes on)
+                err = OSError(repr(exc))
+            with self._cond:
+                self._results.append((seq, err))
+                self._busy = False
+
+
 class NoteStore:
     def __init__(self, folder: Path | str):
         self.folder = Path(folder)
@@ -716,6 +767,8 @@ class NoteStore:
         self.backup = self.folder / "notes.json.bak"
         self.images = self.folder / "images"
         self._written = None            # the last payload this app wrote (the file holds it, intact)
+        self._lock = threading.Lock()   # (one write at a time: the background writer's, a save at once)
+        self._seq = self._seq_done = 0  # (each snapshot numbered: an older one is never written after a newer)
 
     # ---- notes and pads ------------------------------------------------
     def load(self) -> Data:
@@ -725,6 +778,8 @@ class NoteStore:
             data = self._read(candidate)
             if data is not None:
                 self.from_backup = candidate == self.backup
+                if not self.from_backup:        # read back intact, as this app would write it: the first
+                    self._known(data)           # save with nothing changed neither writes nor reads it again
                 return data
         self.fresh = not (self.path.exists() or self.backup.exists() or any(self.folder.glob("notes*.json"))
                           or (self.folder / "backups").exists())
@@ -741,16 +796,52 @@ class NoteStore:
         except (TypeError, ValueError, AttributeError):    # not a notes file (e.g. a list at the top)
             return None
 
-    def save(self, notes: list[Note], pads: list[Pad], prefs: Prefs | None = None) -> None:
-        self.folder.mkdir(parents=True, exist_ok=True)
-        data = {"version": FILE_VERSION, "notes": [asdict(n) for n in notes], "pads": [asdict(p) for p in pads],
+    def _known(self, data: Data) -> None:
+        """The file just read holds exactly what saving ``data`` would write: so marked (v1.2.33; the first
+        save after starting wrote it again and read it back to check it, every start)."""
+        try:
+            payload = self._payload(self.snapshot(data.notes, data.pads, data.prefs))
+            if payload == self.path.read_text("utf-8"):
+                self._written = payload
+        except (OSError, ValueError, TypeError):
+            pass
+
+    @staticmethod
+    def snapshot(notes: list[Note], pads: list[Pad], prefs: Prefs | None = None) -> dict:
+        """What to save, copied (on the thread that owns the notes; written later, on another)."""
+        return {"version": FILE_VERSION, "notes": [asdict(n) for n in notes], "pads": [asdict(p) for p in pads],
                 "prefs": asdict(prefs or Prefs())}
+
+    @staticmethod
+    def _payload(data: dict) -> str:
         payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))  # (compact: loading takes both)
         try:
             payload.encode("utf-8")
         except UnicodeEncodeError:          # a lone half of a character (a surrogate: Tk gives a paste's or an
             payload = json.dumps(data, separators=(",", ":"))   # IME's back so): this file escaped, read back
-                                            # the same; UTF-8 can't hold it, and every save failed (v1.2.26)
+        return payload                      # the same; UTF-8 can't hold it, and every save failed (v1.2.26)
+
+    def next_seq(self) -> int:
+        self._seq += 1
+        return self._seq
+
+    def save(self, notes: list[Note], pads: list[Pad], prefs: Prefs | None = None) -> None:
+        """Written now (waiting for a background write under way)."""
+        data = self.snapshot(notes, pads, prefs)
+        self.write(data, self.next_seq())
+
+    def write(self, data: dict, seq: int) -> None:
+        """``data`` (a snapshot) written, unless a newer one (a higher ``seq``) was written already. Any
+        thread; one at a time. OSError: not written (the file as it was)."""
+        with self._lock:
+            if seq < self._seq_done:
+                return                      # (older than what the file holds)
+            self._write(data)
+            self._seq_done = seq
+
+    def _write(self, data: dict) -> None:
+        self.folder.mkdir(parents=True, exist_ok=True)
+        payload = self._payload(data)
         if payload == self._written and self.path.exists():
             self._daily_backup(payload)         # nothing changed since the last save
             return
