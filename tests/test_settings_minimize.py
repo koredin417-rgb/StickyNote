@@ -75,9 +75,9 @@ class MinimizeButtonTest(Case):
         nw.show_home()
         self.settle(0.6)
         self.assertTrue(nw.btn_min.enabled)
-        self.click(nw.btn_min)
-        pump(self.app, lambda: nw.minimized and not nw.rolling, timeout=3)
-        self.assertTrue(nw.minimized)
+        self.click(nw.btn_min)              # (the default style, "bar": it folds to its top bar first)
+        pump(self.app, lambda: (nw.minimized or nw.pad.collapsed) and not nw.rolling, timeout=3)
+        self.assertTrue(nw.minimized or nw.pad.collapsed)
 
 
 class OtherMinimizeTest(Case):
@@ -108,6 +108,39 @@ class OtherMinimizeTest(Case):
         self.assertEqual((nw.win.winfo_width(), nw.win.winfo_height()), size)
         self.assertTrue(seen)
         self.assertEqual(set(seen), {size}, "shown at another size on the way")
+
+    def test_it_goes_at_its_own_size_too(self):
+        """On the way out it fades at Settings' size; it is the note's size only once hidden."""
+        nw = self.nw
+        size = self.open_settings()
+        seen = []
+        self.app.taskbar_click("min")
+        end = __import__("time").perf_counter() + 2
+        while __import__("time").perf_counter() < end and not nw.minimized:
+            self.app.root.update()
+            try:
+                if nw.win.state() == "normal" and float(nw.win.attributes("-alpha")) > 0.02:
+                    seen.append((nw.win.winfo_width(), nw.win.winfo_height()))
+            except Exception:
+                break
+        self.assertTrue(nw.minimized)
+        self.assertTrue(seen)
+        self.assertEqual(set(seen), {size}, "shown at another size on the way out")
+
+    def test_back_to_the_memo_after_it_is_the_note_again(self):
+        nw = self.nw
+        self.open_settings()
+        self.app.taskbar_click("min")
+        pump(self.app, lambda: nw.minimized and not nw.rolling, timeout=3)
+        nw.restore()
+        pump(self.app, lambda: not nw.minimized and not nw.rolling, timeout=3)
+        self.settle(0.3)
+        nw.show_home()
+        self.settle(0.6)
+        self.assertFalse(nw._wide)
+        p = nw.pad
+        self.assertEqual((nw.win.winfo_width(), nw.win.winfo_height()), (p.width, p.height))
+        self.assertTrue(nw.btn_min.enabled)
 
 
 if __name__ == "__main__":

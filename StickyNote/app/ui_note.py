@@ -625,6 +625,7 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             self._end_page_change()             # v1.2.16; a held picture: the drill back takes it over)
         forward = PAGE_DEPTH.get(view, 1) >= PAGE_DEPTH.get(old_view, 0)
         self.view = view
+        self.btn_min.set_enabled(view != "settings")     # (v1.2.37, the user: no minimize on Settings)
         if view == "settings":              # (kept while it is used; freed a while after it is left)
             self._drop_job("free_settings")
         elif self._settings_view is not None:
@@ -1623,7 +1624,10 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
 
     def minimize_button(self):
         """The minimize button. "Top bar only" (Settings): an open note folds up to its top bar
-        (as a double-click does); a folded one goes away for real (back from the taskbar)."""
+        (as a double-click does); a folded one goes away for real (back from the taskbar). Off on
+        Settings (v1.2.37, the user: it came back at the note's size)."""
+        if self.view == "settings":
+            return
         if self.app.prefs.minimize_style == "bar" and not self.pad.collapsed and not self.rolling:
             self.toggle_collapse()
             return
@@ -1634,7 +1638,9 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
         minimize for real. ``rolling`` keeps the pad's saved size out of it (_on_configure)."""
         if self.rolling or self.minimized:
             return
-        self._end_wide()
+        wide = self._wide and self.view == "settings"   # Settings' bigger window (the taskbar button, Win+M):
+        if not wide:                        # it fades out at that size and is the pad again once hidden
+            self._end_wide()                # (v1.2.37, the user: it came back at the note's size)
         card = self.update_card
         if card is not None:                # its update popup goes with it: back with a note on the screen
             card.close()                    # (v1.2.30: left alone, the note came back over it)
@@ -1660,8 +1666,12 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
 
         def finish():
             try:
-                self._roll_geometry(shown)
-                win.withdraw()              # back from the app's one taskbar button, or its sticker
+                if wide:
+                    win.withdraw()
+                    self._end_wide()        # (hidden: no frame at the note's size)
+                else:
+                    self._roll_geometry(shown)
+                    win.withdraw()          # back from the app's one taskbar button, or its sticker
                 self.minimized = True
                 win.attributes("-alpha", alpha)
             except tk.TclError:
@@ -1681,7 +1691,7 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
             finish()
             return
         self.rolling = True
-        if mode == "reduced":
+        if mode == "reduced" or wide:       # (Settings: no roll to the note's bar, it just fades)
             self._fade_then(alpha, 0.0, CLOSE_FADE_MS, finish, ease=anim.ease_in)
             return
         bar, slide = min(shown, self.collapsed_height()), px(40)
@@ -1704,11 +1714,27 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
         alpha = p.alpha
         shown = _shown_h(p)
         bar, slide = min(shown, self.collapsed_height()), px(40)
+        wide = self.view == "settings"      # Settings comes back in its bigger window, from its first
+        if wide:                            # shown frame (v1.2.37): sized while it is see-through, then
+            try:                            # it fades in (_settings_box: shown, and not rolling)
+                win.attributes("-alpha", 0.0)
+                self._roll_geometry(shown)
+                win.deiconify()
+            except tk.TclError:
+                return
+            self.minimized = False
+            self._widen_for_settings()
+            wide = self._wide
+            try:
+                win.update_idletasks()
+            except tk.TclError:
+                return
         self.rolling = True
 
         def finish():
             try:
-                self._roll_geometry(shown)
+                if not wide:
+                    self._roll_geometry(shown)
                 win.attributes("-alpha", alpha)
                 win.attributes("-topmost", p.pinned)
                 win.lift()
@@ -1724,6 +1750,12 @@ class NoteWindow(PageChangeMixin, TextMixin, MoveMixin):
         win.attributes("-alpha", 0.0)
         mode = self.app.clock.mode          # (B9: Off just comes back; Reduced fades in, no roll)
         animate = animate and mode != "off"
+        if wide:                            # (at its size already: no unroll from the note's bar)
+            if animate:
+                self._fade_then(0.0, alpha, OPEN_FADE_MS, finish)
+            else:
+                finish()
+            return
         if animate and mode == "reduced":
             self._roll_geometry(shown)
             win.deiconify()

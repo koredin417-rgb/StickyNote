@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Settings keeps its size when you minimize it.** Settings shows in a window bigger than a small
+  note; after minimizing and opening it again, it came back at the note's size. Now the minimize
+  button is off on Settings (dimmed, and a click does nothing). Minimized another way (the taskbar
+  button, Win+M), it fades out and comes back at Settings' size the whole way.
+
 ## 1.2.36 — 2026-12-06
 
 ### Improved
