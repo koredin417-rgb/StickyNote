@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## 1.2.38 — 2026-12-13
+
+### Improved
+- **Settings rows answer the press.** From the moment the mouse goes down, a row deepens and its
+  arrow nudges toward the page it opens, so the short wait before the page slides in is part of
+  the press. Dragging off the row while holding lets it go, and dragging back presses it again.
 
 ### Fixed
 - **Switches keep their picture.** In a long session a switch at rest could lose its picture and show

@@ -70,6 +70,7 @@ SET_CARD_EDGE = 0.16             # ... ringed 1 px in the page mixed this far to
 
 
 SET_ROW_HOVER = 0.06             # a row under the mouse: the card this far toward its ink
+SET_ROW_PRESS = 0.13             # ... held down: this far (the press answers at once, 2026-12-13)
 
 
 SET_CHOICE_LIFT = (0.75, 0.16)   # the choice in use: a raised chip, the card toward white (light, dark)
@@ -195,7 +196,8 @@ class SettingsView(SettingsPages):
             lit = _mix(self.frame, rest, c.fg, SET_ROW_HOVER)
             muted = readable(self.frame, c.muted, lit, TEXT_CONTRAST)
             edge = _mix(self.frame, c.bg, c.fg, SET_CARD_EDGE)
-            k = _CARD_COLORS[key] = base._replace(rest=rest, lit=lit, muted=muted, edge=edge)
+            pressed = _mix(self.frame, rest, c.fg, SET_ROW_PRESS)
+            k = _CARD_COLORS[key] = base._replace(rest=rest, lit=lit, muted=muted, edge=edge, pressed=pressed)
         return k
 
     def _choice_colors(self, c, track):

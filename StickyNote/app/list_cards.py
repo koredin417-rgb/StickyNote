@@ -48,6 +48,7 @@ class CardColors(NamedTuple):
     rest_strips: tuple      # the four 1 px strips under the card (the last one is the page)
     lit_strips: tuple
     ramp: list              # level -> (card colour, strips), 0 .. CARD_LEVELS
+    pressed: str = ""       # a Settings row held down (deeper than ``lit``, 2026-12-13)
 
 
 CARD_HOVER = "D"                 # a card under the mouse: "A" a half-step tint, "D" the same fill and a ring
