@@ -9,8 +9,12 @@ from __future__ import annotations
 import tkinter as tk
 
 from texts import tr
-from ui_common import (GLYPH, ICON_BOX, MARK_CONTRAST, SECTION_ICON_BOX, UI_FONT, Colors, Tooltip, dot_photo,
+from ui_common import (_mix, GLYPH, ICON_BOX, MARK_CONTRAST, SECTION_ICON_BOX, UI_FONT, Colors, Tooltip, dot_photo,
                        fit_text, font_of, readable, ui_font)
+
+PRESS_MS = 90                   # a row held down: it deepens and its arrow nudges toward its page this long
+LETGO_MS = 140                  # ... let go of without opening (the pointer moved off): back this long
+PRESS_NUDGE = 3                 # the arrow's nudge, px (scaled)
 
 LABEL_PAD = 3                   # Tk's own room round a Label's text (its border 2 + pad 1): the widget list's
                                 # text sat this far in, so the drawn one does too (screen px, not scaled)
@@ -95,6 +99,9 @@ class SettingsList:
         cv.bind("<ButtonPress-1>", self._press, add="+")
         cv.bind("<ButtonRelease-1>", self._release, add="+")
         self._pressed: Row | None = None
+        self._nudge = 0.0                   # how far the pressed row's arrow has moved (px)
+        self._press_u = 0.0                 # how far into its press it is (0 at rest, 1 held)
+        self._press_goal = 0.0
 
     # ---- asking
     def text(self, item) -> str:
@@ -172,7 +179,7 @@ class SettingsList:
                         cv.coords(r.window, rx1 - px(10), cy)
                 else:
                     chev_x1 = rx1 - px(10)
-                    cv.coords(r.chev, chev_x1 - chev_w / 2, cy)
+                    cv.coords(r.chev, chev_x1 - chev_w / 2 + (self._nudge if r is self._pressed else 0), cy)
                     value_x1 = chev_x1 - chev_w - px(4)
                     cv.coords(r.value, value_x1 - LABEL_PAD, cy)
                     value_w = self.measure(self.text(r.value)) + 2 * LABEL_PAD
@@ -261,6 +268,13 @@ class SettingsList:
                 cv.itemconfigure(hover.bg, fill=k.lit)
             self._hover = hover
             cv.configure(cursor="hand2" if hover is not None else "")
+            if self._pressed is not None:
+                self._press_paint(self._press_u)        # (its press on its own base: lit, or rest off it)
+        p = self._pressed
+        if p is not None and not p.quick and e.state & 0x100:  # (held: off its row it lets go, back on it
+            goal = 1.0 if r is p else 0.0                       # presses again, as a button does)
+            if goal != self._press_goal:
+                self._press_to(goal, PRESS_MS if goal else LETGO_MS)
         self._tip_for(r, x, y)
 
     def _leave(self, _e=None):
@@ -274,13 +288,55 @@ class SettingsList:
         self._tip_for(None, 0, 0)
 
     def _press(self, e):
-        self._pressed = self.row_at(self.cv.canvasx(e.x), self.cv.canvasy(e.y))
+        self._unpress_now()
+        r = self._pressed = self.row_at(self.cv.canvasx(e.x), self.cv.canvasy(e.y))
+        if r is not None and not r.quick:   # (the press answers from the mouse going down: the row deepens,
+            self._press_to(1.0, PRESS_MS)   # its arrow nudges toward its page; the page's wait is in it)
 
     def _release(self, e):
         r = self.row_at(self.cv.canvasx(e.x), self.cv.canvasy(e.y))
-        pressed, self._pressed = self._pressed, None
+        pressed = self._pressed
         if r is not None and not r.quick and r is pressed:     # (the row pressed: a press on one and a
             self.sv.open(r.key)                                 # release on another opened that one)
+            self._unpress_now()             # (under the page now: at rest when the list comes back)
+        elif pressed is not None and not pressed.quick:
+            self._press_to(0.0, LETGO_MS, done=self._unpress_now)
+        else:
+            self._pressed = None
+
+    # ---- the press (2026-12-13, the user's pick C)
+    def _press_to(self, u, ms, done=None):
+        clock = self.app.clock
+        self._press_goal = u
+        clock.tween(self.cv, "press", u, ms, read=lambda: self._press_u, write=self._press_paint,
+                    done=done, kind="move")
+
+    def _press_paint(self, u):
+        r = self._pressed
+        if r is None or r.quick:
+            return
+        self._press_u = u = max(0.0, min(1.0, float(u)))
+        k = self.sv._card_colors()
+        cv = self.cv
+        cv.itemconfigure(r.bg, fill=_mix(cv, k.lit if r is self._hover else k.rest, k.pressed, u))
+        dx = u * self.app.px(PRESS_NUDGE) - self._nudge
+        if dx:
+            cv.move(r.chev, dx, 0)
+            self._nudge += dx
+
+    def _unpress_now(self):
+        """The pressed row at rest at once (lit if the mouse is on it)."""
+        r = self._pressed
+        self.app.clock.stop(self.cv, "press")
+        if r is not None and not r.quick:
+            try:
+                if self._nudge:
+                    self.cv.move(r.chev, -self._nudge, 0)
+                k = self.sv._card_colors()
+                self.cv.itemconfigure(r.bg, fill=k.lit if r is self._hover else k.rest)
+            except tk.TclError:
+                pass
+        self._pressed, self._nudge, self._press_u, self._press_goal = None, 0.0, 0.0, 0.0
 
     # ---- tips: a quick row's help on its name and icon, a cut name's whole text on it
     def _tip_for(self, r, x, y):

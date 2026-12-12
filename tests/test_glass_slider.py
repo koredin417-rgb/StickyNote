@@ -216,5 +216,32 @@ class SwitchSlideTest(Case):
         self.assertEqual(sw.u, 0.0)
 
 
+class SwitchKeepsItsLookTest(Case):
+    """2026-12-13 (a review of v1.2.37): a switch at rest lost its picture when the shared picture cache
+    trimmed old switch pictures (a blank gap until Settings synced); and an off switch at rest could take
+    the on knob's colour (white on a dark card) when that stood out more."""
+
+    def test_a_resting_switch_keeps_its_picture_through_a_cache_trim(self):
+        import gc
+        menu = self.palette()
+        sw = menu.alpha_check.switch
+        name = str(sw.cget("image"))
+        for i in range(700):                        # (enough new switch pictures to trim the oldest)
+            switch_photo(self.app, 0.5, "#%06X" % (i * 97), "#FFFFFF")
+        gc.collect()
+        pump(self.app, timeout=0.05)
+        self.assertIn(name, self.app.root.tk.call("image", "names"), "its picture was deleted")
+
+    def test_an_off_switch_at_rest_has_the_off_knob(self):
+        sw = Switch(self.app.root, self.app, lambda on: None)      # (not shown: set at once)
+        sw.set(True, "#5A5AE8", "#FFFFFF", "#2E2E2E")              # (on: a white knob on the accent)
+        sw.set(False, "#8A8A8A", "#2E2E2E", "#2E2E2E")             # (off: a grey ink knob, on a dark track)
+        self.assertEqual(sw.u, 0.0)
+        self.assertEqual(sw.shown[1], "#8A8A8A")
+        sw.set(True, "#5A5AE8", "#FFFFFF", "#2E2E2E")
+        self.assertEqual(sw.shown[1], "#FFFFFF")
+        sw.destroy()
+
+
 if __name__ == "__main__":
     unittest.main()
