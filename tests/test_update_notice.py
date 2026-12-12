@@ -1,6 +1,6 @@
 """v1.2.19 (the user): the app looks for an update when it opens, and again when the day changes while
 it runs. A newer version shows as a dot on every note's Settings (gear) button, and a popup beside it
-once per version; its button opens Settings > Update. No news, or no network: nothing shows."""
+(v1.2.38: at every check of its own, test_update_ask_again); its button installs. No news, or no network: nothing shows."""
 import tempfile
 import unittest
 from datetime import date, timedelta
@@ -165,17 +165,6 @@ class NoticeTest(Case):
         nw = self.start()
         self.heard()
         self.click(nw.update_card.close_button)
-        self.assertIsNone(nw.update_card)
-        self.assertTrue(nw.btn_settings.badge)
-
-    def test_not_asked_again_for_that_version_the_dot_reminds(self):
-        nw = self.start()
-        self.heard()
-        self.click(nw.update_card.later_button)
-        close_app(self.app)
-        self.app = None
-        nw = self.start()                               # (opened again: checked again)
-        self.heard()
         self.assertIsNone(nw.update_card)
         self.assertTrue(nw.btn_settings.badge)
 

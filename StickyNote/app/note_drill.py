@@ -693,7 +693,7 @@ class PageChangeMixin:
         self._drill((img, (0, 0, W, H)), True, style="drill")
 
     def show_update_card(self, new_version):
-        """A newer version: the popup beside the gear (once a version; App._update_heard)."""
+        """A newer version: the popup beside the gear (at each check of the app's own; App._update_heard)."""
         if self.update_card is not None:
             self.update_card.close()
         from update_card import UpdateCard
