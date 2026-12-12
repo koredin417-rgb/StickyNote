@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.2.39 — 2026-12-13
+
+### Fixed
+- **An update no longer fails with "Couldn't start the installer".** Each time Sticky Note
+  started, it deleted every earlier update download, including one that another Sticky Note
+  (the developer preview, or the test suite's apps) was installing at that moment. Downloads
+  from the last hour are now left alone, and the tests clean only a scratch folder of their own.
+
 ## 1.2.38 — 2026-12-13
 
 ### Improved

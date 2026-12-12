@@ -17,6 +17,12 @@ from app import App  # noqa: E402  (after DPI setup, like main.py)
 App.AUTO_UPDATE = False     # (v1.2.19: no test's app asks GitHub by itself; test_update_notice turns it on)
 from geom import Screen  # noqa: E402
 from store import TIPS  # noqa: E402
+import tempfile as _tempfile  # noqa: E402
+import updater as _updater  # noqa: E402
+
+# every app clears old update downloads at its start: under test, in a scratch folder of its own,
+# never the user's %TEMP% (2026-12-13: a suite's apps deleted the user's download mid-update)
+_updater.TEMP_DIR = Path(_tempfile.mkdtemp(prefix="sticky-upd-"))
 
 SCREEN = Screen(monitor=(0, 0, 1920, 1080), work=(0, 0, 1920, 1040))
 
