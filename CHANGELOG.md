@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.40 — 2026-12-13
+
+### Improved
+- **"Update now?" asks again.** When the app finds a newer version by itself (when it opens, and when
+  the day changes), its card beside the Settings button asks every time, not once a version. Update
+  downloads, checks and installs it right there, showing how far it got, and Sticky Note opens again
+  in the new version; Not now closes it until the next check. Before, after Not now (or a restart)
+  only the red dot on the Settings button was left, and the update had to be installed from
+  Settings > Update.
+
 ## 1.2.39 — 2026-12-13
 
 ### Fixed

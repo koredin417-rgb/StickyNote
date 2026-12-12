@@ -266,23 +266,29 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         """A look for a newer version of its own (v1.2.19, the user: when it opens or the day changes).
         Quiet: no news or no network shows nothing; a newer one shows (_update_heard)."""
         u = self.updater
-        if self.closed or not self.auto_update or u.busy or u.state not in ("idle", "latest", "error"):
+        if self.closed or not self.auto_update or u.busy or u.state not in ("idle", "latest", "available", "error"):
             return
         self._auto_checking = True
         u.check()
         self._update_poll_soon()
 
     def _update_heard(self) -> None:
-        """The updater's news: a newer version found by a check of its own asks, once a version, in a
-        popup beside the gear of the note used last ("Update now?", v1.2.21); asked before (or found
-        on the Update page), the red dot on every note's gear reminds instead."""
+        """The updater's news: a newer version found by a check of its own asks in a popup beside the
+        gear of the note used last ("Update now?", v1.2.21), every time it looks (v1.2.38, the user:
+        Not now asks again at the next check, not once a version); found on the Update page, the red
+        dot on every note's gear reminds instead (the page shows the news itself)."""
         u = self.updater
-        if u.state == "available" and u.release is not None and u.release.version != self.update_waiting:
-            v = self.update_waiting = u.release.version
-            if self._auto_checking and self.prefs.update_told != v:
-                self.update_card_due = v            # (v1.2.30: no note on the screen, every one minimized:
-                self.update_card_back()             # it waited, not alone where a note had been)
-            else:
+        if u.state == "available" and u.release is not None:
+            v = u.release.version
+            if self._auto_checking:
+                asking = any(w.update_card is not None and w.update_card.version == v
+                             for w in self.windows.values())
+                if not asking and self.update_card_due != v:    # (one card, not a second over it)
+                    self.update_waiting = v
+                    self.update_card_due = v        # (v1.2.30: no note on the screen, every one minimized:
+                    self.update_card_back()         # it waited, not alone where a note had been)
+            elif v != self.update_waiting:
+                self.update_waiting = v
                 self.update_later()
         if u.state != "checking":
             self._auto_checking = False
@@ -305,6 +311,11 @@ class App(TaskbarMixin, PersistMixin, ScreensMixin, SettingsMixin, RegistryMixin
         self.update_card_due = None
         self.prefs.update_told = v
         self.request_save()
+        if self.update_dot:                     # (asked again after Not now: no dot while it asks)
+            self.update_dot = False
+            for w in self.windows.values():
+                if w.win.winfo_exists():
+                    w.btn_settings.set_badge(False)
         nw.show_update_card(v)
 
     def update_later(self) -> None:
