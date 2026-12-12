@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import threading
 import zipfile
 from dataclasses import dataclass
@@ -30,6 +31,9 @@ REPO = "koredin417-rgb/StickyNote"
 ASSET = "StickyNote.zip"
 PRERELEASE_ENV = "STICKYNOTE_UPDATE_PRERELEASE"     # "1": pre-releases too (testing a release first)
 HEADERS = {"User-Agent": "StickyNote-updater", "Accept": "application/vnd.github+json"}
+TEMP_DIR: Path | None = None                        # where downloads go (None: the system's temp; the
+                                                    # tests' own scratch folder under test, 2026-12-13)
+CLEAN_AFTER_S = 3600                                # a download touched this recently may be in use: kept
 TEMP_PREFIX = "StickyNote-update-"                  # %TEMP%\StickyNote-update-<version>: a download
 # the installer starts on its own: no console window, and it outlives the app it closes
 LAUNCH_FLAGS = subprocess.CREATE_NO_WINDOW | subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
@@ -160,7 +164,7 @@ class Updater:
         self.app_dir = Path(app_dir)
         self.data_folder = Path(data_folder) if data_folder is not None else None    # (the installer's result file)
         self._get, self._download, self._popen = get, download, popen
-        self.temp_dir = Path(temp_dir) if temp_dir is not None else Path(tempfile.gettempdir())
+        self.temp_dir = Path(temp_dir) if temp_dir is not None else _temp_base()
         self.install_dir = Path(install_dir) if install_dir is not None else install.default_dest()
         self.state = "idle"     # idle | checking | latest | available | downloading | installing | error
         self.release: Release | None = None
@@ -333,12 +337,36 @@ def read_result(data_folder: Path) -> dict | None:
     return result if isinstance(result, dict) and isinstance(result.get("ok"), bool) else None
 
 
+def _temp_base() -> Path:
+    return Path(TEMP_DIR) if TEMP_DIR is not None else Path(tempfile.gettempdir())
+
+
+def _last_touched(folder: Path) -> float:
+    """The newest change in ``folder`` or what is right in it (a download growing, its unpacking)."""
+    newest = folder.stat().st_mtime
+    for p in folder.iterdir():
+        try:
+            newest = max(newest, p.stat().st_mtime)
+        except OSError:
+            pass
+    return newest
+
+
 def clean_temp(temp_dir: Path | None = None) -> None:
-    """Delete the downloads of earlier updates (an installer can't delete the folder it runs from)."""
-    base = Path(temp_dir) if temp_dir is not None else Path(tempfile.gettempdir())
+    """Delete the downloads of earlier updates (an installer can't delete the folder it runs from).
+    One changed within CLEAN_AFTER_S stays: it may be another run's update going on (2026-12-13:
+    the test suite's apps deleted the user's download between its unpacking and its installer's
+    start, "설치 프로그램을 시작하지 못했습니다"); it goes at a later start."""
+    base = Path(temp_dir) if temp_dir is not None else _temp_base()
     try:
         folders = [p for p in base.glob(TEMP_PREFIX + "*") if p.is_dir()]
     except OSError:
         return
+    now = time.time()
     for folder in folders:
+        try:
+            if now - _last_touched(folder) < CLEAN_AFTER_S:
+                continue
+        except OSError:
+            continue
         shutil.rmtree(folder, ignore_errors=True)

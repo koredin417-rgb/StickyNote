@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 import threading
 import time
+import os
 import unittest
 import zipfile
 from pathlib import Path
@@ -329,13 +330,42 @@ class UpdaterFlowTest(unittest.TestCase):
         self.assertIsNone(read_result(data))
         self.assertFalse((data / "update-result.json").exists())
 
+    def _old(self, folder, hours=2):
+        t = time.time() - hours * 3600
+        for p in [folder, *folder.rglob("*")]:
+            os.utime(p, (t, t))
+
     def test_clean_temp(self):
         for name in ("StickyNote-update-1.0.0", "StickyNote-update-9.9.9"):
             (self.temp / name / "StickyNote").mkdir(parents=True)
             (self.temp / name / "StickyNote" / "x").write_text("x")
+            self._old(self.temp / name)
         (self.temp / "other").mkdir()
         clean_temp(self.temp)
         self.assertEqual(sorted(p.name for p in self.temp.iterdir()), ["other"])
+
+    def test_clean_temp_keeps_a_download_in_use(self):
+        """(2026-12-13, the user's screen: "설치 프로그램을 시작하지 못했습니다") another StickyNote starting
+        (the test suite's apps, the developer preview) deleted a download that was being installed:
+        its python.exe gone, the installer could not start. A fresh download stays."""
+        live = self.temp / "StickyNote-update-1.2.38"
+        (live / "StickyNote" / "runtime").mkdir(parents=True)
+        (live / "StickyNote.zip").write_bytes(b"zip")
+        old = self.temp / "StickyNote-update-1.2.30"
+        (old / "StickyNote").mkdir(parents=True)
+        self._old(old)
+        clean_temp(self.temp)
+        self.assertTrue(live.exists(), "a download in use was deleted")
+        self.assertFalse(old.exists())
+
+    def test_apps_under_test_never_clean_the_real_temp(self):
+        """Every app clears old downloads at its start: under test, in a scratch folder of its own."""
+        import tempfile
+        import updater
+        real = Path(tempfile.gettempdir()).resolve()
+        self.assertIsNotNone(updater.TEMP_DIR)
+        self.assertNotEqual(Path(updater.TEMP_DIR).resolve(), real)
+        self.assertNotEqual(Path(Updater(self.temp).temp_dir).resolve(), real)
 
 
 if __name__ == "__main__":
