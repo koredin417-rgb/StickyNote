@@ -659,10 +659,14 @@ class Switch(tk.Label):
         # the knob: never the track's tone half way (both fading at once, it melted into it). The darker
         # one deepens toward the on ink twice as fast as the track; the knob is whichever stands out more
         dark = self._between(off_ink, on_ink, min(1.0, 2 * q))
-        knob = dark if contrast(self, track, dark) >= contrast(self, track, on_pale) else on_pale
+        if q <= 0 or q >= 1:                # (at rest: that state's own knob, as set() says)
+            knob = off_ink if q <= 0 else on_pale
+        else:
+            knob = dark if contrast(self, track, dark) >= contrast(self, track, on_pale) else on_pale
         self.shown = (track, knob, self._between(off_ink, on_ink, q))       # (track, knob, ring) now
         photo = switch_photo(self.app, q, *self.shown[:2], *self.size, outline=self.shown[2])
         self.configure(image=photo)
+        self._photo = photo                 # (its own hold: the shared cache may trim old switch pictures)
         self._painted = True
 
 

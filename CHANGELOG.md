@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **Switches keep their picture.** In a long session a switch at rest could lose its picture and show
+  as an empty gap until Settings refreshed: the shared picture cache threw out old switch pictures
+  that a switch was still showing. Each switch now holds its own.
+- **An off switch shows its off knob.** On some dark notes an off switch in Settings showed the on
+  knob's colour (white); at rest a switch now always shows its own state's colours.
+
 ## 1.2.37 — 2026-12-07
 
 ### Improved
