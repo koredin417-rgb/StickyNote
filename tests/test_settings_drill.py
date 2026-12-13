@@ -207,10 +207,12 @@ class DrillTest(unittest.TestCase):
         pump(self.app, lambda: all(k in dict(sv.pages) for k in sv.list.rows if sv.has_page(k)), timeout=3.0)
         self.assertEqual([k for k in sv.list.rows if sv.has_page(k) and k not in dict(sv.pages)], [])   # (all soon)
 
-    def test_the_page_comes_in_from_the_first_frame(self):
-        """(v1.2.14, the user, in Korean, picking among four: "the list lingers first": the list growing and
-        fading before the page read as Settings loading again) the new page starts coming in at once,
-        over the list going: the first frame drawn with its picture already shows some of it."""
+    def test_the_page_comes_in_once_the_old_one_has_gone(self):
+        """(2026-12-13, the user's recording: the old page's rows and buttons trailed behind the new one;
+        hand-over, the user tried it in the preview and shipped it) the new page never shows over the old:
+        the first frame drawn has none of it, it comes in after (from 0 till then, v1.2.14)."""
+        from ui_common import DRILL_IN_AT_MS, DRILL_OUT_MS
+        self.assertGreaterEqual(DRILL_IN_AT_MS, DRILL_OUT_MS)
         for see in (True, False):
             sv = self.see_through() if see else self.open_settings()
             nw = self.nw
@@ -243,7 +245,8 @@ class DrillTest(unittest.TestCase):
                 if see:
                     nw.win.attributes = real
             self.assertTrue(ts, see)
-            self.assertGreater(ts[0], 0.0, see)
+            self.assertEqual(ts[0], 0.0, see)
+            self.assertGreater(max(ts), 0.0, see)
             sv.close(animated=False)
             self.settle(0.2)
             if see:

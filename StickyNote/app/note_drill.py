@@ -114,7 +114,45 @@ class PageChangeMixin:
         draw = ImageDraw.Draw(img)
         for x0, y0, x1, y1 in self._page_overlays():  # (the Undo / tip bar stays live: not in the picture)
             draw.rectangle((x0 - box[0], y0 - box[1], x1 - box[0] - 1, y1 - box[1] - 1), fill=bg)
+        self._paint_switches(img, box)
         return img, box
+
+    def _paint_switches(self, img, box):
+        """Each switch showing in the page area drawn in ``img`` from its own picture (2026-12-13, the
+        user's recording: lime blocks where the switches were at a drill's start). A switch is a window
+        of its own; on the user's screen the window's copy held other pixels there (the page shown just
+        before), though the screen itself showed it right."""
+        wx, wy = self.win.winfo_rootx(), self.win.winfo_rooty()
+        stack = [self.views]
+        while stack:
+            w = stack.pop()
+            try:
+                kids = w.winfo_children()
+            except tk.TclError:
+                continue
+            for k in kids:
+                if isinstance(k, Switch):
+                    self._paint_one(img, box, k, wx, wy)
+                else:
+                    stack.append(k)
+
+    def _paint_one(self, img, box, sw, wx, wy):
+        photo = getattr(sw, "_photo", None)
+        pic = getattr(photo, "_pil", None)
+        try:
+            if pic is None or not sw.winfo_viewable():
+                return
+            x, y = sw.winfo_rootx() - wx - box[0], sw.winfo_rooty() - wy - box[1]
+            w, h = sw.winfo_width(), sw.winfo_height()
+            bg = tuple(v // 257 for v in sw.winfo_rgb(sw.cget("bg")))
+        except tk.TclError:
+            return
+        if x >= img.width or y >= img.height or x + w <= 0 or y + h <= 0:
+            return
+        tile = Image.new("RGB", (w, h), bg)
+        pic = pic.convert("RGBA")
+        tile.paste(pic, ((w - pic.width) // 2, (h - pic.height) // 2), pic)
+        img.paste(tile, (x, y))
 
     def _page_overlays(self):
         """Where (in the window) what floats over the pages shows: the Undo / notice / tip bar."""
@@ -226,6 +264,8 @@ class PageChangeMixin:
             except (tk.TclError, UnboundLocalError):
                 pass
             return
+        if self._newer_up(top):
+            return
         self._page_cover = top
         blank = Image.new("RGB", (w, h), page)
         own = round(top._alpha * 255)
@@ -238,6 +278,10 @@ class PageChangeMixin:
             state["tries"] += 1
             try:
                 self.win.update_idletasks()
+                for _ in range(2):          # every window in it drawn first (2026-12-13, the user's drill
+                    self._expose_all(None)  # dump: switches, chip rows and - 2 + not drawn yet, empty spots
+                    self.win.update_idletasks()     # in the picture; twice: a page mapped again has its
+                winapi.flush_drawing()              # widgets mapped in the first pass, drawn in the second)
                 shot = capture(self.win, drawn=True)    # (its own drawing: ~2 ms, PrintWindow 14, v1.2.16)
             except tk.TclError:
                 return
@@ -248,6 +292,7 @@ class PageChangeMixin:
                 return                      # (not drawn anew yet: the old page still)
             if max(hi for _lo, hi in pic.getextrema()) < 16:
                 return                      # (black: no picture of it here; the live page at the end)
+            self._paint_switches(pic, box)          # (the window's copy: no knobs there on the user's screen)
             top._after = pic
             if whole and shot.size == (W, H):           # (its rail and top bar: the new page's name now)
                 chrome = shot.convert("RGB")
@@ -323,6 +368,8 @@ class PageChangeMixin:
         stop_animation(self.win, "fade")
         own = round(self.pad.alpha * 255)
         state = {"nudge": False, "tries": 0, "frame": 0}
+        if self._newer_up(cv):
+            return
         self._page_cover = cv
         cv.bind("<ButtonPress>", lambda e: self._drill_press(e))
         cv.bind("<ButtonRelease>", lambda e: self._drill_release(e))
@@ -369,6 +416,7 @@ class PageChangeMixin:
                 return                      # (not drawn anew yet: the old page still)
             if max(hi for _lo, hi in pic.getextrema()) < 16:
                 return                      # (black: no picture of it here; the live page at the end)
+            self._paint_switches(pic, box)          # (the window's copy: no knobs there on the user's screen)
             cv._after = pic
             if full is not None and shot.size == (W, H):    # (its rail and top bar: the new page's name now)
                 chrome = shot.convert("RGB")
@@ -464,6 +512,18 @@ class PageChangeMixin:
         if held is not None and held[2] == e.num:
             held[3] = (e.x_root, e.y_root)
         return "break"
+
+    def _newer_up(self, own) -> bool:
+        """Another page change began while this one put its window up (events handled in its set-up:
+        Settings and Esc pressed fast, the user, 2026-12-13): that one is the page now; this one's window
+        goes. It was kept instead, the other's left on the screen for good, a still picture of the note."""
+        if getattr(self, "_page_cover", None) is None:
+            return False
+        try:
+            own.destroy()
+        except tk.TclError:
+            pass
+        return True
 
     def _drill_done(self, cover):
         """The drill over: the note as it is, then a press held meanwhile done (and its release)."""

@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.2.41 — 2026-12-13
+
+### Improved
+- **Settings pages hand over.** Going into a setting's page and back, the page shown fades out first
+  and the new one grows in after it, never one over the other. Before, the old page's rows and buttons
+  showed through the new one for a moment.
+
+### Fixed
+- **No empty buttons in a Settings page change.** The switches, the 전체/줄임/끔 and 한국어/English
+  choices and the − 2 + counter sometimes showed as empty spots or flat colour blocks while a page
+  came in: its picture was taken before they had drawn.
+- **No picture left behind after Settings and Esc pressed fast.** A still picture of the note could
+  stay on the screen over it; a second page change began while the first was still putting its
+  window up, and only one of them was closed.
+
 ## 1.2.40 — 2026-12-13
 
 ### Improved
