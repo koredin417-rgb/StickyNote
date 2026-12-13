@@ -162,8 +162,10 @@ PAGE_MS = anim.BASE              # moving between the memo, list, settings and b
 PAGE_SHIFT = 12                  # ... sliding this far (px at 100 %): forward from the right, back from the left
 DRILL_MS = 330                   # Settings' list <-> a page: drill-in (the user's pick C, v1.2.14), this long in all
 DRILL_OUT_MS = 90                # ... the page shown leaves (grows a little, fades into the page's colour) this fast
-DRILL_IN_AT_MS = 0               # ... and the new one comes up from the start (from 94 %), over it: the list going
-                                 # first read as Settings loading again (the user, v1.2.14; was 80 of 120 ms)
+DRILL_IN_AT_MS = 90              # ... and the new one comes up once it has gone (from 94 %): hand-over, never
+                                 # one page over the other (2026-12-13, the user's recording: the old page's rows
+                                 # and buttons trailed behind the new one; from 0 till then; in v1.2.14 the list
+                                 # going first, 80 of 120 ms, read as Settings loading again: on trial)
 DRILL_LEAD_MS = 16               # ... each frame drawn this far on (where it is as it reaches the screen): the first
                                  # one at 0 was the list as it showed, one frame of nothing moving
 DRILL_GROW, DRILL_FROM = 0.04, 0.94   # ... how much the leaving page grows, what the coming one grows from

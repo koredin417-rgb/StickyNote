@@ -30,6 +30,7 @@ def _kept(make=None, *, trim=False):
                     for k in [k for k in kept if k[0] == name][:200]:
                         kept.pop(k, None)
                 got = kept[key] = ImageTk.PhotoImage(img, master=app.icons.root)
+                got._pil = img                      # (its source: a page change's picture paints it in, 2026-12-13)
             return got
         return photo
     return wrap(make) if make is not None else wrap
